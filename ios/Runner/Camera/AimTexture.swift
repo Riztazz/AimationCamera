@@ -10,18 +10,25 @@ final class AimTexture: NSObject, FlutterTexture {
 
   private(set) var textureId: Int64 = -1
 
+  /// Registers the texture with Flutter. Runs on the main thread.
   func register(with registry: FlutterTextureRegistry) {
     self.registry = registry
-    self.textureId = registry.register(self)
+    let id = registry.register(self)
+    lock.lock()
+    textureId = id
+    lock.unlock()
   }
 
+  /// Keeps [pixelBuffer] as the newest frame. Runs on the capture queue, and
+  /// tells Flutter's texture registry on the main thread, where it is used.
   func update(_ pixelBuffer: CVPixelBuffer) {
     lock.lock()
     latestBuffer = pixelBuffer
     let id = textureId
     lock.unlock()
-    if id >= 0 {
-      registry?.textureFrameAvailable(id)
+    guard id >= 0 else { return }
+    DispatchQueue.main.async { [weak self] in
+      self?.registry?.textureFrameAvailable(id)
     }
   }
 

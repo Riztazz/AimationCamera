@@ -21,6 +21,12 @@
 		B10000072F00000100000001 /* Encoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000082F00000100000001 /* Encoder.swift */; };
 		B10000092F00000100000001 /* CaptureSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A2F00000100000001 /* CaptureSession.swift */; };
 		B100000B2F00000100000001 /* CameraApiImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C2F00000100000001 /* CameraApiImpl.swift */; };
+		B100000D2F00000100000001 /* AnnexB.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000E2F00000100000001 /* AnnexB.swift */; };
+		B100000F2F00000100000001 /* CaptureFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000102F00000100000001 /* CaptureFormat.swift */; };
+		B10000112F00000100000001 /* ControlApply.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000122F00000100000001 /* ControlApply.swift */; };
+		B10000132F00000100000001 /* FrameMeta.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000142F00000100000001 /* FrameMeta.swift */; };
+		B10000152F00000100000001 /* FrameStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000162F00000100000001 /* FrameStream.swift */; };
+		B10000172F00000100000001 /* SettingsReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000182F00000100000001 /* SettingsReport.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
@@ -68,6 +74,12 @@
 		B10000082F00000100000001 /* Encoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Encoder.swift; sourceTree = "<group>"; };
 		B100000A2F00000100000001 /* CaptureSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSession.swift; sourceTree = "<group>"; };
 		B100000C2F00000100000001 /* CameraApiImpl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraApiImpl.swift; sourceTree = "<group>"; };
+		B100000E2F00000100000001 /* AnnexB.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnexB.swift; sourceTree = "<group>"; };
+		B10000102F00000100000001 /* CaptureFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureFormat.swift; sourceTree = "<group>"; };
+		B10000122F00000100000001 /* ControlApply.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlApply.swift; sourceTree = "<group>"; };
+		B10000142F00000100000001 /* FrameMeta.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameMeta.swift; sourceTree = "<group>"; };
+		B10000162F00000100000001 /* FrameStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameStream.swift; sourceTree = "<group>"; };
+		B10000182F00000100000001 /* SettingsReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsReport.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
@@ -167,6 +179,12 @@
 				B10000082F00000100000001 /* Encoder.swift */,
 				B100000A2F00000100000001 /* CaptureSession.swift */,
 				B100000C2F00000100000001 /* CameraApiImpl.swift */,
+				B100000E2F00000100000001 /* AnnexB.swift */,
+				B10000102F00000100000001 /* CaptureFormat.swift */,
+				B10000122F00000100000001 /* ControlApply.swift */,
+				B10000142F00000100000001 /* FrameMeta.swift */,
+				B10000162F00000100000001 /* FrameStream.swift */,
+				B10000182F00000100000001 /* SettingsReport.swift */,
 			);
 			path = Camera;
 			sourceTree = "<group>";
@@ -336,6 +354,12 @@
 				B10000072F00000100000001 /* Encoder.swift in Sources */,
 				B10000092F00000100000001 /* CaptureSession.swift in Sources */,
 				B100000B2F00000100000001 /* CameraApiImpl.swift in Sources */,
+				B100000D2F00000100000001 /* AnnexB.swift in Sources */,
+				B100000F2F00000100000001 /* CaptureFormat.swift in Sources */,
+				B10000112F00000100000001 /* ControlApply.swift in Sources */,
+				B10000132F00000100000001 /* FrameMeta.swift in Sources */,
+				B10000152F00000100000001 /* FrameStream.swift in Sources */,
+				B10000172F00000100000001 /* SettingsReport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

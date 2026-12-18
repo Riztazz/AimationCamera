@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'dart:io';
 
 import 'package:aimation_camera/core/result.dart';
 import 'package:aimation_camera/data/camera_api.g.dart';
@@ -7,10 +7,22 @@ import 'package:aimation_camera/data/camera_models.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-final class _FakePigeonCameraApi extends CameraApi {
-  _FakePigeonCameraApi({this.throwOnScan = false});
+String _golden(String name) {
+  final file = File('shared/phone-link/$name');
+  if (!file.existsSync()) {
+    fail(
+      'shared/phone-link/$name is missing. '
+      'Run: git submodule update --init shared',
+    );
+  }
+  return file.readAsStringSync();
+}
 
-  final bool throwOnScan;
+/// Answers each call with the golden bytes, or throws [scanError] on scan.
+final class _GoldenCameraApi extends CameraApi {
+  _GoldenCameraApi({this.scanError});
+
+  final PlatformException? scanError;
   CameraConfig? lastConfig;
   CameraControls? lastControls;
   int startCalls = 0;
@@ -18,89 +30,28 @@ final class _FakePigeonCameraApi extends CameraApi {
 
   @override
   Future<String> scan() async {
-    if (throwOnScan) {
-      throw PlatformException(code: 'camera.denied', message: 'Denied');
-    }
-    return jsonEncode(<String, Object?>{
-      'type': 'hello',
-      'app': '0.1.0',
-      'protocol': 1,
-      'shared': 'unknown',
-      'phoneId': 'test-id',
-      'device': <String, Object?>{
-        'platform': 'ios',
-        'model': 'iPhone14,2',
-        'os': '18.7',
-        'name': 'iPhone',
-      },
-      'clock': 'sensor',
-      'expires_days': null,
-      'lenses': <Object?>[
-        <String, Object?>{
-          'id': 'back-wide',
-          'label': 'Wide 1x',
-          'position': 'back',
-          'focal35_mm': 26,
-          'modes': <Object?>[
-            <String, Object?>{
-              'w': 3840,
-              'h': 2160,
-              'fps': <int>[60],
-            },
-          ],
-          'focus': <String>['auto', 'locked'],
-          'whiteBalance': <String>['auto', 'locked'],
-          'stabilizationOff': true,
-          'intrinsics': 'per-frame',
-          'distortion': false,
-          'torch': true,
-        },
-      ],
-      'encoders': <Object?>[],
-      'notUsedYet': <String, Object?>{
-        'depth': <String, Object?>{
-          'kind': 'lidar',
-          'w': 320,
-          'h': 240,
-          'fps': 30,
-        },
-      },
-      'imu': <String, Object?>{'gravity': true, 'gyro_hz': 100},
-      'status': <String>['thermal'],
-    });
+    final error = scanError;
+    if (error != null) throw error;
+    return _golden('hello-iphone.json');
   }
 
   @override
   Future<String> configure(CameraConfig config) async {
     lastConfig = config;
-    return jsonEncode(<String, Object?>{
-      'type': 'settings',
-      'lens': config.lens,
-      'w': config.width,
-      'h': config.height,
-      'fps': config.fps,
-      'refused': <Object?>[],
-    });
+    return _golden('control-settings.json');
   }
 
   @override
   Future<String> set(CameraControls controls) async {
     lastControls = controls;
-    return jsonEncode(<String, Object?>{
-      'type': 'settings',
-      'refused': <Object?>[],
-    });
+    return _golden('control-settings.json');
   }
 
   @override
-  Future<void> start() async {
-    startCalls++;
-  }
+  Future<void> start() async => startCalls++;
 
   @override
-  Future<void> stop() async {
-    stopCalls++;
-  }
+  Future<void> stop() async => stopCalls++;
 
   @override
   Future<int> hostTimeNs() async => 1234567890;
@@ -116,17 +67,13 @@ void main() {
   test(
     'PigeonCameraBackend maps scan, configure, set, and clock cleanly',
     () async {
-      final api = _FakePigeonCameraApi();
+      final api = _GoldenCameraApi();
       final backend = PigeonCameraBackend(api: api);
 
       final scanRes = await backend.scan();
       expect(scanRes, isA<Ok<CapabilityReport>>(), reason: 'scan returns Ok');
       final report = (scanRes as Ok<CapabilityReport>).value;
-      expect(
-        report.hasCameraMatrix,
-        isTrue,
-        reason: 'parses per-frame intrinsics',
-      );
+      expect(report.hasCameraMatrix, isTrue, reason: 'per-frame intrinsics');
       expect(report.hasImu, isTrue, reason: 'parses 100 Hz IMU');
       expect(report.notUsedYetLabels, contains('LiDAR depth'));
 
@@ -140,22 +87,14 @@ void main() {
           keyIntervalS: 1,
         ),
       );
-      expect(
-        cfgRes,
-        isA<Ok<Map<String, Object?>>>(),
-        reason: 'configure returns Ok',
-      );
+      expect(cfgRes, isA<Ok<Map<String, Object?>>>(), reason: 'configure Ok');
       expect(api.lastConfig?.fps, 60, reason: 'config forwarded to Pigeon');
 
       final setRes = await backend.set(
         CameraControls(shutterMode: 'cap', shutterCapS: 0.004, torch: false),
       );
       expect(setRes, isA<Ok<Map<String, Object?>>>(), reason: 'set returns Ok');
-      expect(
-        api.lastControls?.shutterCapS,
-        0.004,
-        reason: 'controls forwarded',
-      );
+      expect(api.lastControls?.shutterCapS, 0.004, reason: 'controls sent');
 
       expect((await backend.aimTextureId() as Ok<int?>).value, 42);
       expect((await backend.hostTimeNs() as Ok<int>).value, 1234567890);
@@ -166,18 +105,31 @@ void main() {
     },
   );
 
-  test('PigeonCameraBackend turns PlatformException into Err', () async {
+  test('a native camera error keeps its id and its fix', () async {
     final backend = PigeonCameraBackend(
-      api: _FakePigeonCameraApi(throwOnScan: true),
+      api: _GoldenCameraApi(
+        scanError: PlatformException(
+          code: 'camera.encoder.create',
+          message: 'VideoToolbox refused the session.',
+          details: 'Pick a smaller mode in AImation.',
+        ),
+      ),
     );
-    final scanRes = await backend.scan();
-    expect(
-      scanRes,
-      isA<Err<CapabilityReport>>(),
-      reason: 'exception becomes Err',
+    final err = await backend.scan() as Err<CapabilityReport>;
+    expect(err.id, 'camera.encoder.create', reason: 'native id is kept');
+    expect(err.message, 'VideoToolbox refused the session.');
+    expect(err.fix, 'Pick a smaller mode in AImation.', reason: 'details fix');
+  });
+
+  test('a platform error without a camera id takes the call id', () async {
+    final backend = PigeonCameraBackend(
+      api: _GoldenCameraApi(
+        scanError: PlatformException(code: 'channel-error', message: 'Gone'),
+      ),
     );
-    final err = scanRes as Err<CapabilityReport>;
-    expect(err.id, 'camera.scan', reason: 'error carries stable dotted id');
-    expect(err.message, 'Denied', reason: 'preserves platform error message');
+    final err = await backend.scan() as Err<CapabilityReport>;
+    expect(err.id, 'camera.scan', reason: 'the call names the error');
+    expect(err.message, 'Gone', reason: 'preserves platform error message');
+    expect(err.fix, 'Grant camera permission and retry.');
   });
 }

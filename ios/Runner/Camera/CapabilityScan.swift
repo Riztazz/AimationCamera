@@ -10,16 +10,7 @@ enum CapabilityScan {
   private static let phoneIdKey = "aimation.camera.phoneId"
 
   static func scan(systemVersion: String, model: String, deviceName: String) -> [String: Any] {
-    let types: [AVCaptureDevice.DeviceType] = [
-      .builtInWideAngleCamera,
-      .builtInTelephotoCamera,
-      .builtInUltraWideCamera,
-    ]
-    let discovery = AVCaptureDevice.DiscoverySession(
-      deviceTypes: types,
-      mediaType: .video,
-      position: .back
-    )
+    let discovery = CaptureFormat.backLensDiscovery()
     let lenses = discovery.devices.map { buildLensEntry($0) }
     let notUsed = buildNotUsedYet(discovery: discovery)
     let motion = CMMotionManager()
@@ -110,27 +101,13 @@ enum CapabilityScan {
 
   private static func supportedModes(for device: AVCaptureDevice) -> [[String: Any]] {
     let targets: [(Int32, Int32)] = [(1280, 720), (1920, 1080), (3840, 2160)]
-    let candidateFps = [30, 60, 120]
+    let candidateFps: [Int32] = [30, 60, 120]
     var out: [[String: Any]] = []
     for (w, h) in targets {
-      var fpsSet = Set<Int>()
-      for fmt in device.formats {
-        let desc = fmt.formatDescription
-        guard CMFormatDescriptionGetMediaType(desc) == kCMMediaType_Video else { continue }
-        let sub = CMFormatDescriptionGetMediaSubType(desc)
-        guard sub == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-          || sub == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-        else { continue }
-        let dims = CMVideoFormatDescriptionGetDimensions(desc)
-        guard dims.width == w && dims.height == h else { continue }
-        for range in fmt.videoSupportedFrameRateRanges {
-          for f in candidateFps where Double(f) >= range.minFrameRate && Double(f) <= range.maxFrameRate {
-            fpsSet.insert(f)
-          }
-        }
-      }
-      if !fpsSet.isEmpty {
-        out.append(["w": Int(w), "h": Int(h), "fps": fpsSet.sorted()])
+      let sized = CaptureFormat.formats(of: device, width: w, height: h)
+      let fps = candidateFps.filter { f in sized.contains { CaptureFormat.supports($0, fps: f) } }
+      if !fps.isEmpty {
+        out.append(["w": Int(w), "h": Int(h), "fps": fps.map { Int($0) }])
       }
     }
     return out

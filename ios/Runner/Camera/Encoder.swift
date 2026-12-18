@@ -3,25 +3,6 @@ import CoreVideo
 import Foundation
 import VideoToolbox
 
-/// Per-frame metadata carried from capture through VideoToolbox to Dart.
-struct FrameMeta {
-  let frameIndex: Int64
-  let captureTimeNs: Int64
-  let exposureNs: Int64
-  let iso: Double
-  let lensPosition: Double
-  let fx: Double
-  let fy: Double
-  let cx: Double
-  let cy: Double
-  let zoom: Double
-  let width: Int64
-  let height: Int64
-  let flags: Int64
-  let gravity: (Double, Double, Double)
-  let rotationRate: (Double, Double, Double)
-}
-
 /// One Annex B encoded packet ready to cross Pigeon (`kind`: 0=SPS/PPS, 1=key, 2=delta).
 struct EncodedPacket {
   let kind: Int64
@@ -29,115 +10,85 @@ struct EncodedPacket {
   let annexB: Data
 }
 
+/// Where the capture sends what it makes: each encoded packet, and the failure that ends the stream.
+struct FrameSink {
+  let send: (EncodedPacket) -> Void
+  let fail: (PigeonError) -> Void
+}
+
+/// The encoder's size, rate and key frame interval, as configure set them.
+struct EncoderConfig {
+  let width: Int32
+  let height: Int32
+  let fps: Int32
+  let mbps: Int32
+  let keyIntervalS: Int32
+}
+
 /// Hardware H.264 High VideoToolbox encoder emitting Annex B packets.
+///
+/// It keeps its config, so start opens a session that stop closed, and a
+/// session iOS invalidated while the app was in the background
+/// (kVTInvalidSessionErr) is opened again from it on the next frame.
 final class VideoEncoder {
-  private static let startCode = Data([0x00, 0x00, 0x00, 0x01])
   private var session: VTCompressionSession?
+  private var config: EncoderConfig?
+  private let keyLock = NSLock()
+  private var keyFrameWanted = false
 
-  func configure(
-    width: Int32,
-    height: Int32,
-    fps: Int32,
-    mbps: Int32,
-    keyIntervalS: Int32
-  ) -> OSStatus {
+  /// Opens a session for [config] and keeps the config.
+  func configure(_ config: EncoderConfig) throws {
     stop()
-    var sessionOpt: VTCompressionSession?
-    let status = VTCompressionSessionCreate(
-      allocator: kCFAllocatorDefault,
-      width: width,
-      height: height,
-      codecType: kCMVideoCodecType_H264,
-      encoderSpecification: nil,
-      imageBufferAttributes: nil,
-      compressedDataAllocator: nil,
-      outputCallback: nil,
-      refcon: nil,
-      compressionSessionOut: &sessionOpt
-    )
-    guard status == noErr, let created = sessionOpt else { return status }
-
-    let bitRate = Int64(max(1, mbps)) * 1_000_000
-    let byteLimit = Int64(max(1, mbps)) * 125_000
-    let keyFrames = max(1, fps * max(1, keyIntervalS))
-
-    _ = VTSessionSetProperty(
-      created,
-      key: kVTCompressionPropertyKey_ProfileLevel,
-      value: kVTProfileLevel_H264_High_AutoLevel
-    )
-    _ = VTSessionSetProperty(
-      created,
-      key: kVTCompressionPropertyKey_RealTime,
-      value: kCFBooleanTrue
-    )
-    _ = VTSessionSetProperty(
-      created,
-      key: kVTCompressionPropertyKey_AllowFrameReordering,
-      value: kCFBooleanFalse
-    )
-    _ = VTSessionSetProperty(
-      created,
-      key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
-      value: NSNumber(value: max(1, keyIntervalS))
-    )
-    _ = VTSessionSetProperty(
-      created,
-      key: kVTCompressionPropertyKey_MaxKeyFrameInterval,
-      value: NSNumber(value: keyFrames)
-    )
-    _ = VTSessionSetProperty(
-      created,
-      key: kVTCompressionPropertyKey_ExpectedFrameRate,
-      value: NSNumber(value: max(1, fps))
-    )
-    _ = VTSessionSetProperty(
-      created,
-      key: kVTCompressionPropertyKey_AverageBitRate,
-      value: NSNumber(value: bitRate)
-    )
-    let limits: [NSNumber] = [NSNumber(value: byteLimit), NSNumber(value: 1)]
-    _ = VTSessionSetProperty(
-      created,
-      key: kVTCompressionPropertyKey_DataRateLimits,
-      value: limits as CFArray
-    )
-    _ = VTCompressionSessionPrepareToEncodeFrames(created)
-    session = created
-    return noErr
+    self.config = config
+    try open(config)
   }
 
+  /// Opens a session from the kept config when none is open. Before the first
+  /// configure it opens nothing: configure opens the session then.
+  func reopenIfClosed() throws {
+    guard session == nil, let config else { return }
+    try open(config)
+  }
+
+  /// Makes the next frame a key frame. Safe from any thread.
+  func requestKeyFrame() {
+    keyLock.lock()
+    keyFrameWanted = true
+    keyLock.unlock()
+  }
+
+  /// Encodes one frame. Before the first configure no session is open and the
+  /// frame is not encoded. A failure other than an invalidated session goes to
+  /// [sink] as a Pigeon error.
   func encode(
     pixelBuffer: CVPixelBuffer,
     pts: CMTime,
     duration: CMTime,
     meta: FrameMeta,
-    onPacket: @escaping (EncodedPacket) -> Void
+    sink: FrameSink
   ) {
     guard let active = session else { return }
-    var flags = VTEncodeInfoFlags()
-    _ = VTCompressionSessionEncodeFrame(
-      active,
-      imageBuffer: pixelBuffer,
-      presentationTimeStamp: pts,
-      duration: duration,
-      frameProperties: nil,
-      infoFlagsOut: &flags,
-      outputHandler: { status, infoFlags, sampleBuffer in
-        guard status == noErr,
-          !infoFlags.contains(.frameDropped),
-          let sb = sampleBuffer
-        else { return }
-        let isKey = Self.isKeyFrame(sb)
-        if isKey, let paramData = Self.extractParameterSets(sb) {
-          onPacket(EncodedPacket(kind: 0, meta: meta, annexB: paramData))
-        }
-        guard let annexB = Self.convertAvccToAnnexB(sb) else { return }
-        onPacket(EncodedPacket(kind: isKey ? 1 : 2, meta: meta, annexB: annexB))
+    var status = submit(active, pixelBuffer, pts, duration, meta, sink)
+    if status == OSStatus(kVTInvalidSessionErr), let config {
+      NSLog("%@", "camera: VideoToolbox invalidated the encoder session; opening it again")
+      stop()
+      do {
+        try open(config)
+      } catch {
+        sink.fail(error as? PigeonError ?? Self.failure("camera.encoder.create", "\(error)"))
+        return
       }
-    )
+      guard let reopened = session else { return }
+      status = submit(reopened, pixelBuffer, pts, duration, meta, sink)
+    }
+    if status != noErr {
+      sink.fail(Self.failure(
+        "camera.encoder.encode",
+        "VideoToolbox refused frame \(meta.frameIndex) with status \(status)."))
+    }
   }
 
+  /// Closes the session and keeps the config.
   func stop() {
     guard let active = session else { return }
     session = nil
@@ -145,65 +96,104 @@ final class VideoEncoder {
     VTCompressionSessionInvalidate(active)
   }
 
-  private static func isKeyFrame(_ sb: CMSampleBuffer) -> Bool {
-    guard let raw = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false),
-      let list = raw as? [[CFString: Any]],
-      let first = list.first
-    else { return true }
-    let notSync = (first[kCMSampleAttachmentKey_NotSync] as? Bool) ?? false
-    return !notSync
+  private func submit(
+    _ active: VTCompressionSession,
+    _ pixelBuffer: CVPixelBuffer,
+    _ pts: CMTime,
+    _ duration: CMTime,
+    _ meta: FrameMeta,
+    _ sink: FrameSink
+  ) -> OSStatus {
+    keyLock.lock()
+    let forceKey = keyFrameWanted
+    keyFrameWanted = false
+    keyLock.unlock()
+    let properties: CFDictionary? =
+      forceKey ? ([kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary) : nil
+    var flags = VTEncodeInfoFlags()
+    return VTCompressionSessionEncodeFrame(
+      active,
+      imageBuffer: pixelBuffer,
+      presentationTimeStamp: pts,
+      duration: duration,
+      frameProperties: properties,
+      infoFlagsOut: &flags,
+      outputHandler: { status, infoFlags, sampleBuffer in
+        // A frame of an invalidated session is lost, which leaves a frameIndex
+        // gap, and the next encode opens the session again.
+        if status == OSStatus(kVTInvalidSessionErr) { return }
+        guard status == noErr else {
+          sink.fail(Self.failure(
+            "camera.encoder.output",
+            "VideoToolbox failed frame \(meta.frameIndex) with status \(status)."))
+          return
+        }
+        // A frame the encoder dropped leaves a frameIndex gap.
+        guard !infoFlags.contains(.frameDropped), let sb = sampleBuffer else { return }
+        let isKey = AnnexB.isKeyFrame(sb)
+        if isKey, let parameterSets = AnnexB.parameterSets(sb) {
+          sink.send(EncodedPacket(kind: 0, meta: meta, annexB: parameterSets))
+        }
+        guard let annexB = AnnexB.frame(sb) else { return }
+        sink.send(EncodedPacket(kind: isKey ? 1 : 2, meta: meta, annexB: annexB))
+      }
+    )
   }
 
-  private static func extractParameterSets(_ sb: CMSampleBuffer) -> Data? {
-    guard let desc = CMSampleBufferGetFormatDescription(sb) else { return nil }
-    var out = Data()
-    for idx in 0..<2 {
-      var ptr: UnsafePointer<UInt8>?
-      var size = 0
-      let st = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-        desc,
-        parameterSetIndex: idx,
-        parameterSetPointerOut: &ptr,
-        parameterSetSizeOut: &size,
-        parameterSetCountOut: nil,
-        nalUnitHeaderLengthOut: nil
-      )
-      guard st == noErr, let base = ptr, size > 0 else { return nil }
-      out.append(startCode)
-      out.append(base, count: size)
+  private func open(_ config: EncoderConfig) throws {
+    var created: VTCompressionSession?
+    let status = VTCompressionSessionCreate(
+      allocator: kCFAllocatorDefault,
+      width: config.width,
+      height: config.height,
+      codecType: kCMVideoCodecType_H264,
+      encoderSpecification: nil,
+      imageBufferAttributes: nil,
+      compressedDataAllocator: nil,
+      outputCallback: nil,
+      refcon: nil,
+      compressionSessionOut: &created
+    )
+    guard status == noErr, let created else {
+      throw Self.failure(
+        "camera.encoder.create",
+        "VideoToolbox refused an H.264 session of \(config.width)x\(config.height) "
+          + "at \(config.fps) fps with status \(status).")
     }
-    return out
+    let fps = max(1, config.fps)
+    let keyIntervalS = max(1, config.keyIntervalS)
+    let mbps = Int64(max(1, config.mbps))
+    let properties: [(CFString, CFTypeRef)] = [
+      (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel),
+      (kVTCompressionPropertyKey_RealTime, true as NSNumber),
+      (kVTCompressionPropertyKey_AllowFrameReordering, false as NSNumber),
+      (kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, NSNumber(value: keyIntervalS)),
+      (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: Int64(fps) * Int64(keyIntervalS))),
+      (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: fps)),
+      (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: mbps * 1_000_000)),
+      (
+        kVTCompressionPropertyKey_DataRateLimits,
+        [NSNumber(value: mbps * 125_000), NSNumber(value: 1)] as CFArray
+      ),
+    ]
+    let refused = properties.first { VTSessionSetProperty(created, key: $0.0, value: $0.1) != noErr }
+    let prepared = VTCompressionSessionPrepareToEncodeFrames(created)
+    guard refused == nil, prepared == noErr else {
+      VTCompressionSessionInvalidate(created)
+      throw Self.failure(
+        "camera.encoder.create",
+        "VideoToolbox refused \(refused.map { $0.0 as String } ?? "to prepare") "
+          + "for \(config.width)x\(config.height) at \(config.fps) fps.")
+    }
+    session = created
   }
 
-  private static func convertAvccToAnnexB(_ sb: CMSampleBuffer) -> Data? {
-    guard let bb = CMSampleBufferGetDataBuffer(sb) else { return nil }
-    let totalLen = CMBlockBufferGetDataLength(bb)
-    guard totalLen > 4 else { return nil }
-    var avcc = Data(count: totalLen)
-    let copyStatus = avcc.withUnsafeMutableBytes { buf -> OSStatus in
-      guard let base = buf.baseAddress else { return -1 }
-      return CMBlockBufferCopyDataBytes(
-        bb,
-        atOffset: 0,
-        dataLength: totalLen,
-        destination: base
-      )
-    }
-    guard copyStatus == kCMBlockBufferNoErr else { return nil }
-    var annexB = Data(capacity: totalLen + 16)
-    var offset = 0
-    while offset + 4 <= totalLen {
-      let b0 = Int(avcc[offset])
-      let b1 = Int(avcc[offset + 1])
-      let b2 = Int(avcc[offset + 2])
-      let b3 = Int(avcc[offset + 3])
-      let naluLen = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
-      offset += 4
-      guard naluLen > 0, offset + naluLen <= totalLen else { break }
-      annexB.append(startCode)
-      annexB.append(avcc.subdata(in: offset..<(offset + naluLen)))
-      offset += naluLen
-    }
-    return annexB.isEmpty ? nil : annexB
+  private static func failure(_ id: String, _ message: String) -> PigeonError {
+    NSLog("%@", "camera: \(id): \(message)")
+    return PigeonError(
+      code: id,
+      message: message,
+      details: "Stop and start the camera from AImation. If it repeats, pick a smaller mode."
+    )
   }
 }

@@ -1,48 +1,64 @@
+import AVFoundation
 import CoreMedia
 import Flutter
 import Foundation
 import UIKit
 
-/// Implements Pigeon's `CameraApi` on one serial DispatchQueue.
+/// Implements Pigeon's `CameraApi`. One serial queue owns the capture session
+/// and its frames; the capability scan runs on a queue of its own.
 final class CameraApiImpl: CameraApi, @unchecked Sendable {
   private let queue = DispatchQueue(label: "games.reika.aimation.camera")
+  private let scanQueue = DispatchQueue(label: "games.reika.aimation.camera.scan")
   private let aimTexture = AimTexture()
   private let sensors = MotionSensors()
   private let encoder = VideoEncoder()
+  private let frameStream = FrameStream()
   private lazy var capture = CameraCaptureSession(
     sampleQueue: queue,
     aimTexture: aimTexture,
     sensors: sensors,
     encoder: encoder
   )
-  private let streamLock = NSLock()
-  private var continuation: AsyncThrowingStream<EncodedFrame, Error>.Continuation?
+  /// The first scan made with the camera permission. Touched only on scanQueue.
+  private var scanReport: String?
+
+  init() {
+    frameStream.onDrop = { [encoder] in encoder.requestKeyFrame() }
+  }
 
   func registerTexture(with registry: FlutterTextureRegistry) {
     aimTexture.register(with: registry)
   }
 
+  /// The scan opens one capture session per back lens to learn whether it
+  /// delivers intrinsics. It runs once, at the app's start, before any stream,
+  /// and later calls answer its kept report, so a scan never takes the camera
+  /// from a live stream. A scan before the camera permission probes nothing,
+  /// so it is not kept.
   func scan() async throws -> String {
-    let (sysVer, model, name) = await MainActor.run {
+    let (systemVersion, model, name) = await MainActor.run {
       (UIDevice.current.systemVersion, UIDevice.current.model, UIDevice.current.name)
     }
     return await withCheckedContinuation { cont in
-      queue.async {
-        let report = CapabilityScan.scan(
-          systemVersion: sysVer,
-          model: model,
-          deviceName: name
-        )
-        cont.resume(returning: Self.encodeJson(report))
+      scanQueue.async {
+        if let kept = self.scanReport {
+          cont.resume(returning: kept)
+          return
+        }
+        let report = Self.encodeJson(
+          CapabilityScan.scan(systemVersion: systemVersion, model: model, deviceName: name))
+        if AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
+          self.scanReport = report
+        }
+        cont.resume(returning: report)
       }
     }
   }
 
   func configure(config: CameraConfig) async throws -> String {
-    await withCheckedContinuation { cont in
+    try await withCheckedThrowingContinuation { cont in
       queue.async {
-        let settings = self.capture.configure(config: config)
-        cont.resume(returning: Self.encodeJson(settings))
+        cont.resume(with: Result { Self.encodeJson(try self.capture.configure(config: config)) })
       }
     }
   }
@@ -50,19 +66,16 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   func set(controls: CameraControls) async throws -> String {
     await withCheckedContinuation { cont in
       queue.async {
-        let settings = self.capture.applyControls(controls: controls)
-        cont.resume(returning: Self.encodeJson(settings))
+        cont.resume(returning: Self.encodeJson(self.capture.applyControls(controls: controls)))
       }
     }
   }
 
   func start() async throws {
-    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+    let sink = FrameSink(send: frameStream.send, fail: frameStream.fail)
+    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
       queue.async {
-        self.capture.start { [weak self] packet in
-          self?.emitPacket(packet)
-        }
-        cont.resume()
+        cont.resume(with: Result { try self.capture.start(sink: sink) })
       }
     }
   }
@@ -71,6 +84,10 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
       queue.async {
         self.capture.stop()
+        NSLog(
+          "%@",
+          "camera: stopped; \(self.capture.cameraDrops) frames dropped by the camera, "
+            + "\(self.frameStream.droppedFrames) by the frame stream")
         cont.resume()
       }
     }
@@ -86,56 +103,19 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   }
 
   func frames() -> AsyncThrowingStream<EncodedFrame, Error> {
-    AsyncThrowingStream { cont in
-      self.streamLock.lock()
-      self.continuation?.finish()
-      self.continuation = cont
-      self.streamLock.unlock()
-      cont.onTermination = { [weak self] _ in
-        self?.streamLock.lock()
-        self?.continuation = nil
-        self?.streamLock.unlock()
-      }
-    }
-  }
-
-  private func emitPacket(_ packet: EncodedPacket) {
-    streamLock.lock()
-    let active = continuation
-    streamLock.unlock()
-    guard let cont = active else { return }
-    let m = packet.meta
-    let frame = EncodedFrame(
-      stream: 0,
-      kind: packet.kind,
-      flags: m.flags,
-      frameIndex: m.frameIndex,
-      captureTimeNs: m.captureTimeNs,
-      exposureNs: m.exposureNs,
-      iso: m.iso,
-      lensPosition: m.lensPosition,
-      fx: m.fx,
-      fy: m.fy,
-      cx: m.cx,
-      cy: m.cy,
-      zoom: m.zoom,
-      width: m.width,
-      height: m.height,
-      gravityX: m.gravity.0,
-      gravityY: m.gravity.1,
-      gravityZ: m.gravity.2,
-      rotationRateX: m.rotationRate.0,
-      rotationRateY: m.rotationRate.1,
-      rotationRateZ: m.rotationRate.2,
-      bytes: FlutterStandardTypedData(bytes: packet.annexB)
-    )
-    cont.yield(frame)
+    frameStream.open()
   }
 
   private static func encodeJson(_ object: [String: Any]) -> String {
-    guard let data = try? JSONSerialization.data(withJSONObject: object, options: []),
+    // JSONSerialization raises an exception on NaN or infinity, so the
+    // object is checked first. Dart refuses the empty object with its shape.
+    guard JSONSerialization.isValidJSONObject(object),
+      let data = try? JSONSerialization.data(withJSONObject: object, options: []),
       let text = String(data: data, encoding: .utf8)
-    else { return "{}" }
+    else {
+      NSLog("%@", "camera: a native reply is not valid JSON: \(object)")
+      return "{}"
+    }
     return text
   }
 }
