@@ -14,22 +14,12 @@ final RegExp _hex64 = RegExp(r'^[0-9a-f]{64}$');
 
 /// Parsed QR pairing target for the native phone link.
 final class LinkTarget {
-  /// PC IPv4 or hostname.
   final String host;
-
-  /// One-session link key from the QR query parameter `key`.
   final String key;
-
-  /// Expected lowercase 64-char SHA-256 hex digest of the server's DER certificate.
   final String fingerprintHex;
-
-  /// QR link version (`1`).
   final int version;
-
-  /// Native WebSocket port (`47614` by default).
   final int wsPort;
 
-  /// Creates a parsed link target.
   const LinkTarget({
     required this.host,
     required this.key,
@@ -123,9 +113,14 @@ final class PhoneLinkClient {
   final Clock _clock;
   final StreamController<ControlMessage> _incoming =
       StreamController<ControlMessage>.broadcast();
+  final StreamController<Err<Object?>> _errors =
+      StreamController<Err<Object?>>.broadcast();
+  final Completer<void> _done = Completer<void>();
   late final StreamSubscription<Object?> _controlSub;
+  late final StreamSubscription<Object?> _mediaSub;
   Timer? _statusTimer;
   bool _closed = false;
+  Future<void>? _closeFuture;
 
   PhoneLinkClient._(
     this._httpClient,
@@ -135,20 +130,17 @@ final class PhoneLinkClient {
   ) {
     _controlSub = _controlSocket.listen(
       _onControlData,
-      onDone: () {
-        if (!_incoming.isClosed) {
-          unawaited(_incoming.close());
-        }
-      },
-      onError: (_) {
-        if (!_incoming.isClosed) {
-          unawaited(_incoming.close());
-        }
-      },
+      onDone: _onSocketClosed,
+      onError: (_) => _onSocketClosed(),
+    );
+    _mediaSub = _mediaSocket.listen(
+      (_) {},
+      onDone: _onSocketClosed,
+      onError: (_) => _onSocketClosed(),
     );
   }
 
-  /// Connects `/control` and `/media` to [target], enforcing certificate SHA-256 pinning, and sends [hello].
+  /// Connects `/control` and `/media` to [target] with no trusted system roots so every cert goes through SHA-256 pinning.
   static Future<Result<PhoneLinkClient>> connect({
     required LinkTarget target,
     required HelloMessage hello,
@@ -156,7 +148,8 @@ final class PhoneLinkClient {
   }) async {
     final effectiveClock = clock ?? StopwatchClock();
     var certRejected = false;
-    final httpClient = HttpClient()
+    final context = SecurityContext(withTrustedRoots: false);
+    final httpClient = HttpClient(context: context)
       ..badCertificateCallback = (X509Certificate cert, String host, int port) {
         final digest = sha256.convert(cert.der).toString();
         if (digest == target.fingerprintHex) {
@@ -213,13 +206,22 @@ final class PhoneLinkClient {
   /// Broadcast stream of parsed incoming [ControlMessage]s from AImation.
   Stream<ControlMessage> get incoming => _incoming.stream;
 
+  /// Broadcast stream of non-fatal link or protocol errors surfaced on this connection.
+  Stream<Err<Object?>> get errors => _errors.stream;
+
+  /// Completes when either socket closes or [close] is called.
+  Future<void> get done => _done.future;
+
+  /// Whether this link has been closed locally or by the remote peer.
+  bool get isClosed => _closed;
+
   /// Sends one [ControlMessage] as exact compact JSON text on `/control`.
   Result<void> sendControl(ControlMessage message) {
     if (_closed) {
       return const Err(
         id: 'link.closed',
         message: 'Cannot send a control message on a closed link.',
-        fix: 'Reconnect to AImation before sending messages.',
+        fix: 'Reconnect to AImation.',
       );
     }
     try {
@@ -240,7 +242,7 @@ final class PhoneLinkClient {
       return const Err(
         id: 'link.closed',
         message: 'Cannot send a media frame on a closed link.',
-        fix: 'Reconnect to AImation before sending frames.',
+        fix: 'Reconnect to AImation.',
       );
     }
     final packet = Uint8List(frameHeaderBytes + payload.length);
@@ -267,44 +269,107 @@ final class PhoneLinkClient {
   }) {
     _statusTimer?.cancel();
     _statusTimer = Timer.periodic(interval, (_) {
-      if (!_closed) {
-        sendControl(buildStatus());
+      if (_closed) {
+        return;
+      }
+      if (sendControl(buildStatus()) case Err(
+        :final id,
+        :final message,
+        :final fix,
+      )) {
+        _emitError(Err<Object?>(id: id, message: message, fix: fix));
       }
     });
   }
 
   /// Closes both WebSockets, stops timers, and releases the underlying [HttpClient].
-  Future<void> close() async {
-    if (_closed) {
-      return;
+  Future<void> close() {
+    if (_closeFuture != null) {
+      return _closeFuture!;
     }
     _closed = true;
     _statusTimer?.cancel();
     _statusTimer = null;
-    await _controlSub.cancel();
-    await _controlSocket.close();
-    await _mediaSocket.close();
-    _httpClient.close(force: true);
-    if (!_incoming.isClosed) {
-      await _incoming.close();
+    if (!_done.isCompleted) {
+      _done.complete();
+    }
+    _closeFuture = _doClose();
+    return _closeFuture!;
+  }
+
+  Future<void> _doClose() async {
+    try {
+      await _controlSocket.close().timeout(
+        const Duration(milliseconds: 300),
+        onTimeout: () {},
+      );
+      await _mediaSocket.close().timeout(
+        const Duration(milliseconds: 300),
+        onTimeout: () {},
+      );
+      await _controlSub.cancel().timeout(
+        const Duration(milliseconds: 300),
+        onTimeout: () {},
+      );
+      await _mediaSub.cancel().timeout(
+        const Duration(milliseconds: 300),
+        onTimeout: () {},
+      );
+    } finally {
+      _httpClient.close(force: true);
+      if (!_incoming.isClosed) {
+        await _incoming.close();
+      }
+      if (!_errors.isClosed) {
+        await _errors.close();
+      }
+    }
+  }
+
+  void _onSocketClosed() {
+    unawaited(close());
+  }
+
+  void _emitError(Err<Object?> err) {
+    if (!_errors.isClosed) {
+      _errors.add(err);
     }
   }
 
   void _onControlData(Object? raw) {
     final t1 = _clock.nowNs();
     if (raw is! String) {
+      const err = Err<Object?>(
+        id: 'phone.message.json',
+        message: 'Control socket received a non-text frame.',
+        fix: 'Send compact UTF-8 JSON text messages on /control.',
+      );
+      _emitError(err);
+      sendControl(ErrorMessage(id: err.id, message: err.message, fix: err.fix));
       return;
     }
-    final parsed = ControlMessage.parse(raw);
-    if (parsed case Ok(:final value)) {
-      if (value is SyncMessage) {
-        sendControl(
-          SyncedMessage(t0Ns: value.t0Ns, t1Ns: t1, t2Ns: _clock.nowNs()),
-        );
-      }
-      if (!_incoming.isClosed) {
-        _incoming.add(value);
-      }
+    switch (ControlMessage.parse(raw)) {
+      case Ok(:final value):
+        if (value is SyncMessage) {
+          final reply = SyncedMessage(
+            t0Ns: value.t0Ns,
+            t1Ns: t1,
+            t2Ns: _clock.nowNs(),
+          );
+          if (sendControl(reply) case Err(
+            :final id,
+            :final message,
+            :final fix,
+          )) {
+            _emitError(Err<Object?>(id: id, message: message, fix: fix));
+          }
+        }
+        if (!_incoming.isClosed) {
+          _incoming.add(value);
+        }
+      case Err(:final id, :final message, :final fix):
+        _emitError(Err<Object?>(id: id, message: message, fix: fix));
+        sendControl(ErrorMessage(id: id, message: message, fix: fix));
     }
   }
 }
