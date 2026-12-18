@@ -81,11 +81,11 @@ func runEncoder4k60Probe(nowHostNs: @escaping () -> Int64) -> [String: Any] {
     var flags = VTEncodeInfoFlags()
     let status = VTCompressionSessionEncodeFrameWithOutputHandler(
       session,
-      imageBuffer: buffers[idx % buffers.count],
-      presentationTimeStamp: pts,
-      duration: dur,
-      frameProperties: nil,
-      infoFlagsOut: &flags
+      buffers[idx % buffers.count],
+      pts,
+      dur,
+      nil,
+      &flags
     ) { cbStatus, cbFlags, sampleBuffer in
       let doneNs = nowHostNs()
       lock.lock()
