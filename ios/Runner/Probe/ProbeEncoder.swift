@@ -79,29 +79,30 @@ func runEncoder4k60Probe(nowHostNs: @escaping () -> Int64) -> [String: Any] {
     let submitNs = nowHostNs()
     let pts = CMTime(value: Int64(idx), timescale: 60)
     var flags = VTEncodeInfoFlags()
-    let status = VTCompressionSessionEncodeFrameWithOutputHandler(
+    let status = VTCompressionSessionEncodeFrame(
       session,
-      buffers[idx % buffers.count],
-      pts,
-      dur,
-      nil,
-      &flags
-    ) { cbStatus, cbFlags, sampleBuffer in
-      let doneNs = nowHostNs()
-      lock.lock()
-      defer { lock.unlock() }
-      if cbStatus != noErr || sampleBuffer == nil || cbFlags.contains(.frameDropped) {
-        dropped += 1
-        return
+      imageBuffer: buffers[idx % buffers.count],
+      presentationTimeStamp: pts,
+      duration: dur,
+      frameProperties: nil,
+      infoFlagsOut: &flags,
+      outputHandler: { cbStatus, cbFlags, sampleBuffer in
+        let doneNs = nowHostNs()
+        lock.lock()
+        defer { lock.unlock() }
+        if cbStatus != noErr || sampleBuffer == nil || cbFlags.contains(.frameDropped) {
+          dropped += 1
+          return
+        }
+        framesOut += 1
+        if let sb = sampleBuffer, let bb = CMSampleBufferGetDataBuffer(sb) {
+          totalBytes += CMBlockBufferGetDataLength(bb)
+        }
+        let ms = Double(doneNs - submitNs) / 1e6
+        encodeSumMs += ms
+        if ms > encodeMaxMs { encodeMaxMs = ms }
       }
-      framesOut += 1
-      if let sb = sampleBuffer, let bb = CMSampleBufferGetDataBuffer(sb) {
-        totalBytes += CMBlockBufferGetDataLength(bb)
-      }
-      let ms = Double(doneNs - submitNs) / 1e6
-      encodeSumMs += ms
-      if ms > encodeMaxMs { encodeMaxMs = ms }
-    }
+    )
     if status != noErr {
       lock.lock()
       dropped += 1
