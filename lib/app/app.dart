@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -60,10 +61,15 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.android);
+    final screen = !kIsWeb && !isMobile
+        ? (Platform.environment['AIMATION_SCREEN'] ?? '')
+        : '';
     _camera =
         widget.cameraBackend ??
         (isMobile ? PigeonCameraBackend() : FakeCameraBackend());
-    _link = widget.linkClient ?? FakeLinkClient();
+    _link =
+        widget.linkClient ??
+        (screen == 'live' ? FakeLinkClient() : LinkRepository());
     _store = widget.pairingStore ?? SharedPrefsPairingStore();
     final probeGateway =
         widget.probeGateway ??
@@ -82,6 +88,11 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
       repository: ProbeRepository(gateway: probeGateway),
     );
     unawaited(_pairVm.init());
+    if (screen == 'live') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openLive());
+    } else if (screen == 'settings') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openSettings());
+    }
   }
 
   @override
