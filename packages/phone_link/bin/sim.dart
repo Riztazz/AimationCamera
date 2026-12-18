@@ -41,19 +41,51 @@ Future<void> main(List<String> args) async {
     return;
   }
 
-  final pin = parsed.sharedPin ?? _readSharedPin() ?? parsedMsg.shared;
+  final pinRes = parsed.sharedPin != null
+      ? Ok<String>(parsed.sharedPin!)
+      : _readSharedPin();
+  if (pinRes case Err(:final id, :final message, :final fix)) {
+    stderr.writeln('$id: $message $fix');
+    exitCode = 1;
+    return;
+  }
+  final pin = (pinRes as Ok<String>).value;
+  stdout.writeln('shared pin: $pin');
+
   final hello = parsedMsg.copyWith(
     protocol: parsed.protocol ?? parsedMsg.protocol,
     shared: pin,
   );
 
   final clipBytes = await File(parsed.clipPath).readAsBytes();
-  final accessUnits = splitAnnexB(clipBytes);
-  if (accessUnits.isEmpty) {
-    stderr.writeln('Clip ${parsed.clipPath} contains no Annex B access units.');
+  final unitsRes = splitAnnexB(clipBytes);
+  if (unitsRes case Err(:final id, :final message, :final fix)) {
+    stderr.writeln('$id: $message $fix');
     exitCode = 1;
     return;
   }
+  final accessUnits = (unitsRes as Ok<List<AnnexBAccessUnit>>).value;
+  final spsNal = accessUnits
+      .firstWhere((u) => u.spsNal != null, orElse: () => accessUnits.first)
+      .spsNal;
+  if (spsNal == null) {
+    stderr.writeln(
+      'annexb.sps: Clip ${parsed.clipPath} contains no H.264 SPS NAL unit.',
+    );
+    exitCode = 1;
+    return;
+  }
+  final dimsRes = parseSpsDimensions(spsNal);
+  if (dimsRes case Err(:final id, :final message, :final fix)) {
+    stderr.writeln('$id: $message $fix');
+    exitCode = 1;
+    return;
+  }
+  final (width, height) = (dimsRes as Ok<(int, int)>).value;
+  final fx = 0.75 * width;
+  final fy = fx;
+  final cx = width / 2.0;
+  final cy = height / 2.0;
 
   final clock = StopwatchClock();
   final connectRes = await PhoneLinkClient.connect(
@@ -71,16 +103,8 @@ Future<void> main(List<String> args) async {
   var activeTake = '';
   var seq = 0;
   var frameIndex = 0;
-  final firstMode =
-      hello.lenses.isNotEmpty && hello.lenses.first.modes.isNotEmpty
-      ? hello.lenses.first.modes.first
-      : const VideoMode(widthPx: 640, heightPx: 360, fps: <int>[30]);
-  final width = firstMode.widthPx;
-  final height = firstMode.heightPx;
-  final fx = 0.75 * width;
-  final fy = fx;
-  final cx = width / 2.0;
-  final cy = height / 2.0;
+  final t0Ns = clock.nowNs();
+  final periodNs = (1000000000 / parsed.fps).round();
 
   final sub = client.incoming.listen((msg) {
     switch (msg) {
@@ -95,7 +119,7 @@ Future<void> main(List<String> args) async {
             flags: FrameFlag.recorded,
             seq: seq,
             frameIndex: frameIndex,
-            captureTimeNs: clock.nowNs(),
+            captureTimeNs: t0Ns + frameIndex * periodNs,
             exposureNs: 0,
             iso: 0.0,
             lensPosition: 0.0,
@@ -150,9 +174,14 @@ Future<void> main(List<String> args) async {
 
   final framePeriodUs = (1000000 / parsed.fps).round();
   final pacer = Stopwatch()..start();
+  var stopStreaming = false;
 
   do {
     for (final unit in accessUnits) {
+      if (client.isClosed) {
+        stopStreaming = true;
+        break;
+      }
       final isRecording = activeTake.isNotEmpty;
       final baseFlags =
           FrameFlag.exposureLocked |
@@ -161,6 +190,7 @@ Future<void> main(List<String> args) async {
           FrameFlag.intrinsicsValid |
           FrameFlag.imuValid |
           (isRecording ? FrameFlag.recorded : 0);
+      final captureTimeNs = t0Ns + frameIndex * periodNs;
 
       if (unit.isKeyFrame && unit.parameterSetsBytes != null) {
         seq++;
@@ -170,7 +200,7 @@ Future<void> main(List<String> args) async {
           flags: baseFlags,
           seq: seq,
           frameIndex: frameIndex,
-          captureTimeNs: clock.nowNs(),
+          captureTimeNs: captureTimeNs,
           exposureNs: 4000000,
           iso: 320.0,
           lensPosition: 0.5,
@@ -187,6 +217,7 @@ Future<void> main(List<String> args) async {
         );
         if (client.sendMediaFrame(paramHeader, unit.parameterSetsBytes!)
             case Err()) {
+          stopStreaming = true;
           break;
         }
       }
@@ -198,7 +229,7 @@ Future<void> main(List<String> args) async {
         flags: baseFlags,
         seq: seq,
         frameIndex: frameIndex,
-        captureTimeNs: clock.nowNs(),
+        captureTimeNs: captureTimeNs,
         exposureNs: 4000000,
         iso: 320.0,
         lensPosition: 0.5,
@@ -214,35 +245,70 @@ Future<void> main(List<String> args) async {
         payloadBytes: unit.bytes.length,
       );
       if (client.sendMediaFrame(frameHeader, unit.bytes) case Err()) {
+        stopStreaming = true;
         break;
       }
       frameIndex++;
 
       final targetUs = frameIndex * framePeriodUs;
       final waitUs = targetUs - pacer.elapsedMicroseconds;
-      if (waitUs > 0) {
-        await Future<void>.delayed(Duration(microseconds: waitUs));
-      }
+      await Future.any<void>(<Future<void>>[
+        Future<void>.delayed(Duration(microseconds: waitUs > 0 ? waitUs : 0)),
+        client.done,
+      ]);
     }
-  } while (parsed.loop);
+  } while (parsed.loop && !stopStreaming && !client.isClosed);
 
   await sub.cancel();
   await client.close();
+  await stdout.flush();
+  exit(0);
 }
 
-String? _readSharedPin() {
-  final result = Process.runSync('git', <String>[
-    '-C',
-    '../../shared',
-    'rev-parse',
-    '--short=7',
-    'HEAD',
-  ]);
-  if (result.exitCode != 0) {
-    return null;
+Result<String> _readSharedPin() {
+  final scriptFile = File.fromUri(Platform.script);
+  final repoRoot = scriptFile.parent.parent.parent.parent;
+  final sharedDir = Directory(
+    '${repoRoot.path}${Platform.pathSeparator}shared',
+  );
+  if (!sharedDir.existsSync()) {
+    return Err(
+      id: 'sim.shared-pin',
+      message: 'Shared submodule folder not found at ${sharedDir.path}.',
+      fix: 'Run git submodule update --init shared, or pass --shared <7-char pin>.',
+    );
   }
-  final out = (result.stdout as String).trim();
-  return out.isEmpty ? null : out;
+  try {
+    final result = Process.runSync('git', <String>[
+      '-C',
+      sharedDir.path,
+      'rev-parse',
+      '--short=7',
+      'HEAD',
+    ]);
+    if (result.exitCode != 0) {
+      return Err(
+        id: 'sim.shared-pin',
+        message: 'git rev-parse failed in ${sharedDir.path}: ${result.stderr}',
+        fix: 'Pass --shared <7-char pin> or fix the shared submodule checkout.',
+      );
+    }
+    final out = (result.stdout as String).trim();
+    if (out.isEmpty) {
+      return const Err(
+        id: 'sim.shared-pin',
+        message: 'git rev-parse returned an empty pin.',
+        fix: 'Pass --shared <7-char pin>.',
+      );
+    }
+    return Ok(out);
+  } on Object catch (error) {
+    return Err(
+      id: 'sim.shared-pin',
+      message: 'Could not run git to read the shared pin: $error',
+      fix: 'Install git on PATH or pass --shared <7-char pin>.',
+    );
+  }
 }
 
 final class _SimArgs {

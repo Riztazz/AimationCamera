@@ -110,6 +110,18 @@ void main() {
         "'seq'",
       ),
       (
+        'seq above INT64_MAX',
+        '{"type":"ack","seq":9223372036854775808}',
+        'phone.message.field',
+        "'seq'",
+      ),
+      (
+        'integral double >= 2^63 in refused.asked',
+        '{"type":"settings","lens":"w","w":1920,"h":1080,"fps":60,"mbps":40,"keyInterval_s":1,"zoom":1.0,"focus":{"mode":"auto"},"shutter":{"mode":"auto"},"iso":{"mode":"auto"},"whiteBalance":{"mode":"auto"},"stabilization":"off","torch":false,"refused":[{"field":"fps","asked":1e19,"reason":"no"}]}',
+        'phone.message.field',
+        "'refused[0].asked'",
+      ),
+      (
         'float for integer seq',
         '{"type":"ack","seq":1.0}',
         'phone.message.field',
