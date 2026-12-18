@@ -1,30 +1,55 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:aimation_camera/data/probe_repository.dart';
+import 'package:aimation_camera/ui/probe/probe_view.dart';
+import 'package:aimation_camera/ui/probe/probe_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:aimation_camera/main.dart';
-
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('ProbeView runs probe and displays JSON and Share button', (
+    WidgetTester tester,
+  ) async {
+    final repo = ProbeRepository(
+      gateway: FakeProbeGateway(),
+      channelFrameCount: 5,
+      channelFrameBytes: 512,
+      clockBurstCount: 5,
+      clockDriftDelay: const Duration(milliseconds: 10),
+    );
+    final vm = ProbeViewModel(repository: repo);
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    await tester.pumpWidget(MaterialApp(home: ProbeView(viewModel: vm)));
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+    expect(
+      find.text('Run Probe'),
+      findsOneWidget,
+      reason: 'idle screen shows Run Probe button',
+    );
+    expect(
+      find.text('Share JSON'),
+      findsNothing,
+      reason: 'Share button is hidden before a run',
+    );
+
+    await tester.runAsync(() async {
+      await vm.runProbe();
+    });
     await tester.pump();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(
+      find.text('Share JSON'),
+      findsOneWidget,
+      reason: 'Share button appears once JSON is saved',
+    );
+    expect(
+      find.text('Copy JSON'),
+      findsOneWidget,
+      reason: 'Copy button appears once JSON is ready',
+    );
+    expect(
+      find.textContaining('encoder4k60'),
+      findsOneWidget,
+      reason: 'rendered JSON text includes encoder4k60 section',
+    );
+    vm.dispose();
   });
 }
