@@ -1,12 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:phone_link/phone_link.dart';
 import 'package:test/test.dart';
 
+import 'fake_pc_support.dart';
 import 'golden_support.dart';
 
 final class _SequenceClock implements Clock {
@@ -18,121 +17,6 @@ final class _SequenceClock implements Clock {
   @override
   int nowNs() =>
       _values[_index < _values.length ? _index++ : _values.length - 1];
-}
-
-final class _FakePc {
-  final HttpServer server;
-  final String fingerprintHex;
-  final String key;
-  final List<ControlMessage> controlMessages = <ControlMessage>[];
-  final List<FrameHeader> mediaHeaders = <FrameHeader>[];
-  final Completer<WebSocket> _controlReady = Completer<WebSocket>();
-  final Completer<void> _mediaDone = Completer<void>();
-  WebSocket? _mediaSocket;
-
-  _FakePc._(this.server, this.fingerprintHex, this.key) {
-    unawaited(_serve());
-  }
-
-  static Future<_FakePc> start(
-    Directory certDir, {
-    String key = 'testkey123',
-  }) async {
-    final certPath = '${certDir.path}/cert.pem';
-    final keyPath = '${certDir.path}/key.pem';
-    final derPath = '${certDir.path}/cert.der';
-    if (!File(certPath).existsSync()) {
-      final res = Process.runSync('openssl', <String>[
-        'req',
-        '-x509',
-        '-newkey',
-        'rsa:2048',
-        '-keyout',
-        keyPath,
-        '-out',
-        certPath,
-        '-days',
-        '1',
-        '-nodes',
-        '-subj',
-        '/CN=127.0.0.1',
-      ]);
-      if (res.exitCode != 0) fail('openssl failed: ${res.stderr}');
-      final derRes = Process.runSync('openssl', <String>[
-        'x509',
-        '-in',
-        certPath,
-        '-outform',
-        'DER',
-        '-out',
-        derPath,
-      ]);
-      if (derRes.exitCode != 0) fail('openssl der failed: ${derRes.stderr}');
-    }
-    final fp = sha256.convert(File(derPath).readAsBytesSync()).toString();
-    final ctx = SecurityContext()
-      ..useCertificateChain(certPath)
-      ..usePrivateKey(keyPath);
-    final server = await HttpServer.bindSecure(
-      InternetAddress.loopbackIPv4,
-      0,
-      ctx,
-    );
-    return _FakePc._(server, fp, key);
-  }
-
-  String get qrUrl =>
-      'https://127.0.0.1:47613/?key=$key&fp=$fingerprintHex&v=1';
-  Future<WebSocket> get controlSocket => _controlReady.future;
-  Future<void> get mediaDone => _mediaDone.future;
-
-  Future<void> closeClients() async {
-    if (_controlReady.isCompleted) {
-      await (await _controlReady.future).close();
-    }
-    await _mediaSocket?.close();
-  }
-
-  Future<void> _serve() async {
-    await for (final req in server) {
-      if (req.uri.queryParameters['key'] != key) {
-        req.response.statusCode = HttpStatus.forbidden;
-        await req.response.close();
-        continue;
-      }
-      final ws = await WebSocketTransformer.upgrade(req);
-      if (req.uri.path == '/control') {
-        if (!_controlReady.isCompleted) _controlReady.complete(ws);
-        ws.listen((raw) {
-          if (raw is String) {
-            final parsed = ControlMessage.parse(raw);
-            if (parsed case Ok(:final value)) controlMessages.add(value);
-          }
-        });
-      } else if (req.uri.path == '/media') {
-        _mediaSocket = ws;
-        ws.listen(
-          (raw) {
-            if (raw is List<int>) {
-              final bytes = raw is Uint8List ? raw : Uint8List.fromList(raw);
-              final decoded = FrameHeader.decode(bytes);
-              if (decoded case Ok(:final value)) mediaHeaders.add(value);
-            }
-          },
-          onDone: () {
-            if (!_mediaDone.isCompleted) _mediaDone.complete();
-          },
-        );
-      } else {
-        await ws.close();
-      }
-    }
-  }
-
-  Future<void> close() async {
-    await closeClients();
-    await server.close(force: true);
-  }
 }
 
 void main() {
@@ -184,7 +68,7 @@ void main() {
   });
 
   test('PhoneLinkClient refuses wrong certificate fingerprint with link.certificate', () async {
-    final pc = await _FakePc.start(certDir);
+    final pc = await FakePc.start(certDir);
     addTearDown(pc.close);
 
     final target = LinkTarget(
@@ -206,7 +90,7 @@ void main() {
   });
 
   test('PhoneLinkClient stamps exact injected Clock t1/t2 on synced and surfaces parse errors', () async {
-    final pc = await _FakePc.start(certDir);
+    final pc = await FakePc.start(certDir);
     addTearDown(pc.close);
 
     final target = (parseLinkAddress(
@@ -254,102 +138,60 @@ void main() {
     );
   });
 
-  test('bin/sim.dart streams 60 frames with SPS 640x360, matching paramSet timestamps, and printed pin', () async {
-    final pc = await _FakePc.start(certDir);
-    addTearDown(pc.close);
+  test(
+    'close returns only after the PC read every media frame queued before it',
+    () async {
+      final pc = await FakePc.start(certDir);
+      addTearDown(pc.close);
+      final target = (parseLinkAddress(
+        pc.qrUrl,
+        wsPort: pc.server.port,
+      ) as Ok<LinkTarget>).value;
+      final hello =
+          (ControlMessage.parse(
+                goldenFile('hello-iphone.json').readAsStringSync(),
+              ) as Ok<ControlMessage>).value
+              as HelloMessage;
+      final client = (await PhoneLinkClient.connect(
+        target: target,
+        hello: hello,
+      ) as Ok<PhoneLinkClient>).value;
 
-    final proc = await Process.start(Platform.resolvedExecutable, <String>[
-      'run',
-      'bin/sim.dart',
-      '--link',
-      pc.qrUrl,
-      '--port',
-      '${pc.server.port}',
-      '--clip',
-      'test/fixtures/clip_360p30.h264',
-      '--report',
-      '../../shared/phone-link/hello-iphone.json',
-      '--fps',
-      '600',
-    ]);
-    final stdoutText = await proc.stdout.transform(utf8.decoder).join();
-    final stderrText = await proc.stderr.transform(utf8.decoder).join();
-    expect(await proc.exitCode, 0, reason: 'sim stderr: $stderrText');
-    expect(stdoutText, contains('shared pin: '));
-
-    await pc.mediaDone.timeout(const Duration(seconds: 5));
-    final paramSets = pc.mediaHeaders
-        .where((h) => h.kind == FrameKind.parameterSets)
-        .toList();
-    final videoFrames = pc.mediaHeaders
-        .where((h) => h.kind == FrameKind.key || h.kind == FrameKind.delta)
-        .toList();
-    expect(paramSets.length, 2);
-    expect(videoFrames.length, 60);
-    expect(videoFrames.first.widthPx, 640);
-    expect(videoFrames.first.heightPx, 360);
-    expect(videoFrames.first.fx, closeTo(480.0, 1e-3));
-    expect(paramSets.first.captureTimeNs, videoFrames.first.captureTimeNs);
-  });
-
-  test('bin/sim.dart --loop honours record, stop, endOfTake + stopped, sync, and exits on close', () async {
-    final pc = await _FakePc.start(certDir);
-    addTearDown(pc.close);
-
-    final proc = await Process.start(Platform.resolvedExecutable, <String>[
-      'run',
-      'bin/sim.dart',
-      '--link',
-      pc.qrUrl,
-      '--port',
-      '${pc.server.port}',
-      '--clip',
-      'test/fixtures/clip_360p30.h264',
-      '--report',
-      '../../shared/phone-link/hello-iphone.json',
-      '--fps',
-      '120',
-      '--loop',
-    ]);
-
-    final outBuf = StringBuffer();
-    final errBuf = StringBuffer();
-    unawaited(proc.stdout.transform(utf8.decoder).forEach(outBuf.write));
-    unawaited(proc.stderr.transform(utf8.decoder).forEach(errBuf.write));
-    final serverControl = await pc.controlSocket.timeout(
-      const Duration(seconds: 5),
-    );
-    serverControl.add(const SyncMessage(t0Ns: 123456).toJsonString());
-    serverControl.add(const RecordMessage(take: 'take-sim-1').toJsonString());
-    await Future<void>.delayed(const Duration(milliseconds: 120));
-    serverControl.add(const StopMessage(take: 'take-sim-1').toJsonString());
-    await Future<void>.delayed(const Duration(milliseconds: 120));
-
-    await pc.closeClients();
-    final exit = await proc.exitCode.timeout(
-      const Duration(seconds: 5),
-      onTimeout: () {
-        proc.kill();
-        fail(
-          'sim timed out. stdout=$outBuf stderr=$errBuf control=${pc.controlMessages.length} media=${pc.mediaHeaders.length}',
+      const frames = 300;
+      final payload = Uint8List(64 * 1024);
+      for (var i = 0; i < frames; i++) {
+        final header = FrameHeader(
+          version: 1,
+          kind: FrameKind.delta,
+          flags: 0,
+          seq: i + 1,
+          frameIndex: i,
+          captureTimeNs: i,
+          exposureNs: 0,
+          iso: 0.0,
+          lensPosition: 0.0,
+          fx: 0.0,
+          fy: 0.0,
+          cx: 0.0,
+          cy: 0.0,
+          zoom: 0.0,
+          widthPx: 0,
+          heightPx: 0,
+          gravity: (0.0, 0.0, 0.0),
+          rotationRateRadPerS: (0.0, 0.0, 0.0),
+          payloadBytes: payload.length,
         );
-      },
-    );
-    expect(exit, 0);
+        expect(client.sendMediaFrame(header, payload), isA<Ok<void>>());
+      }
+      await client.close();
 
-    final synced = pc.controlMessages.whereType<SyncedMessage>().toList();
-    expect(synced.length, 1);
-    expect(synced.first.t0Ns, 123456);
-    expect(synced.first.t1Ns, lessThanOrEqualTo(synced.first.t2Ns));
-
-    final stopped = pc.controlMessages.whereType<StoppedMessage>().toList();
-    expect(stopped.length, 1);
-    expect(stopped.first.take, 'take-sim-1');
-
-    final endFrames = pc.mediaHeaders
-        .where((h) => h.kind == FrameKind.endOfTake)
-        .toList();
-    expect(endFrames.length, 1);
-    expect(endFrames.first.seq, stopped.first.lastSeq);
-  });
+      expect(
+        pc.mediaHeaders.length,
+        frames,
+        reason: 'close returns only after the PC read every queued frame',
+      );
+      expect(pc.mediaHeaders.last.seq, frames);
+      expect(client.isClosed, isTrue);
+    },
+  );
 }

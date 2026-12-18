@@ -2,108 +2,13 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
-
 import 'clock.dart';
 import 'frame_header.dart';
+import 'link_sockets.dart';
+import 'link_target.dart';
 import 'messages.dart';
 import 'protocol.dart';
 import 'result.dart';
-
-final RegExp _hex64 = RegExp(r'^[0-9a-f]{64}$');
-
-/// Parsed QR pairing target for the native phone link.
-final class LinkTarget {
-  final String host;
-  final String key;
-  final String fingerprintHex;
-  final int version;
-  final int wsPort;
-
-  const LinkTarget({
-    required this.host,
-    required this.key,
-    required this.fingerprintHex,
-    required this.version,
-    this.wsPort = nativeLinkPort,
-  });
-
-  /// Control WebSocket URI (`wss://<host>:<wsPort>/control?key=<key>`).
-  Uri get controlUri => Uri(
-    scheme: 'wss',
-    host: host,
-    port: wsPort,
-    path: '/control',
-    queryParameters: <String, String>{'key': key},
-  );
-
-  /// Media WebSocket URI (`wss://<host>:<wsPort>/media?key=<key>`).
-  Uri get mediaUri => Uri(
-    scheme: 'wss',
-    host: host,
-    port: wsPort,
-    path: '/media',
-    queryParameters: <String, String>{'key': key},
-  );
-}
-
-/// Parses a pairing QR URL (`https://<ip>:47613/?key=<k>&fp=<64hex>&v=1`).
-Result<LinkTarget> parseLinkAddress(
-  String qrUrl, {
-  int wsPort = nativeLinkPort,
-}) {
-  final Uri uri;
-  try {
-    uri = Uri.parse(qrUrl);
-  } on FormatException {
-    return const Err(
-      id: 'link.url',
-      message: 'Pairing address is not a valid URL.',
-      fix: 'Scan the QR code in AImation again.',
-    );
-  }
-  if (uri.scheme != 'https' || uri.host.isEmpty) {
-    return const Err(
-      id: 'link.url',
-      message: 'Pairing address must use https with a host.',
-      fix: 'Scan the QR code in AImation again.',
-    );
-  }
-  final key = uri.queryParameters['key'] ?? '';
-  if (key.isEmpty) {
-    return const Err(
-      id: 'link.url',
-      message: 'Pairing address is missing its key.',
-      fix: 'Scan the QR code in AImation again.',
-    );
-  }
-  final fp = uri.queryParameters['fp'] ?? '';
-  if (!_hex64.hasMatch(fp)) {
-    return const Err(
-      id: 'link.url',
-      message: 'Pairing address certificate fingerprint is not 64 lowercase hex characters.',
-      fix: 'Scan the QR code in AImation again.',
-    );
-  }
-  final v = int.tryParse(uri.queryParameters['v'] ?? '');
-  if (v != linkProtocol) {
-    return Err(
-      id: 'link.url',
-      message:
-          'Pairing address version is ${uri.queryParameters['v']}; expected $linkProtocol.',
-      fix: 'Update AImation or AimationCamera so both use the same pairing version.',
-    );
-  }
-  return Ok(
-    LinkTarget(
-      host: uri.host,
-      key: key,
-      fingerprintHex: fp,
-      version: v!,
-      wsPort: wsPort,
-    ),
-  );
-}
 
 /// Dual-socket TLS WebSocket client for `/control` and `/media`.
 final class PhoneLinkClient {
@@ -116,8 +21,8 @@ final class PhoneLinkClient {
   final StreamController<Err<Object?>> _errors =
       StreamController<Err<Object?>>.broadcast();
   final Completer<void> _done = Completer<void>();
-  late final StreamSubscription<Object?> _controlSub;
-  late final StreamSubscription<Object?> _mediaSub;
+  final Completer<void> _controlEnded = Completer<void>();
+  final Completer<void> _mediaEnded = Completer<void>();
   Timer? _statusTimer;
   bool _closed = false;
   Future<void>? _closeFuture;
@@ -128,15 +33,15 @@ final class PhoneLinkClient {
     this._mediaSocket,
     this._clock,
   ) {
-    _controlSub = _controlSocket.listen(
+    _controlSocket.listen(
       _onControlData,
-      onDone: _onSocketClosed,
-      onError: (_) => _onSocketClosed(),
+      onDone: () => _onSocketEnded(_controlEnded),
+      onError: (_) => _onSocketEnded(_controlEnded),
     );
-    _mediaSub = _mediaSocket.listen(
+    _mediaSocket.listen(
       (_) {},
-      onDone: _onSocketClosed,
-      onError: (_) => _onSocketClosed(),
+      onDone: () => _onSocketEnded(_mediaEnded),
+      onError: (_) => _onSocketEnded(_mediaEnded),
     );
   }
 
@@ -146,59 +51,18 @@ final class PhoneLinkClient {
     required HelloMessage hello,
     Clock? clock,
   }) async {
-    final effectiveClock = clock ?? StopwatchClock();
-    var certRejected = false;
-    final context = SecurityContext(withTrustedRoots: false);
-    final httpClient = HttpClient(context: context)
-      ..badCertificateCallback = (X509Certificate cert, String host, int port) {
-        final digest = sha256.convert(cert.der).toString();
-        if (digest == target.fingerprintHex) {
-          return true;
-        }
-        certRejected = true;
-        return false;
-      };
-
-    WebSocket? control;
-    WebSocket? media;
-    try {
-      control = await WebSocket.connect(
-        target.controlUri.toString(),
-        customClient: httpClient,
-      );
-      media = await WebSocket.connect(
-        target.mediaUri.toString(),
-        customClient: httpClient,
-      );
-    } on Object catch (error) {
-      await control?.close();
-      await media?.close();
-      httpClient.close(force: true);
-      if (certRejected) {
-        return const Err(
-          id: 'link.certificate',
-          message: 'Server TLS certificate fingerprint did not match the paired QR fingerprint.',
-          fix: 'Scan the current QR code in AImation again.',
-        );
-      }
-      return Err(
-        id: 'link.connect',
-        message:
-            'Could not connect to AImation at ${target.host}:${target.wsPort}: $error',
-        fix: 'Check that AImation is open on the same network and listening for a phone.',
-      );
-    }
-
+    final opened = await openPinnedSockets(target);
+    if (opened case final Err<LinkSockets> err) return err.retype();
+    final sockets = (opened as Ok<LinkSockets>).value;
     final client = PhoneLinkClient._(
-      httpClient,
-      control,
-      media,
-      effectiveClock,
+      sockets.httpClient,
+      sockets.control,
+      sockets.media,
+      clock ?? StopwatchClock(),
     );
-    final sendRes = client.sendControl(hello);
-    if (sendRes case Err(:final id, :final message, :final fix)) {
+    if (client.sendControl(hello) case final Err<void> err) {
       await client.close();
-      return Err(id: id, message: message, fix: fix);
+      return err.retype();
     }
     return Ok(client);
   }
@@ -283,6 +147,11 @@ final class PhoneLinkClient {
   }
 
   /// Closes both WebSockets, stops timers, and releases the underlying [HttpClient].
+  ///
+  /// `/media` closes first and its close is awaited with no timeout, so every
+  /// frame queued before the call reaches the PC. The future completes once the
+  /// PC answered both closes, or dart:io's own close timer ended a socket, so
+  /// nothing of the link keeps the isolate alive afterwards.
   Future<void> close() {
     if (_closeFuture != null) {
       return _closeFuture!;
@@ -298,35 +167,32 @@ final class PhoneLinkClient {
   }
 
   Future<void> _doClose() async {
+    await _closeSocket(_mediaSocket, '/media');
+    await _closeSocket(_controlSocket, '/control');
+    await Future.wait(<Future<void>>[_mediaEnded.future, _controlEnded.future]);
+    _httpClient.close(force: true);
+    await _incoming.close();
+    await _errors.close();
+  }
+
+  Future<void> _closeSocket(WebSocket socket, String path) async {
     try {
-      await _controlSocket.close().timeout(
-        const Duration(milliseconds: 300),
-        onTimeout: () {},
+      await socket.close();
+    } on Object catch (error) {
+      _emitError(
+        Err<Object?>(
+          id: 'link.close',
+          message: 'Closing $path failed: $error',
+          fix: 'Reconnect to AImation; frames queued on $path may be lost.',
+        ),
       );
-      await _mediaSocket.close().timeout(
-        const Duration(milliseconds: 300),
-        onTimeout: () {},
-      );
-      await _controlSub.cancel().timeout(
-        const Duration(milliseconds: 300),
-        onTimeout: () {},
-      );
-      await _mediaSub.cancel().timeout(
-        const Duration(milliseconds: 300),
-        onTimeout: () {},
-      );
-    } finally {
-      _httpClient.close(force: true);
-      if (!_incoming.isClosed) {
-        await _incoming.close();
-      }
-      if (!_errors.isClosed) {
-        await _errors.close();
-      }
     }
   }
 
-  void _onSocketClosed() {
+  void _onSocketEnded(Completer<void> ended) {
+    if (!ended.isCompleted) {
+      ended.complete();
+    }
     unawaited(close());
   }
 

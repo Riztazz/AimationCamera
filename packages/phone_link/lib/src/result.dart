@@ -27,6 +27,9 @@ final class Err<T> extends Result<T> {
   /// Creates a failed result.
   const Err({required this.id, required this.message, required this.fix});
 
+  /// The same failure as a result of another value type, to pass it up unchanged.
+  Err<U> retype<U>() => Err<U>(id: id, message: message, fix: fix);
+
   @override
   String toString() => 'Err($id: $message Fix: $fix)';
 }
