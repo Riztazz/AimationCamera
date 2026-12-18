@@ -108,24 +108,12 @@ final class FakeCameraBackend implements CameraBackend {
   @override
   Future<Result<Map<String, Object?>>> configure(CameraConfig config) async {
     _config = config;
-    return Ok<Map<String, Object?>>(<String, Object?>{
-      'type': 'settings',
-      'lens': config.lens,
-      'w': config.width,
-      'h': config.height,
-      'fps': config.fps,
-      'mbps': config.mbps,
-      'keyInterval_s': config.keyIntervalS,
-      'refused': const <Object?>[],
-    });
+    return Ok<Map<String, Object?>>(_settings());
   }
 
   @override
   Future<Result<Map<String, Object?>>> set(CameraControls controls) async =>
-      const Ok<Map<String, Object?>>(<String, Object?>{
-        'type': 'settings',
-        'refused': <Object?>[],
-      });
+      Ok<Map<String, Object?>>(_settings());
 
   @override
   Future<Result<void>> start() async {
@@ -150,6 +138,12 @@ final class FakeCameraBackend implements CameraBackend {
   @override
   Future<Result<int>> hostTimeNs() async =>
       Ok<int>(_watch.elapsedMicroseconds * 1000);
+
+  /// Ends the frame stream with [error], as native code does on an encoder
+  /// failure.
+  void failFrames(Object error) {
+    if (!_frames.isClosed) _frames.addError(error);
+  }
 
   /// Releases the internal timer and stream controller.
   Future<void> dispose() async {
@@ -188,4 +182,23 @@ final class FakeCameraBackend implements CameraBackend {
       ),
     );
   }
+
+  /// The settings reply in the shape of `shared/phone-link/control-settings.json`.
+  Map<String, Object?> _settings() => <String, Object?>{
+    'type': 'settings',
+    'lens': _config.lens,
+    'w': _config.width,
+    'h': _config.height,
+    'fps': _config.fps,
+    'mbps': _config.mbps,
+    'keyInterval_s': _config.keyIntervalS,
+    'zoom': 1.0,
+    'focus': <String, Object?>{'mode': 'auto'},
+    'shutter': <String, Object?>{'mode': 'auto', 'now_s': 0.004},
+    'iso': <String, Object?>{'mode': 'auto', 'now': 320},
+    'whiteBalance': <String, Object?>{'mode': 'auto'},
+    'stabilization': 'off',
+    'torch': false,
+    'refused': const <Object?>[],
+  };
 }

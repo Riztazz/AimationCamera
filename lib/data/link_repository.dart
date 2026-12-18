@@ -7,6 +7,8 @@ import '../core/result.dart';
 import 'camera_api.g.dart';
 import 'camera_models.dart';
 
+export 'link_client_fake.dart';
+
 /// Link boundary between the Flutter UI and `packages/phone_link`.
 abstract interface class LinkClient {
   /// Stream of control and connection events from AImation.
@@ -29,6 +31,17 @@ abstract interface class LinkClient {
 
   /// Sends one encoded frame to AImation.
   Future<Result<void>> sendFrame(EncodedFrame frame);
+
+  /// Sends the camera's [settings] reply, a map in the shape of
+  /// `shared/phone-link/control-settings.json`, as a `settings` message.
+  Future<Result<void>> sendSettings(Map<String, Object?> settings);
+
+  /// Sends a failure on the phone as an `error` message.
+  Future<Result<void>> sendError({
+    required String id,
+    required String message,
+    required String fix,
+  });
 
   /// Closes the link cleanly.
   Future<Result<void>> disconnect();
@@ -117,6 +130,41 @@ final class LinkRepository implements LinkClient {
       ),
       Ok(:final value) => _mapResult(client.sendControl(value)),
     };
+  }
+
+  @override
+  Future<Result<void>> sendSettings(Map<String, Object?> settings) async =>
+      switch (pl.ControlMessage.parse(jsonEncode(settings))) {
+        pl.Ok(value: final pl.SettingsMessage message) => _sendControl(message),
+        pl.Ok() => const Err<void>(
+          id: 'link.settings',
+          message: 'The camera reply did not parse as a settings message.',
+          fix: 'Check CameraBackend.configure and set output.',
+        ),
+        pl.Err(:final id, :final message, :final fix) => Err<void>(
+          id: id,
+          message: message,
+          fix: fix,
+        ),
+      };
+
+  @override
+  Future<Result<void>> sendError({
+    required String id,
+    required String message,
+    required String fix,
+  }) async => _sendControl(pl.ErrorMessage(id: id, message: message, fix: fix));
+
+  Result<void> _sendControl(pl.ControlMessage message) {
+    final client = _client;
+    if (client == null) {
+      return const Err<void>(
+        id: 'link.closed',
+        message: 'Link is not connected.',
+        fix: 'Pair with AImation first.',
+      );
+    }
+    return _mapResult(client.sendControl(message));
   }
 
   @override
@@ -272,74 +320,4 @@ final class LinkRepository implements LinkClient {
       fix: fix,
     ),
   };
-}
-
-/// In-memory fake link used in unit tests and desktop preview before A3.
-final class FakeLinkClient implements LinkClient {
-  /// Creates a fake link client.
-  FakeLinkClient();
-
-  final StreamController<LinkEvent> _events =
-      StreamController<LinkEvent>.broadcast();
-  bool _connected = false;
-  String _pcName = 'DESKTOP';
-
-  /// Last `hello` payload sent by the UI.
-  Map<String, Object?>? lastHello;
-
-  /// Count of frames passed to [sendFrame].
-  int sentFrames = 0;
-
-  @override
-  Stream<LinkEvent> get events => _events.stream;
-
-  @override
-  bool get isConnected => _connected;
-
-  @override
-  String get pcName => _pcName;
-
-  @override
-  Future<Result<void>> connect(
-    PairingRecord pairing,
-    Map<String, Object?> hello,
-  ) async {
-    _connected = true;
-    _pcName = pairing.pcName;
-    lastHello = hello;
-    _events.add(LinkWelcome(pcName: _pcName));
-    return const Ok<void>(null);
-  }
-
-  @override
-  Future<Result<void>> sendHello(Map<String, Object?> hello) async {
-    lastHello = hello;
-    return const Ok<void>(null);
-  }
-
-  @override
-  Future<Result<void>> sendFrame(EncodedFrame frame) async {
-    sentFrames++;
-    return const Ok<void>(null);
-  }
-
-  @override
-  Future<Result<void>> disconnect() async {
-    _connected = false;
-    _events.add(const LinkDisconnected('Disconnected by user.'));
-    return const Ok<void>(null);
-  }
-
-  /// Injects a synthetic [event] in tests or desktop demos.
-  void emit(LinkEvent event) {
-    if (event is LinkDisconnected) {
-      _connected = false;
-    }
-    if (!_events.isClosed) {
-      _events.add(event);
-    }
-  }
-
-  /// Closes the event stream.
-  Future<void> dispose() => _events.close();
 }

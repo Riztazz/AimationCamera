@@ -118,9 +118,7 @@ final class PigeonCameraBackend implements CameraBackend {
         ),
       };
 
-  /// Runs [call] and turns a platform error into an [Err]. A native error
-  /// whose code is a `camera.` id keeps that id, and its details, when text,
-  /// are the fix; any other error takes [id] and [fix].
+  /// Runs [call] and turns an error it raises into an [Err] by [cameraErr].
   Future<Result<T>> _guard<T>({
     required String id,
     required String fix,
@@ -128,18 +126,29 @@ final class PigeonCameraBackend implements CameraBackend {
   }) async {
     try {
       return Ok<T>(await call());
-    } on PlatformException catch (e) {
-      final native = e.code.startsWith('camera.');
-      return Err<T>(
-        id: native ? e.code : id,
-        message: e.message ?? e.code,
-        fix: switch (e.details) {
-          final String details when native => details,
-          _ => fix,
-        },
-      );
     } on Exception catch (e) {
-      return Err<T>(id: id, message: e.toString(), fix: fix);
+      return cameraErr<T>(e, id: id, fix: fix);
     }
   }
 }
+
+/// Turns an error native camera code raised, on a call or on the frame
+/// stream, into an [Err]. A platform error whose code is a `camera.` id keeps
+/// that id, and its details, when text, are the fix; any other error takes
+/// [id] and [fix].
+Err<T> cameraErr<T>(Object error, {required String id, required String fix}) =>
+    switch (error) {
+      PlatformException(:final code, :final message, :final details)
+          when code.startsWith('camera.') =>
+        Err<T>(
+          id: code,
+          message: message ?? code,
+          fix: details is String ? details : fix,
+        ),
+      PlatformException(:final code, :final message) => Err<T>(
+        id: id,
+        message: message ?? code,
+        fix: fix,
+      ),
+      _ => Err<T>(id: id, message: error.toString(), fix: fix),
+    };

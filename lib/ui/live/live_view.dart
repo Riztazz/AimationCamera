@@ -45,6 +45,10 @@ final class LiveView extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: <Widget>[
+                              if (state.cameraError case final error?) ...[
+                                _buildCameraError(error),
+                                const SizedBox(height: 14),
+                              ],
                               _buildAimBox(state),
                               const SizedBox(height: 14),
                               Text(
@@ -89,6 +93,30 @@ final class LiveView extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildCameraError(({String message, String fix}) error) {
+    return Container(
+      key: const Key('live.cameraError'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.red.shade900,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const Text(
+            'Camera stopped',
+            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
+          ),
+          const SizedBox(height: 4),
+          Text(error.message, style: const TextStyle(color: Colors.white)),
+          const SizedBox(height: 4),
+          Text(error.fix, style: const TextStyle(color: Colors.white70)),
+        ],
+      ),
     );
   }
 
