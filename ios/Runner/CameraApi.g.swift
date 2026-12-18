@@ -477,7 +477,7 @@ private final class CameraApiPigeonStreamRegistry: @unchecked Sendable {
   }
 }
 
-/// One encoded frame chunk sent over the probe event channel.
+/// One encoded frame chunk sent over the C1 probe stream.
 ///
 /// Generated class from Pigeon that represents data sent in messages.
 struct ProbeFrame: Hashable, CustomStringConvertible {
@@ -524,11 +524,303 @@ struct ProbeFrame: Hashable, CustomStringConvertible {
   }
 }
 
+/// Camera stream configuration sent from Dart to native code.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct CameraConfig: Hashable, CustomStringConvertible {
+  var lens: String
+  var width: Int64
+  var height: Int64
+  var fps: Int64
+  var mbps: Int64
+  var keyIntervalS: Int64
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> CameraConfig? {
+    let lens = pigeonVar_list[0] as! String
+    let width = pigeonVar_list[1] as! Int64
+    let height = pigeonVar_list[2] as! Int64
+    let fps = pigeonVar_list[3] as! Int64
+    let mbps = pigeonVar_list[4] as! Int64
+    let keyIntervalS = pigeonVar_list[5] as! Int64
+
+    return CameraConfig(
+      lens: lens,
+      width: width,
+      height: height,
+      fps: fps,
+      mbps: mbps,
+      keyIntervalS: keyIntervalS
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      lens,
+      width,
+      height,
+      fps,
+      mbps,
+      keyIntervalS,
+    ]
+  }
+  static func == (lhs: CameraConfig, rhs: CameraConfig) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return CameraApiPigeonInternal.deepEquals(lhs.lens, rhs.lens) && CameraApiPigeonInternal.deepEquals(lhs.width, rhs.width) && CameraApiPigeonInternal.deepEquals(lhs.height, rhs.height) && CameraApiPigeonInternal.deepEquals(lhs.fps, rhs.fps) && CameraApiPigeonInternal.deepEquals(lhs.mbps, rhs.mbps) && CameraApiPigeonInternal.deepEquals(lhs.keyIntervalS, rhs.keyIntervalS)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("CameraConfig")
+    CameraApiPigeonInternal.deepHash(value: lens, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: width, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: height, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: fps, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: mbps, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: keyIntervalS, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "CameraConfig(lens: \(String(describing: lens)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), mbps: \(String(describing: mbps)), keyIntervalS: \(String(describing: keyIntervalS)))"
+  }
+}
+
+/// Live camera control overrides sent from Dart to native code.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct CameraControls: Hashable, CustomStringConvertible {
+  var zoom: Double? = nil
+  var focusMode: String? = nil
+  var focusPosition: Double? = nil
+  var shutterMode: String? = nil
+  var shutterCapS: Double? = nil
+  var shutterFixedS: Double? = nil
+  var isoMode: String? = nil
+  var isoValue: Int64? = nil
+  var whiteBalanceMode: String? = nil
+  var torch: Bool? = nil
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> CameraControls? {
+    let zoom: Double? = nilOrValue(pigeonVar_list[0])
+    let focusMode: String? = nilOrValue(pigeonVar_list[1])
+    let focusPosition: Double? = nilOrValue(pigeonVar_list[2])
+    let shutterMode: String? = nilOrValue(pigeonVar_list[3])
+    let shutterCapS: Double? = nilOrValue(pigeonVar_list[4])
+    let shutterFixedS: Double? = nilOrValue(pigeonVar_list[5])
+    let isoMode: String? = nilOrValue(pigeonVar_list[6])
+    let isoValue: Int64? = nilOrValue(pigeonVar_list[7])
+    let whiteBalanceMode: String? = nilOrValue(pigeonVar_list[8])
+    let torch: Bool? = nilOrValue(pigeonVar_list[9])
+
+    return CameraControls(
+      zoom: zoom,
+      focusMode: focusMode,
+      focusPosition: focusPosition,
+      shutterMode: shutterMode,
+      shutterCapS: shutterCapS,
+      shutterFixedS: shutterFixedS,
+      isoMode: isoMode,
+      isoValue: isoValue,
+      whiteBalanceMode: whiteBalanceMode,
+      torch: torch
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      zoom,
+      focusMode,
+      focusPosition,
+      shutterMode,
+      shutterCapS,
+      shutterFixedS,
+      isoMode,
+      isoValue,
+      whiteBalanceMode,
+      torch,
+    ]
+  }
+  static func == (lhs: CameraControls, rhs: CameraControls) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return CameraApiPigeonInternal.deepEquals(lhs.zoom, rhs.zoom) && CameraApiPigeonInternal.deepEquals(lhs.focusMode, rhs.focusMode) && CameraApiPigeonInternal.deepEquals(lhs.focusPosition, rhs.focusPosition) && CameraApiPigeonInternal.deepEquals(lhs.shutterMode, rhs.shutterMode) && CameraApiPigeonInternal.deepEquals(lhs.shutterCapS, rhs.shutterCapS) && CameraApiPigeonInternal.deepEquals(lhs.shutterFixedS, rhs.shutterFixedS) && CameraApiPigeonInternal.deepEquals(lhs.isoMode, rhs.isoMode) && CameraApiPigeonInternal.deepEquals(lhs.isoValue, rhs.isoValue) && CameraApiPigeonInternal.deepEquals(lhs.whiteBalanceMode, rhs.whiteBalanceMode) && CameraApiPigeonInternal.deepEquals(lhs.torch, rhs.torch)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("CameraControls")
+    CameraApiPigeonInternal.deepHash(value: zoom, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: focusMode, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: focusPosition, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: shutterMode, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: shutterCapS, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: shutterFixedS, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: isoMode, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: isoValue, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: whiteBalanceMode, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: torch, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "CameraControls(zoom: \(String(describing: zoom)), focusMode: \(String(describing: focusMode)), focusPosition: \(String(describing: focusPosition)), shutterMode: \(String(describing: shutterMode)), shutterCapS: \(String(describing: shutterCapS)), shutterFixedS: \(String(describing: shutterFixedS)), isoMode: \(String(describing: isoMode)), isoValue: \(String(describing: isoValue)), whiteBalanceMode: \(String(describing: whiteBalanceMode)), torch: \(String(describing: torch)))"
+  }
+}
+
+/// One encoded H.264 frame with every field of the 96-byte AIMF frame header.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct EncodedFrame: Hashable, CustomStringConvertible {
+  var stream: Int64
+  var kind: Int64
+  var flags: Int64
+  var frameIndex: Int64
+  var captureTimeNs: Int64
+  var exposureNs: Int64
+  var iso: Double
+  var lensPosition: Double
+  var fx: Double
+  var fy: Double
+  var cx: Double
+  var cy: Double
+  var zoom: Double
+  var width: Int64
+  var height: Int64
+  var gravityX: Double
+  var gravityY: Double
+  var gravityZ: Double
+  var rotationRateX: Double
+  var rotationRateY: Double
+  var rotationRateZ: Double
+  var bytes: FlutterStandardTypedData
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> EncodedFrame? {
+    let stream = pigeonVar_list[0] as! Int64
+    let kind = pigeonVar_list[1] as! Int64
+    let flags = pigeonVar_list[2] as! Int64
+    let frameIndex = pigeonVar_list[3] as! Int64
+    let captureTimeNs = pigeonVar_list[4] as! Int64
+    let exposureNs = pigeonVar_list[5] as! Int64
+    let iso = pigeonVar_list[6] as! Double
+    let lensPosition = pigeonVar_list[7] as! Double
+    let fx = pigeonVar_list[8] as! Double
+    let fy = pigeonVar_list[9] as! Double
+    let cx = pigeonVar_list[10] as! Double
+    let cy = pigeonVar_list[11] as! Double
+    let zoom = pigeonVar_list[12] as! Double
+    let width = pigeonVar_list[13] as! Int64
+    let height = pigeonVar_list[14] as! Int64
+    let gravityX = pigeonVar_list[15] as! Double
+    let gravityY = pigeonVar_list[16] as! Double
+    let gravityZ = pigeonVar_list[17] as! Double
+    let rotationRateX = pigeonVar_list[18] as! Double
+    let rotationRateY = pigeonVar_list[19] as! Double
+    let rotationRateZ = pigeonVar_list[20] as! Double
+    let bytes = pigeonVar_list[21] as! FlutterStandardTypedData
+
+    return EncodedFrame(
+      stream: stream,
+      kind: kind,
+      flags: flags,
+      frameIndex: frameIndex,
+      captureTimeNs: captureTimeNs,
+      exposureNs: exposureNs,
+      iso: iso,
+      lensPosition: lensPosition,
+      fx: fx,
+      fy: fy,
+      cx: cx,
+      cy: cy,
+      zoom: zoom,
+      width: width,
+      height: height,
+      gravityX: gravityX,
+      gravityY: gravityY,
+      gravityZ: gravityZ,
+      rotationRateX: rotationRateX,
+      rotationRateY: rotationRateY,
+      rotationRateZ: rotationRateZ,
+      bytes: bytes
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      stream,
+      kind,
+      flags,
+      frameIndex,
+      captureTimeNs,
+      exposureNs,
+      iso,
+      lensPosition,
+      fx,
+      fy,
+      cx,
+      cy,
+      zoom,
+      width,
+      height,
+      gravityX,
+      gravityY,
+      gravityZ,
+      rotationRateX,
+      rotationRateY,
+      rotationRateZ,
+      bytes,
+    ]
+  }
+  static func == (lhs: EncodedFrame, rhs: EncodedFrame) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return CameraApiPigeonInternal.deepEquals(lhs.stream, rhs.stream) && CameraApiPigeonInternal.deepEquals(lhs.kind, rhs.kind) && CameraApiPigeonInternal.deepEquals(lhs.flags, rhs.flags) && CameraApiPigeonInternal.deepEquals(lhs.frameIndex, rhs.frameIndex) && CameraApiPigeonInternal.deepEquals(lhs.captureTimeNs, rhs.captureTimeNs) && CameraApiPigeonInternal.deepEquals(lhs.exposureNs, rhs.exposureNs) && CameraApiPigeonInternal.deepEquals(lhs.iso, rhs.iso) && CameraApiPigeonInternal.deepEquals(lhs.lensPosition, rhs.lensPosition) && CameraApiPigeonInternal.deepEquals(lhs.fx, rhs.fx) && CameraApiPigeonInternal.deepEquals(lhs.fy, rhs.fy) && CameraApiPigeonInternal.deepEquals(lhs.cx, rhs.cx) && CameraApiPigeonInternal.deepEquals(lhs.cy, rhs.cy) && CameraApiPigeonInternal.deepEquals(lhs.zoom, rhs.zoom) && CameraApiPigeonInternal.deepEquals(lhs.width, rhs.width) && CameraApiPigeonInternal.deepEquals(lhs.height, rhs.height) && CameraApiPigeonInternal.deepEquals(lhs.gravityX, rhs.gravityX) && CameraApiPigeonInternal.deepEquals(lhs.gravityY, rhs.gravityY) && CameraApiPigeonInternal.deepEquals(lhs.gravityZ, rhs.gravityZ) && CameraApiPigeonInternal.deepEquals(lhs.rotationRateX, rhs.rotationRateX) && CameraApiPigeonInternal.deepEquals(lhs.rotationRateY, rhs.rotationRateY) && CameraApiPigeonInternal.deepEquals(lhs.rotationRateZ, rhs.rotationRateZ) && CameraApiPigeonInternal.deepEquals(lhs.bytes, rhs.bytes)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("EncodedFrame")
+    CameraApiPigeonInternal.deepHash(value: stream, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: kind, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: flags, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: frameIndex, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: captureTimeNs, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: exposureNs, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: iso, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: lensPosition, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: fx, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: fy, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: cx, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: cy, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: zoom, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: width, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: height, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: gravityX, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: gravityY, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: gravityZ, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: rotationRateX, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: rotationRateY, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: rotationRateZ, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: bytes, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "EncodedFrame(stream: \(String(describing: stream)), kind: \(String(describing: kind)), flags: \(String(describing: flags)), frameIndex: \(String(describing: frameIndex)), captureTimeNs: \(String(describing: captureTimeNs)), exposureNs: \(String(describing: exposureNs)), iso: \(String(describing: iso)), lensPosition: \(String(describing: lensPosition)), fx: \(String(describing: fx)), fy: \(String(describing: fy)), cx: \(String(describing: cx)), cy: \(String(describing: cy)), zoom: \(String(describing: zoom)), width: \(String(describing: width)), height: \(String(describing: height)), gravityX: \(String(describing: gravityX)), gravityY: \(String(describing: gravityY)), gravityZ: \(String(describing: gravityZ)), rotationRateX: \(String(describing: rotationRateX)), rotationRateY: \(String(describing: rotationRateY)), rotationRateZ: \(String(describing: rotationRateZ)), bytes: \(String(describing: bytes)))"
+  }
+}
+
 private class CameraApiPigeonCodecReader: FlutterStandardReader {
   override func readValue(ofType type: UInt8) -> Any? {
     switch type {
     case 129:
       return ProbeFrame.fromList(self.readValue() as! [Any?])
+    case 130:
+      return CameraConfig.fromList(self.readValue() as! [Any?])
+    case 131:
+      return CameraControls.fromList(self.readValue() as! [Any?])
+    case 132:
+      return EncodedFrame.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
     }
@@ -539,6 +831,15 @@ private class CameraApiPigeonCodecWriter: FlutterStandardWriter {
   override func writeValue(_ value: Any) {
     if let value = value as? ProbeFrame {
       super.writeByte(129)
+      super.writeValue(value.toList())
+    } else if let value = value as? CameraConfig {
+      super.writeByte(130)
+      super.writeValue(value.toList())
+    } else if let value = value as? CameraControls {
+      super.writeByte(131)
+      super.writeValue(value.toList())
+    } else if let value = value as? EncodedFrame {
+      super.writeByte(132)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -658,6 +959,160 @@ class ProbeHostApiSetup {
           let frameCountArg = request[2] as! Int64
           let frameBytesArg = request[3] as! Int64
           return api.streamProbeFrames(frameCount: frameCountArg, frameBytes: frameBytesArg)
+        }
+      }
+    )
+  }
+}
+/// Host API implemented in native code (C4 on iOS) for live camera capture.
+///
+/// Generated protocol from Pigeon that represents a handler of messages from Flutter.
+protocol CameraApi {
+  /// Scans device cameras, encoders, and sensors; returns capability JSON.
+  func scan() async throws -> String
+  /// Applies lens, resolution, frame rate, and encoder settings; returns settings JSON.
+  func configure(config: CameraConfig) async throws -> String
+  /// Applies live exposure, focus, white balance, zoom, or torch; returns settings JSON.
+  func set(controls: CameraControls) async throws -> String
+  /// Starts camera capture and encoding.
+  func start() async throws
+  /// Stops camera capture and encoding.
+  func stop() async throws
+  /// Returns the native steady clock in nanoseconds.
+  func hostTimeNs() throws -> Int64
+  /// Returns the Flutter external texture ID for the aim preview, if registered.
+  func aimTextureId() throws -> Int64?
+  /// Streams encoded H.264 frames with per-frame metadata.
+  func frames() -> AsyncThrowingStream<EncodedFrame, Error>
+}
+
+/// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
+class CameraApiSetup {
+  private static let streamRegistry = CameraApiPigeonStreamRegistry()
+  static var codec: FlutterStandardMessageCodec { CameraApiPigeonCodec.shared }
+  /// Sets up an instance of `CameraApi` to handle messages through the `binaryMessenger`.
+  static func setUp(binaryMessenger: FlutterBinaryMessenger, api: CameraApi?, messageChannelSuffix: String = "") {
+    let channelSuffix = messageChannelSuffix.count > 0 ? ".\(messageChannelSuffix)" : ""
+    /// Scans device cameras, encoders, and sensors; returns capability JSON.
+    let scanChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.scan\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      scanChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.scan()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      scanChannel.setMessageHandler(nil)
+    }
+    /// Applies lens, resolution, frame rate, and encoder settings; returns settings JSON.
+    let configureChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.configure\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      configureChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let configArg = args[0] as! CameraConfig
+        Task { @MainActor in
+          do {
+            let result = try await api.configure(config: configArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      configureChannel.setMessageHandler(nil)
+    }
+    /// Applies live exposure, focus, white balance, zoom, or torch; returns settings JSON.
+    let setChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.set\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      setChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let controlsArg = args[0] as! CameraControls
+        Task { @MainActor in
+          do {
+            let result = try await api.set(controls: controlsArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      setChannel.setMessageHandler(nil)
+    }
+    /// Starts camera capture and encoding.
+    let startChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.start\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.start()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startChannel.setMessageHandler(nil)
+    }
+    /// Stops camera capture and encoding.
+    let stopChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.stop\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      stopChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.stop()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      stopChannel.setMessageHandler(nil)
+    }
+    /// Returns the native steady clock in nanoseconds.
+    let hostTimeNsChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.hostTimeNs\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      hostTimeNsChannel.setMessageHandler { _, reply in
+        do {
+          let result = try api.hostTimeNs()
+          reply(wrapResult(result))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      hostTimeNsChannel.setMessageHandler(nil)
+    }
+    /// Returns the Flutter external texture ID for the aim preview, if registered.
+    let aimTextureIdChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.aimTextureId\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      aimTextureIdChannel.setMessageHandler { _, reply in
+        do {
+          let result = try api.aimTextureId()
+          reply(wrapResult(result))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      aimTextureIdChannel.setMessageHandler(nil)
+    }
+    /// Streams encoded H.264 frames with per-frame metadata.
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.aimation_camera.CameraApi.frames\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.frames()
         }
       }
     )

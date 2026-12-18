@@ -1,0 +1,68 @@
+import 'package:aimation_camera/data/camera_backend.dart';
+import 'package:aimation_camera/data/camera_models.dart';
+import 'package:aimation_camera/data/link_repository.dart';
+import 'package:aimation_camera/data/pairing_store.dart';
+import 'package:aimation_camera/ui/pair/pair_view.dart';
+import 'package:aimation_camera/ui/pair/pair_view_model.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  testWidgets('PairView shows instruction, paste field, and Reconnect button', (
+    WidgetTester tester,
+  ) async {
+    final saved = PairingRecord(
+      address: 'https://192.168.1.20:47613/?key=abc&fp=${'a' * 64}&v=1',
+      pcName: 'DESKTOP',
+      host: '192.168.1.20',
+      key: 'abc',
+      fingerprint: 'a' * 64,
+    );
+    final camera = FakeCameraBackend();
+    final link = FakeLinkClient();
+    final store = MemoryPairingStore(pairing: saved);
+    final vm = PairViewModel(camera: camera, link: link, store: store);
+    await vm.init();
+
+    var pairedCalled = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PairView(
+          viewModel: vm,
+          useQrScanner: false,
+          onPaired: () => pairedCalled = true,
+          onOpenSettings: () {},
+        ),
+      ),
+    );
+
+    expect(
+      find.text('Open Record in AImation and point the phone at the code.'),
+      findsOneWidget,
+      reason: 'Design 451 Pair instruction text is shown',
+    );
+    expect(
+      find.text('Reconnect to DESKTOP'),
+      findsOneWidget,
+      reason: 'saved pairing shows Reconnect button',
+    );
+    expect(
+      find.text('Last link: 192.168.1.20'),
+      findsOneWidget,
+      reason: 'saved pairing shows Last link IP',
+    );
+    expect(
+      find.textContaining('expires in'),
+      findsNothing,
+      reason: 'expiry line is hidden while expiresDays is null',
+    );
+
+    await tester.tap(find.text('Reconnect to DESKTOP'));
+    await tester.pumpAndSettle();
+    expect(pairedCalled, isTrue, reason: 'Reconnect triggers onPaired');
+
+    vm.dispose();
+    await camera.dispose();
+    await link.dispose();
+  });
+}

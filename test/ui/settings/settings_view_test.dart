@@ -1,0 +1,78 @@
+import 'package:aimation_camera/data/camera_backend.dart';
+import 'package:aimation_camera/data/link_repository.dart';
+import 'package:aimation_camera/data/pairing_store.dart';
+import 'package:aimation_camera/ui/settings/settings_view.dart';
+import 'package:aimation_camera/ui/settings/settings_view_model.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  testWidgets('SettingsView shows Design 451 sections and probe entry', (
+    WidgetTester tester,
+  ) async {
+    final camera = FakeCameraBackend();
+    final link = FakeLinkClient();
+    final store = MemoryPairingStore();
+    final vm = SettingsViewModel(camera: camera, link: link, store: store);
+    await vm.init();
+
+    var probeOpened = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsView(
+          viewModel: vm,
+          onOpenProbe: () => probeOpened = true,
+        ),
+      ),
+    );
+
+    expect(
+      find.text('THIS PHONE SENDS'),
+      findsOneWidget,
+      reason: 'THIS PHONE SENDS section header shown',
+    );
+    expect(
+      find.text('FOUND, NOT USED YET'),
+      findsOneWidget,
+      reason: 'FOUND, NOT USED YET section header shown',
+    );
+    expect(
+      find.text('LiDAR depth'),
+      findsOneWidget,
+      reason: 'unused LiDAR depth shown as grey text',
+    );
+    expect(
+      find.text('ON THIS PHONE'),
+      findsOneWidget,
+      reason: 'ON THIS PHONE section header shown',
+    );
+    expect(
+      find.text('SET FROM AIMATION'),
+      findsOneWidget,
+      reason: 'SET FROM AIMATION section header shown',
+    );
+    expect(
+      find.text('Lens, mode, shutter, ISO, focus, colour.'),
+      findsOneWidget,
+      reason: 'SET FROM AIMATION description matches Design 451',
+    );
+    await tester.scrollUntilVisible(find.text('app 0.1.0  protocol 1'), 100);
+    expect(
+      find.text('app 0.1.0  protocol 1'),
+      findsOneWidget,
+      reason: 'footer shows app version and protocol version',
+    );
+
+    await tester.tap(find.text('Hardware probe (C1)'));
+    await tester.pump();
+    expect(
+      probeOpened,
+      isTrue,
+      reason: 'Hardware probe button stays reachable from Settings',
+    );
+
+    vm.dispose();
+    await camera.dispose();
+    await link.dispose();
+  });
+}

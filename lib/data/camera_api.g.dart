@@ -308,7 +308,7 @@ int _deepHash(Object? value) {
   return value.hashCode;
 }
 
-/// One encoded frame chunk sent over the probe event channel.
+/// One encoded frame chunk sent over the C1 probe stream.
 class ProbeFrame {
   ProbeFrame({
     required this.seq,
@@ -363,6 +363,350 @@ class ProbeFrame {
   }
 }
 
+/// Camera stream configuration sent from Dart to native code.
+class CameraConfig {
+  CameraConfig({
+    required this.lens,
+    required this.width,
+    required this.height,
+    required this.fps,
+    required this.mbps,
+    required this.keyIntervalS,
+  });
+
+  String lens;
+
+  int width;
+
+  int height;
+
+  int fps;
+
+  int mbps;
+
+  int keyIntervalS;
+
+  List<Object?> _toList() {
+    return <Object?>[lens, width, height, fps, mbps, keyIntervalS];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static CameraConfig decode(Object result) {
+    result as List<Object?>;
+    return CameraConfig(
+      lens: result[0]! as String,
+      width: result[1]! as int,
+      height: result[2]! as int,
+      fps: result[3]! as int,
+      mbps: result[4]! as int,
+      keyIntervalS: result[5]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! CameraConfig || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(lens, other.lens) &&
+        _deepEquals(width, other.width) &&
+        _deepEquals(height, other.height) &&
+        _deepEquals(fps, other.fps) &&
+        _deepEquals(mbps, other.mbps) &&
+        _deepEquals(keyIntervalS, other.keyIntervalS);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'CameraConfig(lens: $lens, width: $width, height: $height, fps: $fps, mbps: $mbps, keyIntervalS: $keyIntervalS)';
+  }
+}
+
+/// Live camera control overrides sent from Dart to native code.
+class CameraControls {
+  CameraControls({
+    this.zoom,
+    this.focusMode,
+    this.focusPosition,
+    this.shutterMode,
+    this.shutterCapS,
+    this.shutterFixedS,
+    this.isoMode,
+    this.isoValue,
+    this.whiteBalanceMode,
+    this.torch,
+  });
+
+  double? zoom;
+
+  String? focusMode;
+
+  double? focusPosition;
+
+  String? shutterMode;
+
+  double? shutterCapS;
+
+  double? shutterFixedS;
+
+  String? isoMode;
+
+  int? isoValue;
+
+  String? whiteBalanceMode;
+
+  bool? torch;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      zoom,
+      focusMode,
+      focusPosition,
+      shutterMode,
+      shutterCapS,
+      shutterFixedS,
+      isoMode,
+      isoValue,
+      whiteBalanceMode,
+      torch,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static CameraControls decode(Object result) {
+    result as List<Object?>;
+    return CameraControls(
+      zoom: result[0] as double?,
+      focusMode: result[1] as String?,
+      focusPosition: result[2] as double?,
+      shutterMode: result[3] as String?,
+      shutterCapS: result[4] as double?,
+      shutterFixedS: result[5] as double?,
+      isoMode: result[6] as String?,
+      isoValue: result[7] as int?,
+      whiteBalanceMode: result[8] as String?,
+      torch: result[9] as bool?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! CameraControls || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(zoom, other.zoom) &&
+        _deepEquals(focusMode, other.focusMode) &&
+        _deepEquals(focusPosition, other.focusPosition) &&
+        _deepEquals(shutterMode, other.shutterMode) &&
+        _deepEquals(shutterCapS, other.shutterCapS) &&
+        _deepEquals(shutterFixedS, other.shutterFixedS) &&
+        _deepEquals(isoMode, other.isoMode) &&
+        _deepEquals(isoValue, other.isoValue) &&
+        _deepEquals(whiteBalanceMode, other.whiteBalanceMode) &&
+        _deepEquals(torch, other.torch);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'CameraControls(zoom: $zoom, focusMode: $focusMode, focusPosition: $focusPosition, shutterMode: $shutterMode, shutterCapS: $shutterCapS, shutterFixedS: $shutterFixedS, isoMode: $isoMode, isoValue: $isoValue, whiteBalanceMode: $whiteBalanceMode, torch: $torch)';
+  }
+}
+
+/// One encoded H.264 frame with every field of the 96-byte AIMF frame header.
+class EncodedFrame {
+  EncodedFrame({
+    required this.stream,
+    required this.kind,
+    required this.flags,
+    required this.frameIndex,
+    required this.captureTimeNs,
+    required this.exposureNs,
+    required this.iso,
+    required this.lensPosition,
+    required this.fx,
+    required this.fy,
+    required this.cx,
+    required this.cy,
+    required this.zoom,
+    required this.width,
+    required this.height,
+    required this.gravityX,
+    required this.gravityY,
+    required this.gravityZ,
+    required this.rotationRateX,
+    required this.rotationRateY,
+    required this.rotationRateZ,
+    required this.bytes,
+  });
+
+  int stream;
+
+  int kind;
+
+  int flags;
+
+  int frameIndex;
+
+  int captureTimeNs;
+
+  int exposureNs;
+
+  double iso;
+
+  double lensPosition;
+
+  double fx;
+
+  double fy;
+
+  double cx;
+
+  double cy;
+
+  double zoom;
+
+  int width;
+
+  int height;
+
+  double gravityX;
+
+  double gravityY;
+
+  double gravityZ;
+
+  double rotationRateX;
+
+  double rotationRateY;
+
+  double rotationRateZ;
+
+  Uint8List bytes;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      stream,
+      kind,
+      flags,
+      frameIndex,
+      captureTimeNs,
+      exposureNs,
+      iso,
+      lensPosition,
+      fx,
+      fy,
+      cx,
+      cy,
+      zoom,
+      width,
+      height,
+      gravityX,
+      gravityY,
+      gravityZ,
+      rotationRateX,
+      rotationRateY,
+      rotationRateZ,
+      bytes,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static EncodedFrame decode(Object result) {
+    result as List<Object?>;
+    return EncodedFrame(
+      stream: result[0]! as int,
+      kind: result[1]! as int,
+      flags: result[2]! as int,
+      frameIndex: result[3]! as int,
+      captureTimeNs: result[4]! as int,
+      exposureNs: result[5]! as int,
+      iso: result[6]! as double,
+      lensPosition: result[7]! as double,
+      fx: result[8]! as double,
+      fy: result[9]! as double,
+      cx: result[10]! as double,
+      cy: result[11]! as double,
+      zoom: result[12]! as double,
+      width: result[13]! as int,
+      height: result[14]! as int,
+      gravityX: result[15]! as double,
+      gravityY: result[16]! as double,
+      gravityZ: result[17]! as double,
+      rotationRateX: result[18]! as double,
+      rotationRateY: result[19]! as double,
+      rotationRateZ: result[20]! as double,
+      bytes: result[21]! as Uint8List,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! EncodedFrame || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(stream, other.stream) &&
+        _deepEquals(kind, other.kind) &&
+        _deepEquals(flags, other.flags) &&
+        _deepEquals(frameIndex, other.frameIndex) &&
+        _deepEquals(captureTimeNs, other.captureTimeNs) &&
+        _deepEquals(exposureNs, other.exposureNs) &&
+        _deepEquals(iso, other.iso) &&
+        _deepEquals(lensPosition, other.lensPosition) &&
+        _deepEquals(fx, other.fx) &&
+        _deepEquals(fy, other.fy) &&
+        _deepEquals(cx, other.cx) &&
+        _deepEquals(cy, other.cy) &&
+        _deepEquals(zoom, other.zoom) &&
+        _deepEquals(width, other.width) &&
+        _deepEquals(height, other.height) &&
+        _deepEquals(gravityX, other.gravityX) &&
+        _deepEquals(gravityY, other.gravityY) &&
+        _deepEquals(gravityZ, other.gravityZ) &&
+        _deepEquals(rotationRateX, other.rotationRateX) &&
+        _deepEquals(rotationRateY, other.rotationRateY) &&
+        _deepEquals(rotationRateZ, other.rotationRateZ) &&
+        _deepEquals(bytes, other.bytes);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'EncodedFrame(stream: $stream, kind: $kind, flags: $flags, frameIndex: $frameIndex, captureTimeNs: $captureTimeNs, exposureNs: $exposureNs, iso: $iso, lensPosition: $lensPosition, fx: $fx, fy: $fy, cx: $cx, cy: $cy, zoom: $zoom, width: $width, height: $height, gravityX: $gravityX, gravityY: $gravityY, gravityZ: $gravityZ, rotationRateX: $rotationRateX, rotationRateY: $rotationRateY, rotationRateZ: $rotationRateZ, bytes: $bytes)';
+  }
+}
+
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
   @override
@@ -372,6 +716,15 @@ class _PigeonCodec extends StandardMessageCodec {
       buffer.putInt64(value);
     } else if (value is ProbeFrame) {
       buffer.putUint8(129);
+      writeValue(buffer, value.encode());
+    } else if (value is CameraConfig) {
+      buffer.putUint8(130);
+      writeValue(buffer, value.encode());
+    } else if (value is CameraControls) {
+      buffer.putUint8(131);
+      writeValue(buffer, value.encode());
+    } else if (value is EncodedFrame) {
+      buffer.putUint8(132);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -383,6 +736,12 @@ class _PigeonCodec extends StandardMessageCodec {
     switch (type) {
       case 129:
         return ProbeFrame.decode(readValue(buffer)!);
+      case 130:
+        return CameraConfig.decode(readValue(buffer)!);
+      case 131:
+        return CameraControls.decode(readValue(buffer)!);
+      case 132:
+        return EncodedFrame.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -497,6 +856,174 @@ class ProbeHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
       arguments: <Object?>[frameCount, frameBytes],
       decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as ProbeFrame,
+    );
+  }
+}
+
+/// Host API implemented in native code (C4 on iOS) for live camera capture.
+class CameraApi {
+  /// Constructor for [CameraApi]. The [binaryMessenger] named argument is
+  /// available for dependency injection. If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  CameraApi({
+    BinaryMessenger? binaryMessenger,
+    String messageChannelSuffix = '',
+  }) : pigeonVar_binaryMessenger = binaryMessenger,
+       pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty
+           ? '.$messageChannelSuffix'
+           : '';
+
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+  /// Scans device cameras, encoders, and sensors; returns capability JSON.
+  Future<String> scan() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.scan$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as String;
+  }
+
+  /// Applies lens, resolution, frame rate, and encoder settings; returns settings JSON.
+  Future<String> configure(CameraConfig config) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.configure$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[config],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as String;
+  }
+
+  /// Applies live exposure, focus, white balance, zoom, or torch; returns settings JSON.
+  Future<String> set(CameraControls controls) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.set$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[controls],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as String;
+  }
+
+  /// Starts camera capture and encoding.
+  Future<void> start() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.start$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Stops camera capture and encoding.
+  Future<void> stop() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.stop$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Returns the native steady clock in nanoseconds.
+  Future<int> hostTimeNs() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.hostTimeNs$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as int;
+  }
+
+  /// Returns the Flutter external texture ID for the aim preview, if registered.
+  Future<int?> aimTextureId() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.aimTextureId$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as int?;
+  }
+
+  /// Streams encoded H.264 frames with per-frame metadata.
+  Stream<EncodedFrame> frames() {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.frames$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<EncodedFrame>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) =>
+          pigeonVar_event! as EncodedFrame,
     );
   }
 }
