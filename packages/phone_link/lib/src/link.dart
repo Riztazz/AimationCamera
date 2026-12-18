@@ -136,12 +136,8 @@ final class PhoneLinkClient {
       if (_closed) {
         return;
       }
-      if (sendControl(buildStatus()) case Err(
-        :final id,
-        :final message,
-        :final fix,
-      )) {
-        _emitError(Err<Object?>(id: id, message: message, fix: fix));
+      if (sendControl(buildStatus()) case final Err<void> err) {
+        _emitError(err.retype());
       }
     });
   }
@@ -222,20 +218,18 @@ final class PhoneLinkClient {
             t1Ns: t1,
             t2Ns: _clock.nowNs(),
           );
-          if (sendControl(reply) case Err(
-            :final id,
-            :final message,
-            :final fix,
-          )) {
-            _emitError(Err<Object?>(id: id, message: message, fix: fix));
+          if (sendControl(reply) case final Err<void> err) {
+            _emitError(err.retype());
           }
         }
         if (!_incoming.isClosed) {
           _incoming.add(value);
         }
-      case Err(:final id, :final message, :final fix):
-        _emitError(Err<Object?>(id: id, message: message, fix: fix));
-        sendControl(ErrorMessage(id: id, message: message, fix: fix));
+      case final Err<ControlMessage> err:
+        _emitError(err.retype());
+        sendControl(
+          ErrorMessage(id: err.id, message: err.message, fix: err.fix),
+        );
     }
   }
 }

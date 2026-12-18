@@ -1,0 +1,116 @@
+part of 'messages.dart';
+
+/// PC command selecting lens, resolution, frame rate, bitrate, and key interval.
+final class ConfigureMessage extends ControlMessage {
+  final String lens;
+  final int widthPx;
+  final int heightPx;
+  final int fps;
+  final int mbps;
+  final int keyIntervalS;
+
+  const ConfigureMessage({
+    required this.lens,
+    required this.widthPx,
+    required this.heightPx,
+    required this.fps,
+    required this.mbps,
+    required this.keyIntervalS,
+  });
+
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{
+    'type': 'configure',
+    'lens': lens,
+    'w': widthPx,
+    'h': heightPx,
+    'fps': fps,
+    'mbps': mbps,
+    'keyInterval_s': keyIntervalS,
+  };
+}
+
+/// PC command updating live camera controls.
+final class SetMessage extends ControlMessage {
+  final double? zoom;
+  final SetFocus? focus;
+  final SetShutter? shutter;
+  final SetIso? iso;
+  final WhiteBalanceMode? whiteBalance;
+  final bool? torch;
+
+  const SetMessage({
+    this.zoom,
+    this.focus,
+    this.shutter,
+    this.iso,
+    this.whiteBalance,
+    this.torch,
+  });
+
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{
+    'type': 'set',
+    if (zoom != null) 'zoom': zoom,
+    if (focus != null) 'focus': focus!.toJson(),
+    if (shutter != null) 'shutter': shutter!.toJson(),
+    if (iso != null) 'iso': iso!.toJson(),
+    if (whiteBalance != null)
+      'whiteBalance': <String, Object?>{'mode': whiteBalance!.wire},
+    if (torch != null) 'torch': torch,
+  };
+}
+
+/// Phone report of applied settings and any refused fields.
+final class SettingsMessage extends ControlMessage {
+  final String lens;
+  final int widthPx;
+  final int heightPx;
+  final int fps;
+  final int mbps;
+  final int keyIntervalS;
+  final double zoom;
+  final FocusControl focus;
+  final ShutterControl shutter;
+  final IsoControl iso;
+  final WhiteBalanceMode whiteBalance;
+  final String stabilization;
+  final bool torch;
+  final List<RefusedSetting> refused;
+
+  const SettingsMessage({
+    required this.lens,
+    required this.widthPx,
+    required this.heightPx,
+    required this.fps,
+    required this.mbps,
+    required this.keyIntervalS,
+    required this.zoom,
+    required this.focus,
+    required this.shutter,
+    required this.iso,
+    required this.whiteBalance,
+    required this.stabilization,
+    required this.torch,
+    required this.refused,
+  });
+
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{
+    'type': 'settings',
+    'lens': lens,
+    'w': widthPx,
+    'h': heightPx,
+    'fps': fps,
+    'mbps': mbps,
+    'keyInterval_s': keyIntervalS,
+    'zoom': zoom,
+    'focus': focus.toJson(),
+    'shutter': shutter.toJson(),
+    'iso': iso.toJson(),
+    'whiteBalance': <String, Object?>{'mode': whiteBalance.wire},
+    'stabilization': stabilization,
+    'torch': torch,
+    'refused': refused.map((r) => r.toJson()).toList(),
+  };
+}
