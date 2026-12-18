@@ -27,7 +27,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>AImation Camera probes camera lenses, intrinsics, and 4K60 H.264 encoding.</string>
+	<string>AImation Camera captures video and lens metadata to stream to AImation Studio.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>AImation Camera reads gravity and gyroscope motion to stamp each camera frame.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>AImation Camera connects to AImation Studio on your local network to stream frames.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

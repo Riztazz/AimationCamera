@@ -15,6 +15,12 @@
 		A10000012F00000100000001 /* CameraApi.g.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000022F00000100000001 /* CameraApi.g.swift */; };
 		A10000032F00000100000001 /* Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000042F00000100000001 /* Probe.swift */; };
 		A10000052F00000100000001 /* ProbeEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000062F00000100000001 /* ProbeEncoder.swift */; };
+		B10000012F00000100000001 /* AimTexture.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000022F00000100000001 /* AimTexture.swift */; };
+		B10000032F00000100000001 /* Sensors.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000042F00000100000001 /* Sensors.swift */; };
+		B10000052F00000100000001 /* CapabilityScan.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000062F00000100000001 /* CapabilityScan.swift */; };
+		B10000072F00000100000001 /* Encoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000082F00000100000001 /* Encoder.swift */; };
+		B10000092F00000100000001 /* CaptureSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A2F00000100000001 /* CaptureSession.swift */; };
+		B100000B2F00000100000001 /* CameraApiImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C2F00000100000001 /* CameraApiImpl.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
@@ -56,6 +62,12 @@
 		A10000022F00000100000001 /* CameraApi.g.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraApi.g.swift; sourceTree = "<group>"; };
 		A10000042F00000100000001 /* Probe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Probe.swift; sourceTree = "<group>"; };
 		A10000062F00000100000001 /* ProbeEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProbeEncoder.swift; sourceTree = "<group>"; };
+		B10000022F00000100000001 /* AimTexture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AimTexture.swift; sourceTree = "<group>"; };
+		B10000042F00000100000001 /* Sensors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sensors.swift; sourceTree = "<group>"; };
+		B10000062F00000100000001 /* CapabilityScan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapabilityScan.swift; sourceTree = "<group>"; };
+		B10000082F00000100000001 /* Encoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Encoder.swift; sourceTree = "<group>"; };
+		B100000A2F00000100000001 /* CaptureSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSession.swift; sourceTree = "<group>"; };
+		B100000C2F00000100000001 /* CameraApiImpl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraApiImpl.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
@@ -132,6 +144,7 @@
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				A10000022F00000100000001 /* CameraApi.g.swift */,
 				A10000072F00000100000001 /* Probe */,
+				B10000002F00000100000001 /* Camera */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -143,6 +156,19 @@
 				A10000062F00000100000001 /* ProbeEncoder.swift */,
 			);
 			path = Probe;
+			sourceTree = "<group>";
+		};
+		B10000002F00000100000001 /* Camera */ = {
+			isa = PBXGroup;
+			children = (
+				B10000022F00000100000001 /* AimTexture.swift */,
+				B10000042F00000100000001 /* Sensors.swift */,
+				B10000062F00000100000001 /* CapabilityScan.swift */,
+				B10000082F00000100000001 /* Encoder.swift */,
+				B100000A2F00000100000001 /* CaptureSession.swift */,
+				B100000C2F00000100000001 /* CameraApiImpl.swift */,
+			);
+			path = Camera;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -304,6 +330,12 @@
 				A10000012F00000100000001 /* CameraApi.g.swift in Sources */,
 				A10000032F00000100000001 /* Probe.swift in Sources */,
 				A10000052F00000100000001 /* ProbeEncoder.swift in Sources */,
+				B10000012F00000100000001 /* AimTexture.swift in Sources */,
+				B10000032F00000100000001 /* Sensors.swift in Sources */,
+				B10000052F00000100000001 /* CapabilityScan.swift in Sources */,
+				B10000072F00000100000001 /* Encoder.swift in Sources */,
+				B10000092F00000100000001 /* CaptureSession.swift in Sources */,
+				B100000B2F00000100000001 /* CameraApiImpl.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
