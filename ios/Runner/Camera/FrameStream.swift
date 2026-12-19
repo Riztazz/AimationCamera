@@ -113,3 +113,39 @@ final class FrameStream {
     )
   }
 }
+
+/// Bounded native camera lifecycle log stream forwarded to Dart's PhoneLog.
+final class LogStream: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: AsyncThrowingStream<String, Error>.Continuation?
+  private var generation = 0
+
+  /// Opens the stream Dart listens to; any prior stream finishes.
+  func open() -> AsyncThrowingStream<String, Error> {
+    AsyncThrowingStream(String.self, bufferingPolicy: .bufferingNewest(64)) { cont in
+      self.lock.lock()
+      let previous = self.continuation
+      self.generation += 1
+      let generation = self.generation
+      self.continuation = cont
+      self.lock.unlock()
+      cont.onTermination = { [weak self] _ in self?.forget(generation) }
+      previous?.finish()
+    }
+  }
+
+  /// Emits one `level:line` entry to Dart and mirrors it to NSLog.
+  func emit(_ level: String, _ message: String) {
+    NSLog("%@", message)
+    lock.lock()
+    let cont = continuation
+    lock.unlock()
+    _ = cont?.yield("\(level):\(message)")
+  }
+
+  private func forget(_ ended: Int) {
+    lock.lock()
+    if ended == generation { continuation = nil }
+    lock.unlock()
+  }
+}

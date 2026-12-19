@@ -25,9 +25,11 @@ final class TakeLink {
   final PhoneLinkClient client;
 
   final TakeRecorder _takes;
+  final bool _deferRecord;
+  String? _deferredTake;
   late final StreamSubscription<ControlMessage> _sub;
 
-  TakeLink._(this.client, this._takes) {
+  TakeLink._(this.client, this._takes, this._deferRecord) {
     _sub = client.incoming.listen(_onMessage);
   }
 
@@ -35,7 +37,37 @@ final class TakeLink {
   /// it, or null.
   ErrorMessage? get refusal => client.refusal;
 
+  /// Arms a deferred `record` for [take] once any pending camera configure has
+  /// finished, so the take keeps one mode from its first frame.
+  void beginTake(String take) {
+    if (_deferredTake != take) return;
+    _deferredTake = null;
+    _takes.onMessage(
+      RecordMessage(take: take),
+      sendMedia: client.sendMediaFrame,
+      sendControl: client.sendControl,
+    );
+  }
+
   void _onMessage(ControlMessage message) {
+    if (_deferRecord) {
+      switch (message) {
+        case RecordMessage(:final take):
+          _deferredTake = take;
+          return;
+        case StopMessage(:final take) when _deferredTake == take:
+          _deferredTake = null;
+          _takes.onMessage(
+            RecordMessage(take: take),
+            sendMedia: client.sendMediaFrame,
+            sendControl: client.sendControl,
+          );
+        case WelcomeMessage():
+          _deferredTake = null;
+        case _:
+          break;
+      }
+    }
     _takes.onMessage(
       message,
       sendMedia: client.sendMediaFrame,
@@ -46,11 +78,15 @@ final class TakeLink {
   /// Connects to [target] with [hello], spooling recorded frames in [spoolDir]
   /// and reconnecting as [reconnect] says after a drop of a link the PC
   /// welcomed. A link that ends before its welcome closes.
+  ///
+  /// When [deferRecord] is true, `record` waits for [beginTake] so the caller
+  /// can finish an in-flight camera configure before the first recorded frame.
   static Future<Result<TakeLink>> connect({
     required LinkTarget target,
     required HelloMessage hello,
     required TakeRecorder takes,
     required Directory spoolDir,
+    bool deferRecord = false,
     ReconnectConfig reconnect = const ReconnectConfig(),
     Clock? clock,
     int Function()? readFreeStorageBytes,
@@ -70,7 +106,7 @@ final class TakeLink {
       statusInterval: statusInterval,
     );
     return switch (connected) {
-      Ok(:final value) => Ok(TakeLink._(value, takes)),
+      Ok(:final value) => Ok(TakeLink._(value, takes, deferRecord)),
       final Err<PhoneLinkClient> err => err.retype(),
     };
   }

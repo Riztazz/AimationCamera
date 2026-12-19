@@ -297,6 +297,243 @@ void main() {
     expect(logMsg.level, LogLevel.info);
     expect(logMsg.line, 'link: phase test');
   });
+
+  test('multi-batch spool drain (> 512 KB) over TLS WebSocket delivers every spooled and post-reconnect frame', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final spoolDir = Directory.systemTemp.createTempSync('phone_link_mb_sp_');
+    addTearDown(() {
+      if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+    });
+    final secondControl = Completer<WebSocket>();
+    pc.onControl = (ws, msg) {
+      if (msg is HelloMessage && pc.controlConnections >= 2) {
+        if (!secondControl.isCompleted) secondControl.complete(ws);
+      }
+    };
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final link = (await TakeLink.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      takes: TakeRecorder(),
+      spoolDir: spoolDir,
+      reconnect: const ReconnectConfig(
+        retryEvery: Duration(milliseconds: 50),
+        retryFor: Duration(seconds: 5),
+      ),
+    ) as Ok<TakeLink>).value;
+    addTearDown(link.close);
+
+    final bigPayload = Uint8List(100 * 1024);
+    var frameIndex = 0;
+    void send(FrameKind kind) => expect(
+      link.sendFrame(
+        testFrameHeader(
+          seq: 0,
+          frameIndex: frameIndex,
+          captureTimeNs: ++frameIndex * 16000000,
+          payloadBytes: bigPayload.length,
+          kind: kind,
+          flags: 0,
+        ),
+        bigPayload,
+      ),
+      isA<Ok<void>>(),
+    );
+
+    final ctrl1 = await pc.controlSocket;
+    ctrl1.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
+    ctrl1.add(const RecordMessage(take: 'take-mb').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    send(FrameKind.key);
+    send(FrameKind.delta);
+    ctrl1.add(const AckMessage(seq: 2).toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+
+    final reconnecting = link.client.connectionStates.firstWhere(
+      (s) => s == LinkConnectionState.reconnecting,
+    );
+    await pc.dropMediaSocket();
+    await reconnecting.timeout(const Duration(seconds: 2));
+
+    // Spool 20 x 100 KB (~2 MB = 4 drain batches of 512 KB).
+    for (var i = 0; i < 20; i++) {
+      send(FrameKind.delta);
+    }
+    expect(
+      link.client.spoolSeconds,
+      greaterThan(0.2),
+      reason: '20 frames spooled during drop',
+    );
+
+    final ctrl2 = await secondControl.future.timeout(
+      const Duration(seconds: 2),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    final before = pc.mediaHeaders.length;
+    final back = link.client.connectionStates.firstWhere(
+      (s) => s == LinkConnectionState.connected,
+    );
+    ctrl2.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 2,
+        take: 'take-mb',
+      ).toJsonString(),
+    );
+    await back.timeout(const Duration(seconds: 5));
+    send(FrameKind.delta);
+    send(FrameKind.delta);
+
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (pc.mediaHeaders.length < before + 22 &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    final after = pc.mediaHeaders.sublist(before);
+    expect(
+      after.map((h) => h.seq).toList(),
+      List<int>.generate(22, (i) => i + 3),
+      reason:
+          'all 20 spooled frames (4 batches) and 2 live frames arrive in order',
+    );
+    ctrl2.add(const AckMessage(seq: 24).toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(
+      link.client.spoolSeconds,
+      0.0,
+      reason: 'spool empties once PC acks the drained and live frames',
+    );
+  });
+
+  test('deferRecord holds RecordMessage until beginTake, keeping pre-configure frames unrecorded', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final spoolDir = Directory.systemTemp.createTempSync('phone_link_def_sp_');
+    addTearDown(() {
+      if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+    });
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final link = (await TakeLink.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      takes: TakeRecorder(),
+      spoolDir: spoolDir,
+      deferRecord: true,
+    ) as Ok<TakeLink>).value;
+    addTearDown(link.close);
+
+    final ctrl = await pc.controlSocket;
+    ctrl.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
+    ctrl.add(const RecordMessage(take: 'take-def').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+
+    final payload = Uint8List.fromList(<int>[1, 2, 3, 4]);
+    var idx = 0;
+    void send(FrameKind kind) => link.sendFrame(
+      testFrameHeader(
+        seq: 0,
+        frameIndex: idx,
+        captureTimeNs: ++idx * 1000000,
+        payloadBytes: payload.length,
+        kind: kind,
+        flags: 0,
+      ),
+      payload,
+    );
+
+    // Frame sent before beginTake must stay unrecorded.
+    send(FrameKind.key);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(
+      pc.mediaHeaders.last.flags & FrameFlag.recorded,
+      0,
+      reason: 'frames before beginTake are not recorded while configure runs',
+    );
+
+    link.beginTake('take-def');
+    send(FrameKind.key);
+    send(FrameKind.delta);
+    ctrl.add(const StopMessage(take: 'take-def').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    final recorded = pc.mediaHeaders
+        .where((h) => (h.flags & FrameFlag.recorded) != 0)
+        .toList();
+    expect(recorded.map((h) => h.kind).toList(), <FrameKind>[
+      FrameKind.key,
+      FrameKind.delta,
+      FrameKind.endOfTake,
+    ], reason: 'recorded frames begin only after beginTake');
+  });
+
+  test('deferRecord still sends endOfTake and stopped if stop arrives before beginTake', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final spoolDir = Directory.systemTemp.createTempSync('phone_link_defs_sp_');
+    addTearDown(() {
+      if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+    });
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final link = (await TakeLink.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      takes: TakeRecorder(),
+      spoolDir: spoolDir,
+      deferRecord: true,
+    ) as Ok<TakeLink>).value;
+    addTearDown(link.close);
+
+    final ctrl = await pc.controlSocket;
+    ctrl.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
+    ctrl.add(const RecordMessage(take: 'take-early-stop').toJsonString());
+    ctrl.add(const StopMessage(take: 'take-early-stop').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    final stopped = pc.controlMessages.whereType<StoppedMessage>().toList();
+    expect(
+      stopped,
+      hasLength(1),
+      reason: 'early stop still answers with stopped so PC does not hang',
+    );
+    expect(stopped.single.take, 'take-early-stop');
+    expect(
+      pc.mediaHeaders.any((h) => h.kind == FrameKind.endOfTake),
+      isTrue,
+      reason: 'early stop still sends endOfTake',
+    );
+  });
 }
 
 final class _FixedClock implements Clock {

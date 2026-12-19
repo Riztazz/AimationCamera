@@ -13,11 +13,13 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   private let sensors = MotionSensors()
   private let encoder = VideoEncoder()
   private let frameStream = FrameStream()
+  private let logStream = LogStream()
   private lazy var capture = CameraCaptureSession(
     sampleQueue: queue,
     aimTexture: aimTexture,
     sensors: sensors,
-    encoder: encoder
+    encoder: encoder,
+    log: { [logStream] level, message in logStream.emit(level, message) }
   )
   /// The first scan made with the camera permission. Touched only on scanQueue.
   private var scanReport: String?
@@ -169,6 +171,10 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
 
   func frames() -> AsyncThrowingStream<EncodedFrame, Error> {
     frameStream.open()
+  }
+
+  func logs() -> AsyncThrowingStream<String, Error> {
+    logStream.open()
   }
 
   private static func encodeJson(_ object: [String: Any]) -> String {

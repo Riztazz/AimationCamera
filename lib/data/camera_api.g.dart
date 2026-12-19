@@ -1147,4 +1147,17 @@ class CameraApi {
           pigeonVar_event! as EncodedFrame,
     );
   }
+
+  /// Streams native camera lifecycle log lines (`warn:...` or `info:...`) for PhoneLog.
+  Stream<String> logs() {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.logs$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<String>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as String,
+    );
+  }
 }

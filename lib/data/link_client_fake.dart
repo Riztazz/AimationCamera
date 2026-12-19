@@ -36,6 +36,9 @@ final class FakeLinkClient implements LinkClient {
   final List<({pl.LogLevel level, String line})> logs =
       <({pl.LogLevel level, String line})>[];
 
+  /// Each take armed via [beginTake], oldest first.
+  final List<String> begunTakes = <String>[];
+
   @override
   Stream<LinkEvent> get events => _events.stream;
 
@@ -109,6 +112,9 @@ final class FakeLinkClient implements LinkClient {
 
   @override
   void logWarn(String line) => logs.add((level: pl.LogLevel.warn, line: line));
+
+  @override
+  void beginTake(String take) => begunTakes.add(take);
 
   @override
   Future<Result<void>> disconnect() async {

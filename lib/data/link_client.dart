@@ -61,6 +61,9 @@ abstract interface class LinkClient {
   /// Records a warning-level app log line to forward over the link.
   void logWarn(String line);
 
+  /// Arms recording for [take] after any pending camera configure completes.
+  void beginTake(String take);
+
   /// Closes the link cleanly.
   Future<Result<void>> disconnect();
 }

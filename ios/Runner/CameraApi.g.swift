@@ -1047,6 +1047,8 @@ protocol CameraApi {
   func expiresDays() throws -> Int64?
   /// Streams encoded H.264 frames with per-frame metadata.
   func frames() -> AsyncThrowingStream<EncodedFrame, Error>
+  /// Streams native camera lifecycle log lines (`warn:...` or `info:...`) for PhoneLog.
+  func logs() -> AsyncThrowingStream<String, Error>
 }
 
 /// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
@@ -1220,6 +1222,17 @@ class CameraApiSetup {
       onListen: api.map { api in
         { (_: [Any?]) in
           return api.frames()
+        }
+      }
+    )
+    /// Streams native camera lifecycle log lines (`warn:...` or `info:...`) for PhoneLog.
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.aimation_camera.CameraApi.logs\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.logs()
         }
       }
     )
