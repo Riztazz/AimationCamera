@@ -3,7 +3,7 @@ import 'package:phone_link/phone_link.dart' show Err, Ok;
 
 import '../../data/camera_backend.dart';
 import '../../data/camera_models.dart';
-import '../../data/link_repository.dart';
+import '../../data/link_client.dart';
 import '../../data/pairing_store.dart';
 
 /// Immutable UI state of the Pair screen.

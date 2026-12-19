@@ -536,4 +536,38 @@ void main() {
       );
     },
   );
+
+  test(
+    'a settings reply with one refused entry writes one warn line',
+    () async {
+      camera.refusedSettings = const <pl.RefusedSetting>[
+        pl.RefusedSetting(
+          field: 'torch',
+          asked: true,
+          reason: 'No torch on this lens.',
+        ),
+      ];
+      link.emit(LinkSet(CameraControls(torch: true)));
+      await _settle();
+
+      final warns = link.logs
+          .where((e) => e.level == pl.LogLevel.warn)
+          .toList();
+      expect(
+        warns,
+        hasLength(1),
+        reason: 'one warn line for the refused entry',
+      );
+      expect(warns.single.line, contains('torch'));
+      expect(warns.single.line, contains('true'));
+      expect(warns.single.line, contains('No torch on this lens.'));
+      expect(
+        link.logs.any(
+          (e) => e.level == pl.LogLevel.info && e.line.contains('set ok'),
+        ),
+        isTrue,
+        reason: 'ok line is still logged for the applied settings',
+      );
+    },
+  );
 }

@@ -38,6 +38,9 @@ final class FakeCameraBackend implements CameraBackend {
   /// Optional gate awaited by [configure] before returning.
   Completer<void>? configureGate;
 
+  /// Optional refused settings attached to [configure] and [set] replies.
+  List<pl.RefusedSetting> refusedSettings = const <pl.RefusedSetting>[];
+
   /// Synthetic device telemetry returned by [deviceStatus].
   DeviceStatus status = DeviceStatus(
     batteryPercent: 81,
@@ -257,6 +260,6 @@ final class FakeCameraBackend implements CameraBackend {
     whiteBalance: pl.WhiteBalanceMode.auto,
     stabilization: 'off',
     torch: false,
-    refused: const <pl.RefusedSetting>[],
+    refused: refusedSettings,
   );
 }

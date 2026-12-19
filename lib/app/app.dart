@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/camera_backend.dart';
+import '../data/link_client.dart';
 import '../data/link_repository.dart';
 import '../data/pairing_store.dart';
 import '../data/probe_repository.dart';

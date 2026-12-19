@@ -5,8 +5,8 @@ import 'package:phone_link/phone_link.dart' show Ok, Result;
 
 import 'camera_api.g.dart';
 import 'camera_models.dart';
+import 'link_client.dart';
 import 'link_control_map.dart';
-import 'link_repository.dart';
 
 /// In-memory fake link used in unit tests and desktop preview.
 final class FakeLinkClient implements LinkClient {

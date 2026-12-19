@@ -128,17 +128,15 @@ void main() {
 
     final received = <pl.ControlMessage>[];
     final statusCompleter = Completer<pl.StatusMessage>();
-    final logCompleter = Completer<pl.LogMessage>();
+    final firstLogCompleter = Completer<pl.LogMessage>();
     final syncedCompleter = Completer<pl.SyncedMessage>();
     final sub = pc.incoming.listen((msg) {
       received.add(msg);
       if (msg is pl.StatusMessage && !statusCompleter.isCompleted) {
         statusCompleter.complete(msg);
       }
-      if (msg is pl.LogMessage &&
-          msg.line.contains('link: connected') &&
-          !logCompleter.isCompleted) {
-        logCompleter.complete(msg);
+      if (msg is pl.LogMessage && !firstLogCompleter.isCompleted) {
+        firstLogCompleter.complete(msg);
       }
       if (msg is pl.SyncedMessage && !syncedCompleter.isCompleted) {
         syncedCompleter.complete(msg);
@@ -197,11 +195,16 @@ void main() {
     expect(status.spoolS, 0.0);
     expect(status.expiresDays, 5);
 
-    final logMsg = await logCompleter.future.timeout(
+    final firstLog = await firstLogCompleter.future.timeout(
       const Duration(seconds: 3),
     );
-    expect(logMsg.level, pl.LogLevel.info);
-    expect(logMsg.tNs, greaterThanOrEqualTo(hostBaseNs - 100000000));
+    expect(firstLog.level, pl.LogLevel.info);
+    expect(firstLog.line, contains('link: connecting'));
+    expect(
+      firstLog.tNs,
+      greaterThanOrEqualTo(hostBaseNs - 100000000),
+      reason: 'the very first log line uses the synced host clock',
+    );
 
     final synced = await syncedCompleter.future.timeout(
       const Duration(seconds: 3),
@@ -214,4 +217,56 @@ void main() {
     );
     expect(synced.t2Ns, greaterThanOrEqualTo(synced.t1Ns));
   });
+
+  test(
+    'a failing host clock sync writes one warn line with its id and message',
+    () async {
+      final pc = await _LoopbackPc.start(certDir);
+      addTearDown(pc.close);
+      final spoolDir = Directory.systemTemp.createTempSync('aimcam_spool_err_');
+      addTearDown(() {
+        if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+      });
+
+      final warnCompleter = Completer<pl.LogMessage>();
+      final sub = pc.incoming.listen((msg) {
+        if (msg is pl.LogMessage &&
+            msg.level == pl.LogLevel.warn &&
+            !warnCompleter.isCompleted) {
+          warnCompleter.complete(msg);
+        }
+      });
+      addTearDown(sub.cancel);
+
+      final repo = LinkRepository(
+        spoolDir: spoolDir,
+        wsPort: pc.server.port,
+        readHostTimeNs: () async => const pl.Err<int>(
+          id: 'camera.clock',
+          message: 'Host clock channel unavailable.',
+          fix: 'Check Pigeon registration.',
+        ),
+      );
+      addTearDown(repo.dispose);
+
+      final camera = FakeCameraBackend();
+      addTearDown(camera.dispose);
+      final scan = (await camera.scan() as Ok<CapabilityReport>).value;
+      final pairing =
+          (PairingRecord.parseQrUrl(pc.qrUrl) as Ok<PairingRecord>).value;
+      expect(
+        await repo.connect(
+          pairing,
+          scan.toFilteredHello(const PhoneSendPrefs()),
+        ),
+        isA<Ok<void>>(),
+      );
+
+      final warn = await warnCompleter.future.timeout(
+        const Duration(seconds: 3),
+      );
+      expect(warn.line, contains('camera.clock'));
+      expect(warn.line, contains('Host clock channel unavailable.'));
+    },
+  );
 }

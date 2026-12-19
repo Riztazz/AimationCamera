@@ -8,6 +8,7 @@ import 'package:phone_link/phone_link.dart' show Err, Ok, Result;
 import 'camera_api.g.dart';
 import 'camera_models.dart';
 import 'host_clock.dart';
+import 'link_client.dart';
 import 'link_control_map.dart';
 import 'link_status_poller.dart';
 
@@ -18,67 +19,6 @@ const _closedErr = Err<void>(
   message: 'Link is not connected.',
   fix: 'Pair with AImation first.',
 );
-
-/// Link boundary between the Flutter UI and `packages/phone_link`.
-abstract interface class LinkClient {
-  /// Stream of control and connection events from AImation.
-  Stream<LinkEvent> get events;
-
-  /// Latest welcome received since connect, or null.
-  LinkWelcome? get lastWelcome;
-
-  /// Latest configure received since connect, or null.
-  LinkConfigure? get lastConfigure;
-
-  /// Latest set received since connect, or null.
-  LinkSet? get lastSet;
-
-  /// Latest error refusal received since connect, or null.
-  LinkError? get lastError;
-
-  /// Disconnect event received since connect, or null.
-  LinkDisconnected? get lastDisconnected;
-
-  /// Latest status sample emitted by the link, or null.
-  LinkStatus? get lastStatus;
-
-  /// Whether the WebSocket link is currently open.
-  bool get isConnected;
-
-  /// Display name of the connected PC.
-  String get pcName;
-
-  /// Opens the TLS WebSocket link and sends the initial [hello] report.
-  Future<Result<void>> connect(
-    PairingRecord pairing,
-    Map<String, Object?> hello,
-  );
-
-  /// Sends an updated `hello` capability report after a Settings switch change.
-  Future<Result<void>> sendHello(Map<String, Object?> hello);
-
-  /// Sends one encoded frame to AImation.
-  Future<Result<void>> sendFrame(EncodedFrame frame);
-
-  /// Sends the camera's [settings] reply as a `settings` message.
-  Future<Result<void>> sendSettings(pl.SettingsMessage settings);
-
-  /// Sends a failure on the phone as an `error` message.
-  Future<Result<void>> sendError({
-    required String id,
-    required String message,
-    required String fix,
-  });
-
-  /// Records an info-level app log line to forward over the link.
-  void logInfo(String line);
-
-  /// Records a warning-level app log line to forward over the link.
-  void logWarn(String line);
-
-  /// Closes the link cleanly.
-  Future<Result<void>> disconnect();
-}
 
 /// Real TLS WebSocket link backed by `packages/phone_link`'s [pl.TakeLink].
 ///
@@ -163,6 +103,14 @@ final class LinkRepository implements LinkClient {
   ) async {
     await disconnect();
     _cache.clear();
+    if (_readHostTimeNs != null) {
+      if (await _clock.syncWith(_readHostTimeNs) case Err(
+        :final id,
+        :final message,
+      )) {
+        _log.warn('clock: sync failed ($id): $message');
+      }
+    }
     _log.info('link: connecting to ${pairing.pcName}');
     final targetResult = _wsPort == null
         ? pl.parseLinkAddress(pairing.address)
@@ -175,9 +123,6 @@ final class LinkRepository implements LinkClient {
     if (helloMsg case final Err<pl.HelloMessage> err) {
       _log.warn('link: bad hello (${err.id}): ${err.message}');
       return err.retype();
-    }
-    if (_readHostTimeNs != null) {
-      await _clock.syncWith(_readHostTimeNs);
     }
     await _poller.prime();
     final parsedHello = (helloMsg as Ok<pl.HelloMessage>).value;
@@ -280,39 +225,15 @@ final class LinkRepository implements LinkClient {
   void logWarn(String line) => _log.warn(line);
 
   @override
-  Future<Result<void>> sendFrame(EncodedFrame frame) async =>
-      _withClient((client) {
-        final kind = pl.FrameKind.fromWire(frame.kind) ?? pl.FrameKind.delta;
-        if (kind == pl.FrameKind.key || kind == pl.FrameKind.delta) {
-          _poller.onVideoFrame();
-        }
-        final header = pl.FrameHeader(
-          stream: frame.stream,
-          kind: kind,
-          flags: frame.flags,
-          seq: 0,
-          frameIndex: frame.frameIndex,
-          captureTimeNs: frame.captureTimeNs,
-          exposureNs: frame.exposureNs,
-          iso: frame.iso,
-          lensPosition: frame.lensPosition,
-          fx: frame.fx,
-          fy: frame.fy,
-          cx: frame.cx,
-          cy: frame.cy,
-          zoom: frame.zoom,
-          widthPx: frame.width,
-          heightPx: frame.height,
-          gravity: (frame.gravityX, frame.gravityY, frame.gravityZ),
-          rotationRateRadPerS: (
-            frame.rotationRateX,
-            frame.rotationRateY,
-            frame.rotationRateZ,
-          ),
-          payloadBytes: frame.bytes.length,
-        );
-        return client.sendFrame(header, frame.bytes);
-      });
+  Future<Result<void>> sendFrame(EncodedFrame frame) async => _withClient((
+    client,
+  ) {
+    final header = mapFrameHeader(frame);
+    if (header.kind == pl.FrameKind.key || header.kind == pl.FrameKind.delta) {
+      _poller.onVideoFrame();
+    }
+    return client.sendFrame(header, frame.bytes);
+  });
 
   @override
   Future<Result<void>> disconnect() async {

@@ -7,7 +7,7 @@ import 'package:phone_link/phone_link.dart'
 import '../../data/camera_api.g.dart';
 import '../../data/camera_backend.dart';
 import '../../data/camera_models.dart';
-import '../../data/link_repository.dart';
+import '../../data/link_client.dart';
 import '../../data/pairing_store.dart';
 import 'live_frame_stats.dart';
 import 'live_state.dart';
@@ -176,6 +176,12 @@ final class LiveViewModel extends ChangeNotifier {
           'camera: $action ok '
           '(${value.lens} ${value.widthPx}x${value.heightPx} at ${value.fps} fps)',
         );
+        for (final refused in value.refused) {
+          _link.logWarn(
+            'camera: $action refused '
+            '${refused.field}=${refused.asked}: ${refused.reason}',
+          );
+        }
         await _link.sendSettings(value);
       case Err(:final id, :final message, :final fix):
         _link.logWarn('camera: $action refused ($id): $message');

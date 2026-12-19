@@ -70,6 +70,33 @@ CameraControls mapCameraControls(pl.SetMessage msg) {
   );
 }
 
+/// Maps a Pigeon [EncodedFrame] into a protocol [pl.FrameHeader].
+pl.FrameHeader mapFrameHeader(EncodedFrame frame) => pl.FrameHeader(
+  stream: frame.stream,
+  kind: pl.FrameKind.fromWire(frame.kind) ?? pl.FrameKind.delta,
+  flags: frame.flags,
+  seq: 0,
+  frameIndex: frame.frameIndex,
+  captureTimeNs: frame.captureTimeNs,
+  exposureNs: frame.exposureNs,
+  iso: frame.iso,
+  lensPosition: frame.lensPosition,
+  fx: frame.fx,
+  fy: frame.fy,
+  cx: frame.cx,
+  cy: frame.cy,
+  zoom: frame.zoom,
+  widthPx: frame.width,
+  heightPx: frame.height,
+  gravity: (frame.gravityX, frame.gravityY, frame.gravityZ),
+  rotationRateRadPerS: (
+    frame.rotationRateX,
+    frame.rotationRateY,
+    frame.rotationRateZ,
+  ),
+  payloadBytes: frame.bytes.length,
+);
+
 /// Retains the latest session-opening link events so a screen that subscribes
 /// after connect still receives them.
 final class LinkEventCache {
