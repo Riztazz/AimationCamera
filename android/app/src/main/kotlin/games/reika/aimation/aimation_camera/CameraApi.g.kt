@@ -963,6 +963,8 @@ interface CameraApi {
   fun aimTextureId(): Long?
   /** Reads battery, charging, thermal state, and free storage on this device. */
   suspend fun deviceStatus(): DeviceStatus
+  /** Days until the embedded provisioning profile expires, or null when absent or unreadable. */
+  fun expiresDays(): Long?
   /** Streams encoded H.264 frames with per-frame metadata. */
   fun frames(): Flow<EncodedFrame>
 
@@ -1126,6 +1128,21 @@ interface CameraApi {
               }
               reply.reply(wrapped)
             }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aimation_camera.CameraApi.expiresDays$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            val wrapped: List<Any?> = try {
+              listOf(api.expiresDays())
+            } catch (exception: Throwable) {
+              CameraApiPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
           }
         } else {
           channel.setMessageHandler(null)

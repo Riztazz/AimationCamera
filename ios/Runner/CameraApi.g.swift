@@ -1043,6 +1043,8 @@ protocol CameraApi {
   func aimTextureId() throws -> Int64?
   /// Reads battery, charging, thermal state, and free storage on this device.
   func deviceStatus() async throws -> DeviceStatus
+  /// Days until the embedded provisioning profile expires, or null when absent or unreadable.
+  func expiresDays() throws -> Int64?
   /// Streams encoded H.264 frames with per-frame metadata.
   func frames() -> AsyncThrowingStream<EncodedFrame, Error>
 }
@@ -1195,6 +1197,20 @@ class CameraApiSetup {
       }
     } else {
       deviceStatusChannel.setMessageHandler(nil)
+    }
+    /// Days until the embedded provisioning profile expires, or null when absent or unreadable.
+    let expiresDaysChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.expiresDays\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      expiresDaysChannel.setMessageHandler { _, reply in
+        do {
+          let result = try api.expiresDays()
+          reply(wrapResult(result))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      expiresDaysChannel.setMessageHandler(nil)
     }
     /// Streams encoded H.264 frames with per-frame metadata.
     streamRegistry.setUpStreamChannel(

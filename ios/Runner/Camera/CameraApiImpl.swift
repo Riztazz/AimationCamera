@@ -141,6 +141,32 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     )
   }
 
+  func expiresDays() throws -> Int64? {
+    Self.readExpiresDays(
+      from: Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+      now: Date()
+    )
+  }
+
+  private static func readExpiresDays(from url: URL?, now: Date) -> Int64? {
+    guard let url,
+      let data = try? Data(contentsOf: url),
+      let text = String(data: data, encoding: .isoLatin1),
+      let keyRange = text.range(of: "<key>ExpirationDate</key>"),
+      let dateStart = text.range(of: "<date>", range: keyRange.upperBound..<text.endIndex),
+      let dateEnd = text.range(of: "</date>", range: dateStart.upperBound..<text.endIndex)
+    else {
+      return nil
+    }
+    let iso = String(text[dateStart.upperBound..<dateEnd.lowerBound])
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let expiry = ISO8601DateFormatter().date(from: iso) else {
+      return nil
+    }
+    let seconds = expiry.timeIntervalSince(now)
+    return max(Int64(0), Int64(floor(seconds / 86400.0)))
+  }
+
   func frames() -> AsyncThrowingStream<EncodedFrame, Error> {
     frameStream.open()
   }

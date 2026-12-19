@@ -47,6 +47,9 @@ abstract interface class CameraBackend {
 
   /// Reads live battery, charging, thermal state, and free storage.
   Future<Result<DeviceStatus>> deviceStatus();
+
+  /// Days until the provisioning profile expires, or null when absent.
+  Future<Result<int?>> expiresDays();
 }
 
 /// Pigeon-backed camera backend used on iOS.
@@ -57,14 +60,23 @@ final class PigeonCameraBackend implements CameraBackend {
   final CameraApi _api;
 
   @override
-  Future<Result<CapabilityReport>> scan() async => switch (await _guard(
-    id: 'camera.scan',
-    fix: 'Grant camera permission and retry.',
-    call: _api.scan,
-  )) {
-    Ok(:final value) => helloFromNative(value),
-    final Err<String> err => err.retype(),
-  };
+  Future<Result<CapabilityReport>> scan() async {
+    final raw = await _guard(
+      id: 'camera.scan',
+      fix: 'Grant camera permission and retry.',
+      call: _api.scan,
+    );
+    if (raw case final Err<String> err) return err.retype();
+    final report = helloFromNative((raw as Ok<String>).value);
+    if (report case final Err<CapabilityReport> err) return err;
+    final days = switch (await expiresDays()) {
+      Ok(:final value) => value,
+      Err() => null,
+    };
+    return Ok<CapabilityReport>(
+      (report as Ok<CapabilityReport>).value.withExpiresDays(days),
+    );
+  }
 
   @override
   Future<Result<SettingsMessage>> configure(CameraConfig config) async =>
@@ -142,6 +154,13 @@ final class PigeonCameraBackend implements CameraBackend {
     id: 'camera.status',
     fix: 'Check the Pigeon camera channel registration.',
     call: _api.deviceStatus,
+  );
+
+  @override
+  Future<Result<int?>> expiresDays() => _guard(
+    id: 'camera.expiry',
+    fix: 'Check the Pigeon camera channel registration.',
+    call: _api.expiresDays,
   );
 
   Result<SettingsMessage> _settings(String callId, Result<String> raw) =>

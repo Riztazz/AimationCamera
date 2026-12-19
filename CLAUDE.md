@@ -55,7 +55,7 @@ Flutter 3.50.3 is at `F:/flutter` (`F:/flutter/bin/flutter.bat`).
 - **`main` is closed.** Work on `seat/<issue>` in a worktree at `projs/acwt/<issue>`. A seat
   pushes its branch without asking. A merge to `main` waits for the lead.
 - **No workflow runs on a push**, and every run started is named in the report with its id and result.
-- **No agent types an Apple ID, a password or a code.** The lead signs and installs the `.ipa`.
+- **No agent types an Apple ID, a password or a code.** The lead signs and installs the `.ipa` (see `docs/install-ios.md`).
 - **Commits**: subject only, naming the Wire issue, such as `feat: the frame header codec (#7760)`. Authored by the
   lead alone: no `Co-Authored-By`, no footer, no assistant name. Stage by path, never `git add -A`.
 - **Comments state the rule in the present tense.** Never what the code used to do. ASCII only.

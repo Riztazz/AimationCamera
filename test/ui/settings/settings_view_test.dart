@@ -75,4 +75,33 @@ void main() {
     await camera.dispose();
     await link.dispose();
   });
+
+  testWidgets('SettingsView always shows expiry days in the footer when set', (
+    WidgetTester tester,
+  ) async {
+    final camera = FakeCameraBackend()..expiresDaysValue = 6;
+    final link = FakeLinkClient();
+    final store = MemoryPairingStore();
+    final vm = SettingsViewModel(camera: camera, link: link, store: store);
+    await vm.init();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsView(viewModel: vm, onOpenProbe: () {}),
+      ),
+    );
+    await tester.scrollUntilVisible(
+      find.text('This app expires in 6 days'),
+      100,
+    );
+    expect(
+      find.text('This app expires in 6 days'),
+      findsOneWidget,
+      reason: 'Settings footer always displays remaining expiry days',
+    );
+
+    vm.dispose();
+    await camera.dispose();
+    await link.dispose();
+  });
 }

@@ -15,6 +15,7 @@ final class SettingsState {
     this.hasImu = true,
     this.hasTorch = true,
     this.notUsedYetLabels = const <String>[],
+    this.expiresDays,
   });
 
   /// Active user switches.
@@ -32,6 +33,9 @@ final class SettingsState {
   /// Grey-line labels for "FOUND, NOT USED YET".
   final List<String> notUsedYetLabels;
 
+  /// Days until the iOS signing profile expires, or null when absent.
+  final int? expiresDays;
+
   /// Returns a copy with selected fields replaced.
   SettingsState copyWith({
     PhoneSendPrefs? prefs,
@@ -39,12 +43,14 @@ final class SettingsState {
     bool? hasImu,
     bool? hasTorch,
     List<String>? notUsedYetLabels,
+    int? expiresDays,
   }) => SettingsState(
     prefs: prefs ?? this.prefs,
     hasCameraMatrix: hasCameraMatrix ?? this.hasCameraMatrix,
     hasImu: hasImu ?? this.hasImu,
     hasTorch: hasTorch ?? this.hasTorch,
     notUsedYetLabels: notUsedYetLabels ?? this.notUsedYetLabels,
+    expiresDays: expiresDays ?? this.expiresDays,
   );
 }
 
@@ -80,6 +86,7 @@ final class SettingsViewModel extends ChangeNotifier {
           hasImu: value.hasImu,
           hasTorch: value.hasTorch,
           notUsedYetLabels: value.notUsedYetLabels,
+          expiresDays: value.expiresDays,
         ),
       );
       return;

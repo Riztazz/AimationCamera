@@ -45,6 +45,9 @@ final class FakeCameraBackend implements CameraBackend {
     thermalState: 'nominal',
     freeStorageMb: 51234,
   );
+
+  /// Synthetic provisioning expiry days returned by [expiresDays] and [scan].
+  int? expiresDaysValue;
   CameraConfig _config = CameraConfig(
     lens: 'back-wide',
     width: 3840,
@@ -69,7 +72,7 @@ final class FakeCameraBackend implements CameraBackend {
         'name': 'Fake iPhone',
       },
       'clock': 'sensor',
-      'expires_days': null,
+      'expires_days': expiresDaysValue,
       'lenses': <Object?>[
         <String, Object?>{
           'id': 'back-wide',
@@ -182,6 +185,9 @@ final class FakeCameraBackend implements CameraBackend {
 
   @override
   Future<Result<DeviceStatus>> deviceStatus() async => Ok<DeviceStatus>(status);
+
+  @override
+  Future<Result<int?>> expiresDays() async => Ok<int?>(expiresDaysValue);
 
   /// Emits [error] on the frame stream as an `Err`, as native failures do.
   void failFrames(Object error) {

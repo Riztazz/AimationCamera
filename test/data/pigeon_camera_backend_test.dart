@@ -70,6 +70,9 @@ final class _GoldenCameraApi extends CameraApi {
   );
 
   @override
+  Future<int?> expiresDays() async => 6;
+
+  @override
   Stream<EncodedFrame> frames() =>
       frameStream ?? const Stream<EncodedFrame>.empty();
 }
@@ -87,6 +90,9 @@ void main() {
       expect(report.hasCameraMatrix, isTrue, reason: 'per-frame intrinsics');
       expect(report.hasImu, isTrue, reason: 'parses 100 Hz IMU');
       expect(report.notUsedYetLabels, contains('LiDAR depth'));
+      expect(report.expiresDays, 6, reason: 'scan fills expiresDays from API');
+      expect(report.rawHello['expires_days'], 6);
+      expect((await backend.expiresDays() as Ok<int?>).value, 6);
 
       final cfgRes = await backend.configure(
         CameraConfig(

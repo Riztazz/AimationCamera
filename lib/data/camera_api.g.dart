@@ -1115,6 +1115,25 @@ class CameraApi {
     return pigeonVar_replyValue! as DeviceStatus;
   }
 
+  /// Days until the embedded provisioning profile expires, or null when absent or unreadable.
+  Future<int?> expiresDays() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.expiresDays$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as int?;
+  }
+
   /// Streams encoded H.264 frames with per-frame metadata.
   Stream<EncodedFrame> frames() {
     final pigeonVar_channelName =

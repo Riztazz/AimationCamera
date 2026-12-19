@@ -108,10 +108,11 @@ final class _PairViewState extends State<PairView> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
-              if (state.expiresDays != null) ...<Widget>[
+              if (state.expiresDays case final days?
+                  when days <= 3) ...<Widget>[
                 const SizedBox(height: 16),
                 Text(
-                  'This app expires in ${state.expiresDays} days',
+                  'This app expires in $days days',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.amber),
                 ),

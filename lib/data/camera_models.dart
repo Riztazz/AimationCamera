@@ -186,6 +186,24 @@ final class CapabilityReport {
     );
   }
 
+  /// Returns a copy with [expiresDays] replaced in both the field and [rawHello].
+  CapabilityReport withExpiresDays(int? days) {
+    final nextHello = Map<String, Object?>.of(rawHello)
+      ..['expires_days'] = days;
+    return CapabilityReport(
+      platform: platform,
+      model: model,
+      os: os,
+      name: name,
+      expiresDays: days,
+      hasCameraMatrix: hasCameraMatrix,
+      hasImu: hasImu,
+      hasTorch: hasTorch,
+      notUsedYetLabels: notUsedYetLabels,
+      rawHello: nextHello,
+    );
+  }
+
   /// Returns a `hello` JSON map with disabled capabilities removed.
   Map<String, Object?> toFilteredHello(PhoneSendPrefs prefs) {
     final copy = Map<String, Object?>.of(rawHello);

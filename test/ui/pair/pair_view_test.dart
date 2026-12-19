@@ -65,4 +65,44 @@ void main() {
     await camera.dispose();
     await link.dispose();
   });
+
+  testWidgets(
+    'PairView shows expiry warning only when 3 days or fewer remain',
+    (WidgetTester tester) async {
+      final camera = FakeCameraBackend()..expiresDaysValue = 6;
+      final link = FakeLinkClient();
+      final store = MemoryPairingStore();
+      final vm = PairViewModel(camera: camera, link: link, store: store);
+      await vm.init();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PairView(
+            viewModel: vm,
+            useQrScanner: false,
+            onPaired: () {},
+            onOpenSettings: () {},
+          ),
+        ),
+      );
+      expect(
+        find.textContaining('expires in'),
+        findsNothing,
+        reason: '6 days left does not warn on Pair',
+      );
+
+      camera.expiresDaysValue = 3;
+      await vm.init();
+      await tester.pump();
+      expect(
+        find.text('This app expires in 3 days'),
+        findsOneWidget,
+        reason: '3 days left warns on Pair',
+      );
+
+      vm.dispose();
+      await camera.dispose();
+      await link.dispose();
+    },
+  );
 }

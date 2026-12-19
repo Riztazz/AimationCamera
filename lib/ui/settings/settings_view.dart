@@ -100,6 +100,14 @@ final class SettingsView extends StatelessWidget {
             style: TextStyle(fontFamily: 'monospace', color: Colors.grey),
           ),
         ),
+        if (state.expiresDays case final days?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+            child: Text(
+              'This app expires in $days days',
+              style: TextStyle(color: days <= 3 ? Colors.amber : Colors.grey),
+            ),
+          ),
       ],
     );
   }

@@ -194,6 +194,9 @@ abstract class CameraApi {
   @async
   DeviceStatus deviceStatus();
 
+  /// Days until the embedded provisioning profile expires, or null when absent or unreadable.
+  int? expiresDays();
+
   /// Streams encoded H.264 frames with per-frame metadata.
   Stream<EncodedFrame> frames();
 }
