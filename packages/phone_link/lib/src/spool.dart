@@ -3,54 +3,56 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'frame_header.dart';
+import 'link_config.dart';
 import 'result.dart';
 import 'spool_file.dart';
 
-final class _SpoolEntry {
-  final int seq;
-  final int offset;
-  final int length;
-  final int captureTimeNs;
-  final String take;
+typedef _SpoolEntry = ({
+  int seq,
+  SpoolSegmentFile segment,
+  int offset,
+  int length,
+  int captureTimeNs,
+  String take,
+});
 
-  const _SpoolEntry({
-    required this.seq,
-    required this.offset,
-    required this.length,
-    required this.captureTimeNs,
-    required this.take,
-  });
-}
-
-/// Disk-backed per-take spool for recorded media messages with an in-memory `seq -> offset` index.
+/// Disk-backed segmented per-take spool for recorded media messages with an in-memory `seq -> offset` index.
 ///
 /// Messages with [FrameFlag.recorded] and [FrameKind.parameterSets] immediately
-/// preceding a recorded key frame are appended to one file per take. Messages
-/// without [FrameFlag.recorded] are never spooled. [ack] drops index entries up
-/// to `seq` and truncates a take file lazily when none of its entries remain
-/// unacknowledged; [markSaved] deletes the file.
+/// preceding a recorded key frame are appended to bounded segment files per take.
+/// [ack] drops entries up to `seq` and deletes every fully acknowledged segment,
+/// freeing disk space while recording continues. Past [SpoolPolicy.maxBytes] or
+/// below [SpoolPolicy.minFreeBytes], spooling stops for that take with an error.
 final class MediaSpool {
   /// Fallback take name used when recorded frames arrive before [startTake].
   static const String defaultTake = 'take';
 
-  /// Folder injected by the caller where per-take spool files are written.
+  /// Folder injected by the caller where per-take segment files are written.
   final Directory directory;
 
+  /// Segment size, total byte cap, and minimum free storage limits.
+  final SpoolPolicy policy;
+
+  final int Function()? _readFreeStorageBytes;
   final SplayTreeMap<int, _SpoolEntry> _entries =
       SplayTreeMap<int, _SpoolEntry>();
-  final Map<String, SpoolTakeFile> _files = <String, SpoolTakeFile>{};
+  final Map<String, TakeSegments> _takes = <String, TakeSegments>{};
+  final Set<String> _stoppedTakes = <String>{};
   String _activeTake = defaultTake;
   ({FrameHeader header, Uint8List payload})? _pendingParamSets;
+  int _totalBytes = 0;
   bool _closed = false;
 
-  /// Creates a spool storing one file per take under [directory].
-  MediaSpool(this.directory);
+  /// Creates a segmented spool storing take files under [directory].
+  MediaSpool(
+    this.directory, {
+    this.policy = const SpoolPolicy(),
+    this._readFreeStorageBytes,
+  });
 
   /// Sets the active take name for subsequent recorded messages.
   void startTake(String take) {
-    if (take.isNotEmpty) {
-      _activeTake = take;
-    }
+    if (take.isNotEmpty) _activeTake = take;
   }
 
   /// Number of unacknowledged media messages currently indexed in the spool.
@@ -59,11 +61,15 @@ final class MediaSpool {
   /// Whether no unacknowledged media messages are held in the spool.
   bool get isEmpty => _entries.isEmpty;
 
+  /// Total bytes currently held on disk across all active spool segments.
+  int get totalBytes => _totalBytes;
+
+  /// Whether spooling has stopped for [take] due to cap, low storage, or disk error.
+  bool isTakeStopped(String take) => _stoppedTakes.contains(take);
+
   /// Capture time span in seconds between newest and oldest unacknowledged messages.
   double get spoolSeconds {
-    if (_entries.isEmpty) {
-      return 0.0;
-    }
+    if (_entries.isEmpty) return 0.0;
     final oldestNs = _entries[_entries.firstKey()!]!.captureTimeNs;
     final newestNs = _entries[_entries.lastKey()!]!.captureTimeNs;
     final deltaNs = newestNs - oldestNs;
@@ -73,31 +79,47 @@ final class MediaSpool {
   /// Whether [seq] is currently indexed in the spool.
   bool containsSeq(int seq) => _entries.containsKey(seq);
 
-  /// Returns all indexed sequence numbers strictly greater than [seq] in ascending order.
-  List<int> seqsAfter(int seq) =>
-      _entries.keys.where((k) => k > seq).toList(growable: false);
+  /// Returns the smallest indexed sequence number strictly greater than [seq] in O(log n), or null.
+  int? firstSeqAfter(int seq) => _entries.firstKeyAfter(seq);
 
-  /// File path used on disk for [take].
-  File fileForTake(String take) =>
-      spoolFileForTake(directory, take, defaultTake);
+  /// Wire byte length of indexed [seq], or null when [seq] is not in the spool.
+  int? packetLength(int seq) => _entries[seq]?.length;
+
+  /// Returns all indexed sequence numbers strictly greater than [seq] in ascending order.
+  List<int> seqsAfter(int seq) {
+    final out = <int>[];
+    for (var next = _entries.firstKeyAfter(seq); next != null;) {
+      out.add(next);
+      next = _entries.firstKeyAfter(next);
+    }
+    return out;
+  }
+
+  /// Active segment files currently on disk for [take].
+  List<File> filesForTake(String take) =>
+      _takes[take]?.segments.map((s) => s.file).toList(growable: false) ??
+      const <File>[];
+
+  /// Deletes any leftover `.spool` files in [directory] from earlier runs.
+  void purgeStaleFiles() => deleteStaleSpoolFiles(directory);
 
   /// Spools [header] and [payload] when recorded, or caches kind 0 parameter sets before a recorded key frame.
-  ///
-  /// Returns `Ok(true)` when written to the spool and `Ok(false)` when skipped
-  /// as unrecorded preview data.
   Result<bool> record(FrameHeader header, Uint8List payload) {
     if (_closed) {
       return const Err(
-        id: 'spool.closed',
+        id: 'link.spool.closed',
         message: 'Cannot append to a closed media spool.',
         fix: 'Open a new MediaSpool before recording.',
       );
     }
-    final isRecorded = (header.flags & FrameFlag.recorded) != 0;
-    if (!isRecorded) {
+    if ((header.flags & FrameFlag.recorded) == 0) {
       _pendingParamSets = header.kind == FrameKind.parameterSets
           ? (header: header, payload: Uint8List.fromList(payload))
           : null;
+      return const Ok(false);
+    }
+    if (_stoppedTakes.contains(_activeTake)) {
+      _pendingParamSets = null;
       return const Ok(false);
     }
     final pending = _pendingParamSets;
@@ -113,97 +135,113 @@ final class MediaSpool {
     return const Ok(true);
   }
 
-  /// Drops every indexed entry with sequence number `<= seq` and truncates empty take files lazily.
+  /// Drops every indexed entry `<= seq` and deletes each segment whose entries are all acknowledged.
   void ack(int seq) {
-    final toRemove = <int>[];
-    for (final key in _entries.keys) {
-      if (key > seq) break;
-      toRemove.add(key);
-    }
-    for (final key in toRemove) {
-      final removed = _entries.remove(key);
-      if (removed == null) continue;
-      final takeFile = _files[removed.take];
-      if (takeFile == null) continue;
-      takeFile.unackedCount--;
-      takeFile.truncateIfEmpty();
+    while (_entries.isNotEmpty) {
+      final first = _entries.firstKey()!;
+      if (first > seq) break;
+      final segment = _entries.remove(first)!.segment;
+      segment.unackedCount--;
+      if (segment.unackedCount <= 0) {
+        _dropSegment(segment);
+      }
     }
   }
 
-  /// Removes all entries for [take], closes its handle, and deletes its file from disk.
+  /// Removes all entries for [take], closes its segment handles, and deletes all its segment files.
   Result<void> markSaved(String take) {
     _entries.removeWhere((_, entry) => entry.take == take);
-    final takeFile = _files.remove(take);
-    try {
-      takeFile?.close();
-      final file = takeFile?.file ?? fileForTake(take);
-      if (file.existsSync()) {
-        file.deleteSync();
-      }
-      return const Ok(null);
-    } on Object catch (error) {
-      return Err(
-        id: 'spool.delete',
-        message: 'Failed to delete spool file for $take: $error',
-        fix: 'Check cache folder permissions on this device.',
-      );
-    }
+    _stoppedTakes.remove(take);
+    final freed = _takes.remove(take)?.closeAll(deleteFiles: true) ?? 0;
+    _totalBytes = (_totalBytes - freed).clamp(0, _totalBytes);
+    return const Ok(null);
   }
 
   /// Reads the exact wire packet (`96-byte header + payload`) for [seq], or `Ok(null)` if not indexed.
   Result<Uint8List?> readPacket(int seq) {
     final entry = _entries[seq];
     if (entry == null) return const Ok(null);
-    final takeFile = _files[entry.take];
-    if (takeFile == null) return const Ok(null);
-    return switch (takeFile.readAt(seq, entry.offset, entry.length)) {
+    return switch (entry.segment.readAt(seq, entry.offset, entry.length)) {
       Ok(:final value) => Ok<Uint8List?>(value),
       final Err<Uint8List> err => err.retype(),
     };
   }
 
-  /// Closes all open take file handles without deleting files on disk.
-  void close() {
+  /// Closes all open segment handles, deleting remaining take files when [deleteFiles] is true.
+  void close({bool deleteFiles = false}) {
     if (_closed) return;
     _closed = true;
-    for (final takeFile in _files.values) {
-      takeFile.close();
+    for (final take in _takes.values) {
+      take.closeAll(deleteFiles: deleteFiles);
     }
-    _files.clear();
+    _takes.clear();
     _entries.clear();
+    _stoppedTakes.clear();
     _pendingParamSets = null;
+    _totalBytes = 0;
   }
 
   Result<void> _append(FrameHeader header, Uint8List payload) {
-    try {
-      final takeFile = _files.putIfAbsent(
-        _activeTake,
-        () => SpoolTakeFile.open(directory, _activeTake, defaultTake),
-      );
-      final packet = encodeMediaPacket(header, payload);
-      final offset = takeFile.append(packet);
-      final previous = _entries[header.seq];
-      if (previous != null) {
-        final prevFile = _files[previous.take];
-        if (prevFile != null && prevFile.unackedCount > 0) {
-          prevFile.unackedCount--;
+    final takeSegments = _takes.putIfAbsent(_activeTake, TakeSegments.new);
+    if (!takeSegments.spaceChecked) {
+      takeSegments.spaceChecked = true;
+      final freeReader = _readFreeStorageBytes;
+      if (freeReader != null) {
+        final spaceErr = checkSpoolFreeSpace(freeReader(), policy, _activeTake);
+        if (spaceErr != null) {
+          _stoppedTakes.add(_activeTake);
+          return spaceErr;
         }
       }
-      _entries[header.seq] = _SpoolEntry(
+    }
+    final packet = encodeMediaPacket(header, payload);
+    final capErr = checkSpoolCap(
+      _totalBytes,
+      packet.length,
+      policy,
+      _activeTake,
+    );
+    if (capErr != null) {
+      _stoppedTakes.add(_activeTake);
+      return capErr;
+    }
+    try {
+      final segment = takeSegments.segmentFor(
+        directory: directory,
+        take: _activeTake,
+        fallbackName: defaultTake,
+        segmentBytes: policy.segmentBytes,
+        nextPacketLength: packet.length,
+      );
+      final offset = segment.append(packet);
+      _totalBytes += packet.length;
+      final previous = _entries[header.seq];
+      if (previous != null) {
+        previous.segment.unackedCount--;
+        if (previous.segment.unackedCount <= 0) _dropSegment(previous.segment);
+      }
+      _entries[header.seq] = (
         seq: header.seq,
+        segment: segment,
         offset: offset,
         length: packet.length,
         captureTimeNs: header.captureTimeNs,
         take: _activeTake,
       );
-      takeFile.unackedCount++;
+      segment.unackedCount++;
       return const Ok(null);
     } on Object catch (error) {
+      _stoppedTakes.add(_activeTake);
       return Err(
-        id: 'spool.write',
-        message: 'Failed to append seq ${header.seq} to spool: $error',
+        id: 'link.spool.write',
+        message: 'Failed to write seq ${header.seq} to spool: $error',
         fix: 'Free storage space in the app cache folder.',
       );
     }
+  }
+
+  void _dropSegment(SpoolSegmentFile segment) {
+    final freed = _takes[segment.take]?.remove(segment) ?? 0;
+    _totalBytes = (_totalBytes - freed).clamp(0, _totalBytes);
   }
 }

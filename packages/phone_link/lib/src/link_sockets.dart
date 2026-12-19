@@ -84,6 +84,7 @@ Future<void> closeSocketsBounded(
   required Future<void> controlEnded,
   required Duration timeout,
   required void Function(Err<Object?>) onError,
+  Future<void>? pendingWrite,
 }) async {
   final deadline = Completer<void>();
   final timer = Timer(timeout, () {
@@ -98,6 +99,7 @@ Future<void> closeSocketsBounded(
     controlEnded: controlEnded,
     onError: onError,
     isTimedOut: () => deadline.isCompleted,
+    pendingWrite: pendingWrite,
   );
   await Future.any<void>(<Future<void>>[graceful, deadline.future]);
   timer.cancel();
@@ -130,7 +132,16 @@ Future<void> _gracefulClose(
   required Future<void> controlEnded,
   required void Function(Err<Object?>) onError,
   required bool Function() isTimedOut,
+  Future<void>? pendingWrite,
 }) async {
+  if (pendingWrite != null) {
+    try {
+      await pendingWrite;
+    } on Object {
+      // Best-effort wait before closing `/media`.
+    }
+    if (isTimedOut()) return;
+  }
   await _closeOne(sockets.media, '/media', onError, isTimedOut);
   if (isTimedOut()) return;
   await mediaEnded;

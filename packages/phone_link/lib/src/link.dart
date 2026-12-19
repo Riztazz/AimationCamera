@@ -22,7 +22,6 @@ part 'link_session.dart';
 final class PhoneLinkClient {
   final HelloMessage _hello;
   final Clock _clock;
-  final MediaSpool? _ownedSpool;
   final MediaOutbox _outbox;
   final ReconnectConfig? _reconnect;
   final LinkReconnector _reconnector;
@@ -36,10 +35,12 @@ final class PhoneLinkClient {
   final StreamController<LinkConnectionState> _states =
       StreamController<LinkConnectionState>.broadcast();
   final Completer<void> _done = Completer<void>();
+  final List<ErrorMessage> _pendingSpoolErrors = <ErrorMessage>[];
 
   LinkSockets? _sockets;
   Completer<void> _controlEnded = Completer<void>();
   Completer<void> _mediaEnded = Completer<void>();
+  Future<void>? _drainFuture;
   int _generation = 0;
   LinkConnectionState _state = LinkConnectionState.connected;
   Timer? _statusTimer;
@@ -52,24 +53,29 @@ final class PhoneLinkClient {
     required LinkSockets sockets,
     required Clock clock,
     required MediaSpool? spool,
-    required this._ownedSpool,
+    required int drainBudgetBytes,
     required this._reconnect,
     required this._log,
     required this._closeTimeout,
   }) : _clock = clock,
-       _outbox = MediaOutbox(spool: spool),
+       _outbox = MediaOutbox(spool: spool, drainBudgetBytes: drainBudgetBytes),
        _reconnector = LinkReconnector(target),
        _statusMeter = StatusMeter(clock) {
     _attachSockets(sockets, _generation);
   }
 
   /// Connects `/control` and `/media` to [target] with SHA-256 certificate pinning.
+  ///
+  /// Any stale `.spool` files in [spool] or [spoolDir] left from an earlier run
+  /// are deleted on connect.
   static Future<Result<PhoneLinkClient>> connect({
     required LinkTarget target,
     required HelloMessage hello,
     Clock? clock,
     MediaSpool? spool,
     Directory? spoolDir,
+    SpoolPolicy spoolPolicy = const SpoolPolicy(),
+    int Function()? readFreeStorageBytes,
     ReconnectConfig? reconnect,
     PhoneLog? log,
     StatusInputs Function()? statusInputs,
@@ -79,16 +85,29 @@ final class PhoneLinkClient {
     final opened = await openPinnedSockets(target);
     if (opened case final Err<LinkSockets> err) return err.retype();
     final sockets = (opened as Ok<LinkSockets>).value;
-    final ownedSpool = spool == null && spoolDir != null
-        ? MediaSpool(spoolDir)
-        : null;
+    final freeBytesReader =
+        readFreeStorageBytes ??
+        (statusInputs == null
+            ? null
+            : () => statusInputs().freeStorageMb * 1024 * 1024);
+    final activeSpool =
+        spool ??
+        (spoolDir != null
+            ? MediaSpool(
+                spoolDir,
+                policy: spoolPolicy,
+                readFreeStorageBytes: freeBytesReader,
+              )
+            : null);
+    activeSpool?.purgeStaleFiles();
     final client = PhoneLinkClient._(
       target: target,
       hello: hello,
       sockets: sockets,
       clock: clock ?? StopwatchClock(),
-      spool: spool ?? ownedSpool,
-      ownedSpool: ownedSpool,
+      spool: activeSpool,
+      drainBudgetBytes:
+          activeSpool?.policy.drainBudgetBytes ?? spoolPolicy.drainBudgetBytes,
       reconnect: reconnect,
       log: log,
       closeTimeout: closeTimeout,
@@ -174,6 +193,7 @@ final class PhoneLinkClient {
       payload,
       connected: _sockets != null,
       writeSocket: _writeMediaPacket,
+      onSpoolError: _onSpoolError,
     );
     if (sent case Err<void>() when _reconnect != null && _sockets != null) {
       _beginReconnect(_reconnect);
@@ -188,18 +208,10 @@ final class PhoneLinkClient {
     Duration interval = statusEvery,
   }) {
     _statusMeter.resetWindow();
-    startStatusTimer(() => buildStatus(readInputs()), interval: interval);
-  }
-
-  /// Starts sending periodic `status` messages once per [interval].
-  void startStatusTimer(
-    StatusMessage Function() buildStatus, {
-    Duration interval = statusEvery,
-  }) {
     _statusTimer?.cancel();
     _statusTimer = Timer.periodic(interval, (_) {
       if (_closed || _sockets == null || _outbox.isBuffering) return;
-      if (sendControl(buildStatus()) case final Err<void> err) {
+      if (sendControl(buildStatus(readInputs())) case final Err<void> err) {
         _emitError(err.retype());
       }
     });
@@ -214,7 +226,7 @@ final class PhoneLinkClient {
     );
   }
 
-  /// Closes `/media` then `/control` within the close deadline, hard-destroying stalled sockets, and frees resources.
+  /// Closes `/media` then `/control` within the close deadline, deletes unsaved spool files, and frees resources.
   Future<void> close() {
     if (_closeFuture != null) return _closeFuture!;
     _closed = true;

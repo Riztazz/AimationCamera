@@ -18,7 +18,7 @@ void main() {
     if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   });
 
-  test('MediaOutbox resends from ackSeq + 1 and merges live unrecorded and recorded frames in strict seq order', () {
+  test('MediaOutbox resends from ackSeq + 1 and merges live unrecorded and recorded frames in strict seq order', () async {
     final spool = MediaSpool(tempDir)..startTake('take-order');
     addTearDown(spool.close);
     final outbox = MediaOutbox(spool: spool);
@@ -46,7 +46,6 @@ void main() {
     expect(sentSeqs, <int>[1, 2]);
 
     outbox.onDisconnected();
-    // Offline: recorded seq 3 spooled, unrecorded seq 4 dropped, recorded seq 5 spooled.
     outbox.send(
       testFrameHeader(
         seq: 3,
@@ -82,7 +81,6 @@ void main() {
       writeSocket: recordWrite,
     );
 
-    // Reconnected, awaiting welcome: live unrecorded seq 6, then kind 0 seq 7 + recorded key seq 8.
     outbox.send(
       testFrameHeader(
         seq: 6,
@@ -120,16 +118,110 @@ void main() {
       connected: true,
       writeSocket: recordWrite,
     );
-    expect(sentSeqs, <int>[
-      1,
-      2,
-    ], reason: 'nothing writes to the socket until welcome arrives');
+    expect(sentSeqs, <int>[1, 2]);
 
-    expect(outbox.onWelcome(1, writeSocket: recordWrite), isA<Ok<void>>());
+    final res = await outbox.drainOnWelcome(
+      1,
+      writeBatch: (batch) async {
+        for (final packet in batch) {
+          recordWrite(packet);
+        }
+        return const Ok(null);
+      },
+      isCancelled: () => false,
+    );
+    expect(res, isA<Ok<void>>());
+    expect(sentSeqs, <int>[1, 2, 2, 3, 5, 6, 7, 8]);
+    expect(outbox.isBuffering, isFalse);
+  });
+
+  test('drainOnWelcome never holds more than drainBudgetBytes and keeps seq order when live frames arrive mid-drain', () async {
+    const budget = 4096;
+    final payload = Uint8List(1024 - frameHeaderBytes);
+    final spool = MediaSpool(tempDir)..startTake('take-drain');
+    addTearDown(spool.close);
+    final outbox = MediaOutbox(spool: spool, drainBudgetBytes: budget);
+
+    outbox.onDisconnected();
+    for (var seq = 1; seq <= 80; seq++) {
+      outbox.send(
+        testFrameHeader(
+          seq: seq,
+          frameIndex: seq - 1,
+          captureTimeNs: seq * 1000,
+          payloadBytes: payload.length,
+        ),
+        payload,
+        connected: false,
+        writeSocket: (_) => const Ok(null),
+      );
+    }
+
+    var peakBatchBytes = 0;
+    var batchCount = 0;
+    final drainedSeqs = <int>[];
+    var injectedLive = false;
+
+    final res = await outbox.drainOnWelcome(
+      0,
+      writeBatch: (batch) async {
+        batchCount++;
+        var bytes = 0;
+        for (final packet in batch) {
+          bytes += packet.length;
+          final h = (FrameHeader.decode(packet) as Ok<FrameHeader>).value;
+          drainedSeqs.add(h.seq);
+        }
+        if (bytes > peakBatchBytes) peakBatchBytes = bytes;
+        if (!injectedLive && batchCount == 3) {
+          injectedLive = true;
+          // Live unrecorded and recorded frames arrive mid-drain while flush awaits.
+          outbox.send(
+            testFrameHeader(
+              seq: 81,
+              frameIndex: 80,
+              captureTimeNs: 81_000,
+              payloadBytes: payload.length,
+              flags: 0,
+            ),
+            payload,
+            connected: true,
+            writeSocket: (_) => const Ok(null),
+          );
+          outbox.send(
+            testFrameHeader(
+              seq: 82,
+              frameIndex: 81,
+              captureTimeNs: 82_000,
+              payloadBytes: payload.length,
+            ),
+            payload,
+            connected: true,
+            writeSocket: (_) => const Ok(null),
+          );
+        }
+        await Future<void>.delayed(Duration.zero);
+        return const Ok(null);
+      },
+      isCancelled: () => false,
+    );
+
+    expect(res, isA<Ok<void>>());
     expect(
-      sentSeqs,
-      <int>[1, 2, 2, 3, 5, 6, 7, 8],
-      reason: 'welcome(ackSeq=1) resends 2, 3, 5 then queued live 6 and kind-0/key 7, 8 without duplicates or reordering',
+      peakBatchBytes,
+      lessThanOrEqualTo(budget),
+      reason: 'drain never holds more than drainBudgetBytes per flush',
+    );
+    expect(
+      batchCount,
+      greaterThanOrEqualTo(20),
+      reason: '82 x 1 KB packets drain in at least 21 bounded batches of 4 KB',
+    );
+    expect(
+      drainedSeqs,
+      List<int>.generate(82, (i) => i + 1),
+      reason:
+          'all spooled and mid-drain live frames arrive in strict seq order',
     );
     expect(outbox.isBuffering, isFalse);
   });

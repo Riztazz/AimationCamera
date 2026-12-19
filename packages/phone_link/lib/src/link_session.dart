@@ -3,7 +3,9 @@ part of 'link.dart';
 extension _PhoneLinkSession on PhoneLinkClient {
   Future<void> _doClose() async {
     final sockets = _sockets;
+    final pendingWrite = _drainFuture;
     _sockets = null;
+    _drainFuture = null;
     if (sockets != null) {
       await closeSocketsBounded(
         sockets,
@@ -11,9 +13,10 @@ extension _PhoneLinkSession on PhoneLinkClient {
         controlEnded: _controlEnded.future,
         timeout: _closeTimeout,
         onError: _emitError,
+        pendingWrite: pendingWrite,
       );
     }
-    _ownedSpool?.close();
+    _outbox.spool?.close(deleteFiles: true);
     await _incoming.close();
     await _errors.close();
     await _states.close();
@@ -36,6 +39,29 @@ extension _PhoneLinkSession on PhoneLinkClient {
       return Err(
         id: 'link.send',
         message: 'Failed to send media frame: $error',
+        fix: 'Reconnect to AImation.',
+      );
+    }
+  }
+
+  Future<Result<void>> _writeMediaBatch(int gen, List<Uint8List> batch) async {
+    final sockets = _sockets;
+    if (_closed || gen != _generation || sockets == null) {
+      return const Err(
+        id: 'link.reconnecting',
+        message: 'Media socket is offline while draining spool.',
+        fix: 'Wait for reconnect to complete.',
+      );
+    }
+    try {
+      await sockets.media.addStream(Stream<Uint8List>.fromIterable(batch));
+      final total = batch.fold<int>(0, (sum, packet) => sum + packet.length);
+      _statusMeter.onSocketBytes(total);
+      return const Ok(null);
+    } on Object catch (error) {
+      return Err(
+        id: 'link.send',
+        message: 'Failed to flush spooled media batch: $error',
         fix: 'Reconnect to AImation.',
       );
     }
@@ -75,6 +101,7 @@ extension _PhoneLinkSession on PhoneLinkClient {
     Duration initialPause = Duration.zero,
   }) {
     final gen = ++_generation;
+    _drainFuture = null;
     _log?.detach();
     _outbox.onDisconnected();
     final old = _sockets;
@@ -103,6 +130,32 @@ extension _PhoneLinkSession on PhoneLinkClient {
     );
   }
 
+  void _onSpoolError(Err<Object?> err) {
+    _emitError(err);
+    _log?.error('${err.id}: ${err.message}');
+    final message = ErrorMessage(
+      id: err.id,
+      message: err.message,
+      fix: err.fix,
+    );
+    if (_sockets != null && !_outbox.isBuffering) {
+      if (sendControl(message) is Err<void>) {
+        _pendingSpoolErrors.add(message);
+      }
+    } else {
+      _pendingSpoolErrors.add(message);
+    }
+  }
+
+  void _flushPendingSpoolErrors() {
+    while (_pendingSpoolErrors.isNotEmpty) {
+      if (sendControl(_pendingSpoolErrors.first) is Err<void>) {
+        break;
+      }
+      _pendingSpoolErrors.removeAt(0);
+    }
+  }
+
   void _setState(LinkConnectionState next) {
     if (_state == next) return;
     _state = next;
@@ -128,7 +181,7 @@ extension _PhoneLinkSession on PhoneLinkClient {
     }
     switch (ControlMessage.parse(raw)) {
       case Ok(:final value):
-        _handleControlMessage(value, t1);
+        _handleControlMessage(gen, value, t1);
         if (!_incoming.isClosed) _incoming.add(value);
       case final Err<ControlMessage> err:
         _emitError(err.retype());
@@ -138,7 +191,7 @@ extension _PhoneLinkSession on PhoneLinkClient {
     }
   }
 
-  void _handleControlMessage(ControlMessage value, int t1) {
+  void _handleControlMessage(int gen, ControlMessage value, int t1) {
     switch (value) {
       case SyncMessage(:final t0Ns):
         final reply = SyncedMessage(t0Ns: t0Ns, t1Ns: t1, t2Ns: _clock.nowNs());
@@ -154,20 +207,43 @@ extension _PhoneLinkSession on PhoneLinkClient {
           _emitError(err.retype());
         }
       case WelcomeMessage(:final ackSeq):
-        final drained = _outbox.onWelcome(
-          ackSeq,
-          writeSocket: _writeMediaPacket,
-        );
-        if (drained case final Err<void> err) {
-          _emitError(err.retype());
-          final reconnect = _reconnect;
-          if (reconnect != null) _beginReconnect(reconnect);
-          return;
-        }
-        _log?.attach(sendControl);
-        _setState(LinkConnectionState.connected);
+        _startWelcomeDrain(gen, ackSeq);
       case _:
         break;
     }
+  }
+
+  void _startWelcomeDrain(int gen, int ackSeq) {
+    if (!_outbox.isBuffering) {
+      _outbox.spool?.ack(ackSeq);
+      _flushPendingSpoolErrors();
+      _log?.attach(sendControl);
+      _setState(LinkConnectionState.connected);
+      return;
+    }
+    if (_drainFuture != null) return;
+    final future = _finishWelcomeDrain(gen, ackSeq);
+    _drainFuture = future;
+    unawaited(future);
+  }
+
+  Future<void> _finishWelcomeDrain(int gen, int ackSeq) async {
+    final drained = await _outbox.drainOnWelcome(
+      ackSeq,
+      writeBatch: (batch) => _writeMediaBatch(gen, batch),
+      isCancelled: () => _closed || gen != _generation,
+      onSpoolError: _onSpoolError,
+    );
+    if (_closed || gen != _generation) return;
+    _drainFuture = null;
+    if (drained case final Err<void> err) {
+      _emitError(err.retype());
+      final reconnect = _reconnect;
+      if (reconnect != null) _beginReconnect(reconnect);
+      return;
+    }
+    _flushPendingSpoolErrors();
+    _log?.attach(sendControl);
+    _setState(LinkConnectionState.connected);
   }
 }
