@@ -1,8 +1,8 @@
 import 'dart:convert';
 
 import 'package:phone_link/phone_link.dart' as pl;
+import 'package:phone_link/phone_link.dart' show Err, Ok, Result;
 
-import '../core/result.dart';
 import 'camera_models.dart';
 
 /// Reads the `hello` JSON the native scan returns into a [CapabilityReport].
@@ -14,8 +14,8 @@ import 'camera_models.dart';
 /// and `shared`, so they are set before the parse.
 Result<CapabilityReport> helloFromNative(String text) {
   final decoded = _decodeObject(text, 'camera.scan');
-  if (decoded case Err(:final id, :final message, :final fix)) {
-    return Err(id: id, message: message, fix: fix);
+  if (decoded case final Err<Map<String, Object?>> err) {
+    return err.retype();
   }
   final hello = <String, Object?>{
     ...(decoded as Ok<Map<String, Object?>>).value,
@@ -24,15 +24,15 @@ Result<CapabilityReport> helloFromNative(String text) {
     'shared': sharedPin,
   };
   return switch (pl.ControlMessage.parse(jsonEncode(hello))) {
-    pl.Ok(value: final pl.HelloMessage message) => Ok(
+    Ok(value: final pl.HelloMessage message) => Ok(
       CapabilityReport.fromHelloJson(message.toJson()),
     ),
-    pl.Ok() => const Err(
+    Ok() => const Err(
       id: 'camera.scan.shape',
       message: 'The native scan returned a message that is not a hello.',
       fix: 'Update the phone app: its scan and its link disagree.',
     ),
-    pl.Err(:final message) => Err(
+    Err(:final message) => Err(
       id: 'camera.scan.shape',
       message: 'The native scan report is off the hello shape: $message',
       fix: 'Update the phone app: its scan and its link disagree.',
@@ -45,25 +45,25 @@ Result<CapabilityReport> helloFromNative(String text) {
 /// [callId] names the call, such as `camera.set`, and prefixes each error id.
 /// The text goes through the link's own `settings` parser, then each mode
 /// must carry its value: `position` for a focus at a position, `cap_s` for a
-/// capped shutter, `fixed_s` for a fixed one, `iso` for a fixed ISO. The map
-/// comes back in the golden `control-settings.json` key order.
-Result<Map<String, Object?>> settingsFromNative(String text, String callId) {
+/// capped shutter, `fixed_s` for a fixed one, `iso` for a fixed ISO.
+Result<pl.SettingsMessage> settingsFromNative(String text, String callId) {
   final decoded = _decodeObject(text, callId);
-  if (decoded case Err(:final id, :final message, :final fix)) {
-    return Err(id: id, message: message, fix: fix);
+  if (decoded case final Err<Map<String, Object?>> err) {
+    return err.retype();
   }
   return switch (pl.ControlMessage.parse(text)) {
-    pl.Ok(value: final pl.SettingsMessage settings) =>
-      switch (_missingModeValue(settings)) {
-        null => Ok(settings.toJson()),
-        final problem => _offShape(callId, problem),
-      },
-    pl.Ok() => _offShape(callId, 'the message is not settings'),
-    pl.Err(:final message) => _offShape(callId, message),
+    Ok(value: final pl.SettingsMessage settings) => switch (_missingModeValue(
+      settings,
+    )) {
+      null => Ok(settings),
+      final problem => _offShape(callId, problem),
+    },
+    Ok() => _offShape(callId, 'the message is not settings'),
+    Err(:final message) => _offShape(callId, message),
   };
 }
 
-Err<Map<String, Object?>> _offShape(String callId, String problem) => Err(
+Err<pl.SettingsMessage> _offShape(String callId, String problem) => Err(
   id: '$callId.shape',
   message: 'The native settings are off the settings shape: $problem',
   fix: 'Update the phone app: its camera and its link disagree.',

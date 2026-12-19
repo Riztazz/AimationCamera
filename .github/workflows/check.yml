@@ -17,7 +17,11 @@ jobs:
           channel: 'stable'
 
       - name: Get dependencies
-        run: flutter pub get
+        run: |
+          flutter pub get
+          if [ -d packages/phone_link ]; then
+            (cd packages/phone_link && dart pub get)
+          fi
 
       - name: Analyze
         run: flutter analyze
@@ -29,6 +33,5 @@ jobs:
         run: |
           if [ -d packages/phone_link ]; then
             cd packages/phone_link
-            dart pub get
             dart test
           fi

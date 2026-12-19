@@ -1,11 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:aimation_camera/core/result.dart';
 import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/camera_backend.dart';
 import 'package:aimation_camera/data/camera_models.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phone_link/phone_link.dart' show Err, Ok, SettingsMessage;
 
 String _golden(String name) {
   final file = File('shared/phone-link/$name');
@@ -20,9 +21,10 @@ String _golden(String name) {
 
 /// Answers each call with the golden bytes, or throws [scanError] on scan.
 final class _GoldenCameraApi extends CameraApi {
-  _GoldenCameraApi({this.scanError});
+  _GoldenCameraApi({this.scanError, this.frameStream});
 
   final PlatformException? scanError;
+  final Stream<EncodedFrame>? frameStream;
   CameraConfig? lastConfig;
   CameraControls? lastControls;
   int startCalls = 0;
@@ -60,7 +62,8 @@ final class _GoldenCameraApi extends CameraApi {
   Future<int?> aimTextureId() async => 42;
 
   @override
-  Stream<EncodedFrame> frames() => const Stream<EncodedFrame>.empty();
+  Stream<EncodedFrame> frames() =>
+      frameStream ?? const Stream<EncodedFrame>.empty();
 }
 
 void main() {
@@ -87,13 +90,13 @@ void main() {
           keyIntervalS: 1,
         ),
       );
-      expect(cfgRes, isA<Ok<Map<String, Object?>>>(), reason: 'configure Ok');
+      expect(cfgRes, isA<Ok<SettingsMessage>>(), reason: 'configure Ok');
       expect(api.lastConfig?.fps, 60, reason: 'config forwarded to Pigeon');
 
       final setRes = await backend.set(
         CameraControls(shutterMode: 'cap', shutterCapS: 0.004, torch: false),
       );
-      expect(setRes, isA<Ok<Map<String, Object?>>>(), reason: 'set returns Ok');
+      expect(setRes, isA<Ok<SettingsMessage>>(), reason: 'set returns Ok');
       expect(api.lastControls?.shutterCapS, 0.004, reason: 'controls sent');
 
       expect((await backend.aimTextureId() as Ok<int?>).value, 42);
@@ -104,6 +107,32 @@ void main() {
       expect(api.stopCalls, 1);
     },
   );
+
+  test('a frame stream PlatformException becomes an Err data event', () async {
+    final controller = StreamController<EncodedFrame>();
+    final backend = PigeonCameraBackend(
+      api: _GoldenCameraApi(frameStream: controller.stream),
+    );
+    final eventFuture = backend.frames.first;
+    controller.addError(
+      PlatformException(
+        code: 'camera.encoder.encode',
+        message: 'VideoToolbox refused frame 12.',
+        details: cameraFrameErrorFix,
+      ),
+    );
+    final event = await eventFuture;
+    expect(
+      event,
+      isA<Err<EncodedFrame>>(),
+      reason: 'platform errors stay inside the data layer as Err',
+    );
+    final err = event as Err<EncodedFrame>;
+    expect(err.id, 'camera.encoder.encode');
+    expect(err.message, 'VideoToolbox refused frame 12.');
+    expect(err.fix, cameraFrameErrorFix);
+    await controller.close();
+  });
 
   test('a native camera error keeps its id and its fix', () async {
     final backend = PigeonCameraBackend(

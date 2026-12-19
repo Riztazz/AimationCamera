@@ -66,4 +66,82 @@ void main() {
     await camera.dispose();
     await link.dispose();
   });
+
+  testWidgets('LiveView shows link error message and fix when refused', (
+    WidgetTester tester,
+  ) async {
+    final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+    final link = FakeLinkClient();
+    final vm = LiveViewModel(
+      camera: camera,
+      link: link,
+      store: MemoryPairingStore(),
+    );
+    await vm.start();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LiveView(
+          viewModel: vm,
+          onOpenSettings: () {},
+          onDisconnected: () {},
+        ),
+      ),
+    );
+
+    link.emit(
+      const LinkError(
+        id: 'camera.app.busy',
+        message: 'Another phone is linked.',
+        fix: 'Close the other phone.',
+      ),
+    );
+    link.emit(const LinkDisconnected('Link closed by AImation.'));
+    await tester.pump();
+
+    expect(find.text('Disconnected'), findsOneWidget);
+    expect(find.text('Another phone is linked.'), findsOneWidget);
+    expect(find.text('Close the other phone.'), findsOneWidget);
+
+    vm.dispose();
+    await camera.dispose();
+    await link.dispose();
+  });
+
+  testWidgets('LiveView shows disconnect reason when no link error arrived', (
+    WidgetTester tester,
+  ) async {
+    final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+    final link = FakeLinkClient();
+    final vm = LiveViewModel(
+      camera: camera,
+      link: link,
+      store: MemoryPairingStore(),
+    );
+    await vm.start();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LiveView(
+          viewModel: vm,
+          onOpenSettings: () {},
+          onDisconnected: () {},
+        ),
+      ),
+    );
+
+    link.emit(const LinkDisconnected('Link closed by AImation.'));
+    await tester.pump();
+
+    expect(find.text('Disconnected'), findsOneWidget);
+    expect(find.text('Link closed by AImation.'), findsOneWidget);
+    expect(
+      find.text('Tap Disconnect, then Reconnect on the Pair screen.'),
+      findsOneWidget,
+    );
+
+    vm.dispose();
+    await camera.dispose();
+    await link.dispose();
+  });
 }

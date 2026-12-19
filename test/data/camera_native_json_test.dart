@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:aimation_camera/core/result.dart';
 import 'package:aimation_camera/data/camera_models.dart';
 import 'package:aimation_camera/data/camera_native_json.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phone_link/phone_link.dart' show Err, Ok, SettingsMessage;
 
 String _golden(String name) {
   final file = File('shared/phone-link/$name');
@@ -111,11 +111,11 @@ void main() {
       final result = settingsFromNative(_swiftText(golden), 'camera.set');
       expect(
         result,
-        isA<Ok<Map<String, Object?>>>(),
+        isA<Ok<SettingsMessage>>(),
         reason: 'the golden settings parse through the native mapping',
       );
       expect(
-        jsonEncode((result as Ok<Map<String, Object?>>).value),
+        (result as Ok<SettingsMessage>).value.toJsonString(),
         golden,
         reason:
             'key order and number spelling come back exactly as the golden '
@@ -136,9 +136,9 @@ void main() {
             ? _withoutField(golden, path)
             : _withField(_withoutField(golden, 'focus.position'), path, value);
         final result = settingsFromNative(text, 'camera.set');
-        expect(result, isA<Err<Map<String, Object?>>>(), reason: name);
+        expect(result, isA<Err<SettingsMessage>>(), reason: name);
         expect(
-          (result as Err<Map<String, Object?>>).id,
+          (result as Err<SettingsMessage>).id,
           'camera.set.shape',
           reason: 'settings that hide the value of their mode are refused',
         );
@@ -149,7 +149,7 @@ void main() {
       final text = _withoutField(_golden('control-settings.json'), 'refused');
       final result = settingsFromNative(text, 'camera.configure');
       expect(
-        (result as Err<Map<String, Object?>>).id,
+        (result as Err<SettingsMessage>).id,
         'camera.configure.shape',
         reason: 'the error id names the call that returned the settings',
       );

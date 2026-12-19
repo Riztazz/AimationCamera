@@ -28,6 +28,7 @@ final class LiveState {
     this.frameCount = 0,
     this.activeCue = const CueNone(),
     this.disconnectedReason,
+    this.linkError,
     this.cameraError,
   });
 
@@ -103,8 +104,11 @@ final class LiveState {
   /// Non-null once the link dropped or disconnected.
   final String? disconnectedReason;
 
-  /// The camera failure that stopped streaming, with its fix, or null.
-  final ({String message, String fix})? cameraError;
+  /// The refusal or error reported by AImation on `/control`, or null.
+  final ({String message, String fix})? linkError;
+
+  /// The camera error banner shown on Live (stopped camera or refused mode).
+  final ({String title, String message, String fix})? cameraError;
 
   /// Formats [recordingSeconds] as `m:ss`.
   String get formattedRecordingTime {
@@ -140,7 +144,9 @@ final class LiveState {
     CueEvent? activeCue,
     String? disconnectedReason,
     bool clearDisconnect = false,
-    ({String message, String fix})? cameraError,
+    ({String message, String fix})? linkError,
+    bool clearLinkError = false,
+    ({String title, String message, String fix})? cameraError,
     bool clearCameraError = false,
   }) => LiveState(
     pcName: pcName ?? this.pcName,
@@ -169,6 +175,7 @@ final class LiveState {
     disconnectedReason: clearDisconnect
         ? null
         : (disconnectedReason ?? this.disconnectedReason),
+    linkError: clearLinkError ? null : (linkError ?? this.linkError),
     cameraError: clearCameraError ? null : (cameraError ?? this.cameraError),
   );
 }
