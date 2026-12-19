@@ -5,26 +5,33 @@ import '../annexb.dart';
 import '../clock.dart';
 import '../frame_header.dart';
 import '../link.dart';
+import '../link_config.dart';
 import '../message_types.dart';
 import '../messages.dart';
 import '../result.dart';
+import '../status_meter.dart';
 import 'sim_frames.dart';
 
 /// Streams a clip over an open link at a fixed rate, as a phone would, and answers `record` and `stop`.
 ///
 /// Capture times are `t0 + frameIndex * period` from the clock at start, so a
-/// parameter-sets frame and the key frame after it share one time.
+/// parameter-sets frame and the key frame after it share one time. When
+/// [dropAfter] and [dropFor] are set, the session simulates a link drop while
+/// continuing to record into the spool, then reconnects.
 final class SimSession {
   final PhoneLinkClient _client;
   final HelloMessage _hello;
   final SimVideo _video;
   final int _fps;
   final int _t0Ns;
+  final Duration? _dropAfter;
+  final Duration? _dropFor;
   int _seq = 0;
   int _frameIndex = 0;
   String _activeTake = '';
   Completer<void>? _pacing;
   Timer? _pacingTimer;
+  Timer? _dropTimer;
 
   /// Starts the clip's clock at [clock]'s current time.
   SimSession({
@@ -33,6 +40,8 @@ final class SimSession {
     required this._video,
     required this._fps,
     required Clock clock,
+    this._dropAfter,
+    this._dropFor,
   }) : _t0Ns = clock.nowNs();
 
   /// Sends [units] once, or again and again with [loop], then closes the link.
@@ -42,7 +51,14 @@ final class SimSession {
   Future<void> run(List<AnnexBAccessUnit> units, {required bool loop}) async {
     final sub = _client.incoming.listen(_onMessage);
     unawaited(_client.done.then((_) => _endWait()));
-    _client.startStatusTimer(_status);
+    _client.startStatus(_statusInputs);
+    if (_dropAfter != null && _dropFor != null) {
+      _dropTimer = Timer(_dropAfter, () {
+        if (!_client.isClosed) {
+          unawaited(_client.dropFor(_dropFor));
+        }
+      });
+    }
     final pacer = Stopwatch()..start();
     final periodUs = 1000000 / _fps;
     var streaming = true;
@@ -61,6 +77,13 @@ final class SimSession {
         }
       }
       streaming = streaming && loop;
+    }
+    _dropTimer?.cancel();
+    _dropTimer = null;
+    if (!_client.isClosed && _client.isReconnecting) {
+      await _client.connectionStates.firstWhere(
+        (state) => state != LinkConnectionState.reconnecting,
+      );
     }
     await sub.cancel();
     await _client.close();
@@ -119,11 +142,8 @@ final class SimSession {
     }
   }
 
-  StatusMessage _status() => StatusMessage(
+  StatusInputs _statusInputs() => StatusInputs(
     fps: _fps.toDouble(),
-    mbps: 1.0,
-    spoolS: 0.0,
-    dropped: 0,
     thermal: ThermalState.nominal,
     battery: 1.0,
     charging: true,

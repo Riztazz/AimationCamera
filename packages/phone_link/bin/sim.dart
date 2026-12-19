@@ -50,20 +50,31 @@ Future<Result<void>> _run(SimArgs args) async {
   final video = _videoOf(clip, args.clipPath);
   if (video case final Err<SimVideo> err) return err.retype();
 
-  final connected = await PhoneLinkClient.connect(
-    target: (target as Ok<LinkTarget>).value,
-    hello: sent,
-    clock: StopwatchClock(),
-  );
-  if (connected case final Err<PhoneLinkClient> err) return err.retype();
-  await SimSession(
-    client: (connected as Ok<PhoneLinkClient>).value,
-    hello: sent,
-    video: (video as Ok<SimVideo>).value,
-    fps: args.fps,
-    clock: StopwatchClock(),
-  ).run(clip, loop: args.loop);
-  return const Ok(null);
+  final spoolDir = Directory.systemTemp.createTempSync('phone_link_sim_spool_');
+  try {
+    final connected = await PhoneLinkClient.connect(
+      target: (target as Ok<LinkTarget>).value,
+      hello: sent,
+      clock: StopwatchClock(),
+      spoolDir: spoolDir,
+      reconnect: args.dropAfter != null ? const ReconnectConfig() : null,
+    );
+    if (connected case final Err<PhoneLinkClient> err) return err.retype();
+    await SimSession(
+      client: (connected as Ok<PhoneLinkClient>).value,
+      hello: sent,
+      video: (video as Ok<SimVideo>).value,
+      fps: args.fps,
+      clock: StopwatchClock(),
+      dropAfter: args.dropAfter,
+      dropFor: args.dropFor,
+    ).run(clip, loop: args.loop);
+    return const Ok(null);
+  } finally {
+    if (spoolDir.existsSync()) {
+      spoolDir.deleteSync(recursive: true);
+    }
+  }
 }
 
 Future<Result<HelloMessage>> _readHello(String path) async {

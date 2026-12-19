@@ -15,7 +15,22 @@ final class FakePc {
   final List<FrameHeader> mediaHeaders = <FrameHeader>[];
   final Completer<WebSocket> _controlReady = Completer<WebSocket>();
   final Completer<void> _mediaDone = Completer<void>();
+  final StreamController<WebSocket> _controlConnections =
+      StreamController<WebSocket>.broadcast();
+
+  /// Optional callback invoked for every parsed incoming control message.
+  void Function(WebSocket control, ControlMessage message)? onControl;
+
+  /// Optional callback invoked for every decoded incoming media frame header.
+  void Function(FrameHeader header)? onMedia;
+
+  WebSocket? _controlSocket;
   WebSocket? _mediaSocket;
+  StreamSubscription<Object?>? _controlSub;
+  StreamSubscription<Object?>? _mediaSub;
+  bool _stalled = false;
+  int controlConnections = 0;
+  int mediaConnections = 0;
 
   FakePc._(this.server, this.fingerprintHex, this.key) {
     unawaited(_serve());
@@ -71,12 +86,28 @@ final class FakePc {
   String get qrUrl =>
       'https://127.0.0.1:47613/?key=$key&fp=$fingerprintHex&v=1';
   Future<WebSocket> get controlSocket => _controlReady.future;
+  Stream<WebSocket> get controlSocketStream => _controlConnections.stream;
   Future<void> get mediaDone => _mediaDone.future;
 
+  /// Pauses all server WebSocket reads so the fake PC stops reading and never answers close.
+  void stallReads() {
+    _stalled = true;
+    _controlSub?.pause();
+    _mediaSub?.pause();
+  }
+
+  /// Closes the current `/media` socket only, simulating a single-socket drop.
+  Future<void> dropMediaSocket() async {
+    await _mediaSocket?.close();
+  }
+
   Future<void> closeClients() async {
-    if (_controlReady.isCompleted) {
-      await (await _controlReady.future).close();
+    if (_stalled) {
+      _controlSub?.resume();
+      _mediaSub?.resume();
+      _stalled = false;
     }
+    await _controlSocket?.close();
     await _mediaSocket?.close();
   }
 
@@ -89,27 +120,39 @@ final class FakePc {
       }
       final ws = await WebSocketTransformer.upgrade(req);
       if (req.uri.path == '/control') {
+        controlConnections++;
+        _controlSocket = ws;
         if (!_controlReady.isCompleted) _controlReady.complete(ws);
-        ws.listen((raw) {
+        if (!_controlConnections.isClosed) _controlConnections.add(ws);
+        _controlSub = ws.listen((raw) {
           if (raw is String) {
             final parsed = ControlMessage.parse(raw);
-            if (parsed case Ok(:final value)) controlMessages.add(value);
+            if (parsed case Ok(:final value)) {
+              controlMessages.add(value);
+              onControl?.call(ws, value);
+            }
           }
         });
+        if (_stalled) _controlSub?.pause();
       } else if (req.uri.path == '/media') {
+        mediaConnections++;
         _mediaSocket = ws;
-        ws.listen(
+        _mediaSub = ws.listen(
           (raw) {
             if (raw is List<int>) {
               final bytes = raw is Uint8List ? raw : Uint8List.fromList(raw);
               final decoded = FrameHeader.decode(bytes);
-              if (decoded case Ok(:final value)) mediaHeaders.add(value);
+              if (decoded case Ok(:final value)) {
+                mediaHeaders.add(value);
+                onMedia?.call(value);
+              }
             }
           },
           onDone: () {
             if (!_mediaDone.isCompleted) _mediaDone.complete();
           },
         );
+        if (_stalled) _mediaSub?.pause();
       } else {
         await ws.close();
       }
@@ -118,6 +161,7 @@ final class FakePc {
 
   Future<void> close() async {
     await closeClients();
+    await _controlConnections.close();
     await server.close(force: true);
   }
 }

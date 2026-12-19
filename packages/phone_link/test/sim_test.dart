@@ -116,4 +116,93 @@ void main() {
     expect(endFrames.length, 1);
     expect(endFrames.first.seq, stopped.first.lastSeq);
   });
+
+  test('bin/sim.dart --drop-after --drop-for spools during drop, reconnects, and delivers every recorded frame without gaps', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+
+    var lastAckSeq = 0;
+    final recordedBySeq = <int, FrameHeader>{};
+    pc.onMedia = (header) {
+      if ((header.flags & FrameFlag.recorded) != 0) {
+        recordedBySeq[header.seq] = header;
+        if (header.seq > lastAckSeq) {
+          lastAckSeq = header.seq;
+        }
+      }
+    };
+    pc.onControl = (ws, msg) {
+      if (msg is HelloMessage) {
+        ws.add(
+          WelcomeMessage(
+            protocol: msg.protocol,
+            shared: msg.shared,
+            ackSeq: lastAckSeq,
+            take: 'take-drop-1',
+          ).toJsonString(),
+        );
+        if (pc.controlConnections == 1) {
+          ws.add(const RecordMessage(take: 'take-drop-1').toJsonString());
+        }
+      }
+    };
+
+    final proc = await Process.start(Platform.resolvedExecutable, <String>[
+      'run',
+      'bin/sim.dart',
+      '--link',
+      pc.qrUrl,
+      '--port',
+      '${pc.server.port}',
+      '--clip',
+      'test/fixtures/clip_360p30.h264',
+      '--report',
+      '../../shared/phone-link/hello-iphone.json',
+      '--fps',
+      '60',
+      '--drop-after',
+      '0.2',
+      '--drop-for',
+      '0.3',
+    ]);
+    final stderrText = await proc.stderr.transform(utf8.decoder).join();
+    final exit = await proc.exitCode.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () {
+        proc.kill();
+        fail('sim with --drop-after timed out. stderr=$stderrText');
+      },
+    );
+    expect(exit, 0, reason: 'sim stderr: $stderrText');
+    expect(
+      pc.controlConnections,
+      greaterThanOrEqualTo(2),
+      reason: 'sim dropped and reconnected to the PC',
+    );
+    expect(pc.mediaConnections, greaterThanOrEqualTo(2));
+
+    final videoFrames =
+        recordedBySeq.values
+            .where((h) => h.kind == FrameKind.key || h.kind == FrameKind.delta)
+            .toList()
+          ..sort((a, b) => a.frameIndex.compareTo(b.frameIndex));
+    expect(
+      videoFrames.length,
+      greaterThan(20),
+      reason: 'recorded video frames arrived across the drop',
+    );
+    for (var i = 1; i < videoFrames.length; i++) {
+      expect(
+        videoFrames[i].frameIndex,
+        videoFrames[i - 1].frameIndex + 1,
+        reason:
+            'no frameIndex gap across simulated drop at index ${videoFrames[i].frameIndex}',
+      );
+    }
+    expect(
+      videoFrames.last.frameIndex,
+      59,
+      reason: 'clip ran through the final frame 59 after reconnecting',
+    );
+  });
 }

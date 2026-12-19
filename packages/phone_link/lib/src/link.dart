@@ -4,65 +4,102 @@ import 'dart:typed_data';
 
 import 'clock.dart';
 import 'frame_header.dart';
+import 'link_config.dart';
+import 'link_reconnector.dart';
 import 'link_sockets.dart';
 import 'link_target.dart';
+import 'media_outbox.dart';
 import 'messages.dart';
+import 'phone_log.dart';
 import 'protocol.dart';
 import 'result.dart';
+import 'spool.dart';
+import 'status_meter.dart';
 
-/// Dual-socket TLS WebSocket client for `/control` and `/media`.
+part 'link_session.dart';
+
+/// Dual-socket TLS WebSocket client for `/control` and `/media` with spool, reconnect, status, and log forwarding.
 final class PhoneLinkClient {
-  final HttpClient _httpClient;
-  final WebSocket _controlSocket;
-  final WebSocket _mediaSocket;
+  final HelloMessage _hello;
   final Clock _clock;
+  final MediaSpool? _ownedSpool;
+  final MediaOutbox _outbox;
+  final ReconnectConfig? _reconnect;
+  final LinkReconnector _reconnector;
+  final PhoneLog? _log;
+  final StatusMeter _statusMeter;
+  final Duration _closeTimeout;
   final StreamController<ControlMessage> _incoming =
       StreamController<ControlMessage>.broadcast();
   final StreamController<Err<Object?>> _errors =
       StreamController<Err<Object?>>.broadcast();
+  final StreamController<LinkConnectionState> _states =
+      StreamController<LinkConnectionState>.broadcast();
   final Completer<void> _done = Completer<void>();
-  final Completer<void> _controlEnded = Completer<void>();
-  final Completer<void> _mediaEnded = Completer<void>();
+
+  LinkSockets? _sockets;
+  Completer<void> _controlEnded = Completer<void>();
+  Completer<void> _mediaEnded = Completer<void>();
+  int _generation = 0;
+  LinkConnectionState _state = LinkConnectionState.connected;
   Timer? _statusTimer;
   bool _closed = false;
   Future<void>? _closeFuture;
 
-  PhoneLinkClient._(
-    this._httpClient,
-    this._controlSocket,
-    this._mediaSocket,
-    this._clock,
-  ) {
-    _controlSocket.listen(
-      _onControlData,
-      onDone: () => _onSocketEnded(_controlEnded),
-      onError: (_) => _onSocketEnded(_controlEnded),
-    );
-    _mediaSocket.listen(
-      (_) {},
-      onDone: () => _onSocketEnded(_mediaEnded),
-      onError: (_) => _onSocketEnded(_mediaEnded),
-    );
+  PhoneLinkClient._({
+    required LinkTarget target,
+    required this._hello,
+    required LinkSockets sockets,
+    required Clock clock,
+    required MediaSpool? spool,
+    required this._ownedSpool,
+    required this._reconnect,
+    required this._log,
+    required this._closeTimeout,
+  }) : _clock = clock,
+       _outbox = MediaOutbox(spool: spool),
+       _reconnector = LinkReconnector(target),
+       _statusMeter = StatusMeter(clock) {
+    _attachSockets(sockets, _generation);
   }
 
-  /// Connects `/control` and `/media` to [target] with no trusted system roots so every cert goes through SHA-256 pinning.
+  /// Connects `/control` and `/media` to [target] with SHA-256 certificate pinning.
   static Future<Result<PhoneLinkClient>> connect({
     required LinkTarget target,
     required HelloMessage hello,
     Clock? clock,
+    MediaSpool? spool,
+    Directory? spoolDir,
+    ReconnectConfig? reconnect,
+    PhoneLog? log,
+    StatusInputs Function()? statusInputs,
+    Duration statusInterval = statusEvery,
+    Duration closeTimeout = defaultCloseTimeout,
   }) async {
     final opened = await openPinnedSockets(target);
     if (opened case final Err<LinkSockets> err) return err.retype();
     final sockets = (opened as Ok<LinkSockets>).value;
+    final ownedSpool = spool == null && spoolDir != null
+        ? MediaSpool(spoolDir)
+        : null;
     final client = PhoneLinkClient._(
-      sockets.httpClient,
-      sockets.control,
-      sockets.media,
-      clock ?? StopwatchClock(),
+      target: target,
+      hello: hello,
+      sockets: sockets,
+      clock: clock ?? StopwatchClock(),
+      spool: spool ?? ownedSpool,
+      ownedSpool: ownedSpool,
+      reconnect: reconnect,
+      log: log,
+      closeTimeout: closeTimeout,
     );
     if (client.sendControl(hello) case final Err<void> err) {
       await client.close();
       return err.retype();
+    }
+    log?.attach(client.sendControl);
+    if (statusInputs != null) {
+      client.startStatus(statusInputs, interval: statusInterval);
     }
     return Ok(client);
   }
@@ -73,23 +110,45 @@ final class PhoneLinkClient {
   /// Broadcast stream of non-fatal link or protocol errors surfaced on this connection.
   Stream<Err<Object?>> get errors => _errors.stream;
 
-  /// Completes when either socket closes or [close] is called.
+  /// Broadcast stream of connection state transitions.
+  Stream<LinkConnectionState> get connectionStates => _states.stream;
+
+  /// Current connection state.
+  LinkConnectionState get connectionState => _state;
+
+  /// Completes when the link permanently closes.
   Future<void> get done => _done.future;
 
-  /// Whether this link has been closed locally or by the remote peer.
+  /// Whether this link is permanently closed.
   bool get isClosed => _closed;
+
+  /// Whether this link is currently offline or draining spooled frames after a drop.
+  bool get isReconnecting => _state == LinkConnectionState.reconnecting;
+
+  /// Current unacknowledged spool span in seconds (`0.0` when empty or unspooled).
+  double get spoolSeconds => _outbox.spool?.spoolSeconds ?? 0.0;
+
+  /// Total camera frames dropped, counted from `frameIndex` gaps.
+  int get droppedFrames => _statusMeter.dropped;
+
+  /// Builds a [StatusMessage] from [inputs], measured socket Mbit/s, [spoolSeconds], and [droppedFrames].
+  StatusMessage buildStatus(StatusInputs inputs) =>
+      _statusMeter.build(inputs, spoolS: spoolSeconds);
 
   /// Sends one [ControlMessage] as exact compact JSON text on `/control`.
   Result<void> sendControl(ControlMessage message) {
-    if (_closed) {
-      return const Err(
-        id: 'link.closed',
-        message: 'Cannot send a control message on a closed link.',
-        fix: 'Reconnect to AImation.',
+    final sockets = _sockets;
+    if (_closed || sockets == null) {
+      return Err(
+        id: _closed ? 'link.closed' : 'link.reconnecting',
+        message: _closed
+            ? 'Cannot send a control message on a closed link.'
+            : 'Cannot send a control message while reconnecting.',
+        fix: 'Wait for reconnect or reconnect to AImation.',
       );
     }
     try {
-      _controlSocket.add(message.toJsonString());
+      sockets.control.add(message.toJsonString());
       return const Ok(null);
     } on Object catch (error) {
       return Err(
@@ -100,7 +159,7 @@ final class PhoneLinkClient {
     }
   }
 
-  /// Sends one binary media message (`96-byte header + payload`) on `/media`.
+  /// Sends one binary media message on `/media`, spooling recorded frames and queuing live frames behind spool drain.
   Result<void> sendMediaFrame(FrameHeader header, Uint8List payload) {
     if (_closed) {
       return const Err(
@@ -109,21 +168,27 @@ final class PhoneLinkClient {
         fix: 'Reconnect to AImation.',
       );
     }
-    final packet = Uint8List(frameHeaderBytes + payload.length);
-    packet.setRange(0, frameHeaderBytes, header.encode());
-    if (payload.isNotEmpty) {
-      packet.setRange(frameHeaderBytes, packet.length, payload);
-    }
-    try {
-      _mediaSocket.add(packet);
+    _statusMeter.onMediaFrame(header);
+    final sent = _outbox.send(
+      header,
+      payload,
+      connected: _sockets != null,
+      writeSocket: _writeMediaPacket,
+    );
+    if (sent case Err<void>() when _reconnect != null && _sockets != null) {
+      _beginReconnect(_reconnect);
       return const Ok(null);
-    } on Object catch (error) {
-      return Err(
-        id: 'link.send',
-        message: 'Failed to send media frame: $error',
-        fix: 'Reconnect to AImation.',
-      );
     }
+    return sent;
+  }
+
+  /// Starts sending periodic `status` messages once per [interval] using app-injected [readInputs].
+  void startStatus(
+    StatusInputs Function() readInputs, {
+    Duration interval = statusEvery,
+  }) {
+    _statusMeter.resetWindow();
+    startStatusTimer(() => buildStatus(readInputs()), interval: interval);
   }
 
   /// Starts sending periodic `status` messages once per [interval].
@@ -133,103 +198,34 @@ final class PhoneLinkClient {
   }) {
     _statusTimer?.cancel();
     _statusTimer = Timer.periodic(interval, (_) {
-      if (_closed) {
-        return;
-      }
+      if (_closed || _sockets == null || _outbox.isBuffering) return;
       if (sendControl(buildStatus()) case final Err<void> err) {
         _emitError(err.retype());
       }
     });
   }
 
-  /// Closes both WebSockets, stops timers, and releases the underlying [HttpClient].
-  ///
-  /// `/media` closes first and its close is awaited with no timeout, so every
-  /// frame queued before the call reaches the PC. The future completes once the
-  /// PC answered both closes, or dart:io's own close timer ended a socket, so
-  /// nothing of the link keeps the isolate alive afterwards.
+  /// Closes both sockets now, stays offline for [duration] while recording into the spool, and reconnects.
+  Future<void> dropFor(Duration duration) async {
+    if (_closed) return;
+    _beginReconnect(
+      _reconnect ?? const ReconnectConfig(),
+      initialPause: duration,
+    );
+  }
+
+  /// Closes `/media` then `/control` within the close deadline, hard-destroying stalled sockets, and frees resources.
   Future<void> close() {
-    if (_closeFuture != null) {
-      return _closeFuture!;
-    }
+    if (_closeFuture != null) return _closeFuture!;
     _closed = true;
+    _generation++;
     _statusTimer?.cancel();
     _statusTimer = null;
-    if (!_done.isCompleted) {
-      _done.complete();
-    }
+    _reconnector.cancel();
+    _log?.detach();
+    _setState(LinkConnectionState.closed);
+    if (!_done.isCompleted) _done.complete();
     _closeFuture = _doClose();
     return _closeFuture!;
-  }
-
-  Future<void> _doClose() async {
-    await _closeSocket(_mediaSocket, '/media');
-    await _closeSocket(_controlSocket, '/control');
-    await Future.wait(<Future<void>>[_mediaEnded.future, _controlEnded.future]);
-    _httpClient.close(force: true);
-    await _incoming.close();
-    await _errors.close();
-  }
-
-  Future<void> _closeSocket(WebSocket socket, String path) async {
-    try {
-      await socket.close();
-    } on Object catch (error) {
-      _emitError(
-        Err<Object?>(
-          id: 'link.close',
-          message: 'Closing $path failed: $error',
-          fix: 'Reconnect to AImation; frames queued on $path may be lost.',
-        ),
-      );
-    }
-  }
-
-  void _onSocketEnded(Completer<void> ended) {
-    if (!ended.isCompleted) {
-      ended.complete();
-    }
-    unawaited(close());
-  }
-
-  void _emitError(Err<Object?> err) {
-    if (!_errors.isClosed) {
-      _errors.add(err);
-    }
-  }
-
-  void _onControlData(Object? raw) {
-    final t1 = _clock.nowNs();
-    if (raw is! String) {
-      const err = Err<Object?>(
-        id: 'phone.message.json',
-        message: 'Control socket received a non-text frame.',
-        fix: 'Send compact UTF-8 JSON text messages on /control.',
-      );
-      _emitError(err);
-      sendControl(ErrorMessage(id: err.id, message: err.message, fix: err.fix));
-      return;
-    }
-    switch (ControlMessage.parse(raw)) {
-      case Ok(:final value):
-        if (value is SyncMessage) {
-          final reply = SyncedMessage(
-            t0Ns: value.t0Ns,
-            t1Ns: t1,
-            t2Ns: _clock.nowNs(),
-          );
-          if (sendControl(reply) case final Err<void> err) {
-            _emitError(err.retype());
-          }
-        }
-        if (!_incoming.isClosed) {
-          _incoming.add(value);
-        }
-      case final Err<ControlMessage> err:
-        _emitError(err.retype());
-        sendControl(
-          ErrorMessage(id: err.id, message: err.message, fix: err.fix),
-        );
-    }
   }
 }

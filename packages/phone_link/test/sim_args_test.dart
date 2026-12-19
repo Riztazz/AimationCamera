@@ -16,6 +16,8 @@ void main() {
     expect(plain.fps, 60, reason: 'fps defaults to 60');
     expect(plain.loop, isFalse, reason: 'loop is off unless asked');
     expect(plain.port, isNull);
+    expect(plain.dropAfter, isNull);
+    expect(plain.dropFor, isNull);
 
     final full = parseSimArgs(<String>[
       ...required,
@@ -27,6 +29,10 @@ void main() {
       'abc1234',
       '--port',
       '9000',
+      '--drop-after',
+      '5',
+      '--drop-for',
+      '10.5',
       '--loop',
     ])!;
     expect(full.link, 'https://127.0.0.1:47613/?key=k');
@@ -36,14 +42,46 @@ void main() {
     expect(full.protocol, 2);
     expect(full.sharedPin, 'abc1234');
     expect(full.port, 9000);
+    expect(full.dropAfter, const Duration(seconds: 5));
+    expect(full.dropFor, const Duration(milliseconds: 10500));
     expect(full.loop, isTrue);
   });
 
-  test('parseSimArgs refuses a missing required flag, an unknown flag, a flag without value, and fps <= 0', () {
+  test('parseSimArgs refuses missing required flags, unknown flags, invalid fps, and unpaired or non-positive drop flags', () {
     expect(parseSimArgs(required.sublist(2)), isNull, reason: 'no --link');
     expect(parseSimArgs(<String>[...required, '--bogus']), isNull);
     expect(parseSimArgs(<String>[...required, '--fps']), isNull);
     expect(parseSimArgs(<String>[...required, '--fps', '0']), isNull);
     expect(parseSimArgs(<String>[...required, '--fps', 'x']), isNull);
+    expect(
+      parseSimArgs(<String>[...required, '--drop-after', '5']),
+      isNull,
+      reason: '--drop-after requires --drop-for',
+    );
+    expect(
+      parseSimArgs(<String>[...required, '--drop-for', '10']),
+      isNull,
+      reason: '--drop-for requires --drop-after',
+    );
+    expect(
+      parseSimArgs(<String>[
+        ...required,
+        '--drop-after',
+        '0',
+        '--drop-for',
+        '10',
+      ]),
+      isNull,
+    );
+    expect(
+      parseSimArgs(<String>[
+        ...required,
+        '--drop-after',
+        '5',
+        '--drop-for',
+        '-1',
+      ]),
+      isNull,
+    );
   });
 }

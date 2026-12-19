@@ -1,7 +1,8 @@
 /// Command line of the phone simulator.
 const String simUsage =
     'Usage: dart run bin/sim.dart --link "<qr url>" --clip <file.h264> '
-    '--report <hello.json> [--fps 60] [--protocol N] [--shared <pin>] [--loop] [--port N]';
+    '--report <hello.json> [--fps 60] [--protocol N] [--shared <pin>] '
+    '[--loop] [--port N] [--drop-after <s> --drop-for <s>]';
 
 /// Parsed command line of the phone simulator.
 final class SimArgs {
@@ -13,6 +14,8 @@ final class SimArgs {
   final String? sharedPin;
   final bool loop;
   final int? port;
+  final Duration? dropAfter;
+  final Duration? dropFor;
 
   const SimArgs({
     required this.link,
@@ -23,6 +26,8 @@ final class SimArgs {
     this.sharedPin,
     required this.loop,
     this.port,
+    this.dropAfter,
+    this.dropFor,
   });
 }
 
@@ -51,6 +56,18 @@ SimArgs? parseSimArgs(List<String> args) {
   if (fps == null || fps <= 0) {
     return null;
   }
+  final rawDropAfter = values['--drop-after'];
+  final rawDropFor = values['--drop-for'];
+  if ((rawDropAfter == null) != (rawDropFor == null)) {
+    return null;
+  }
+  final dropAfter = rawDropAfter == null
+      ? null
+      : _positiveSeconds(rawDropAfter);
+  final dropFor = rawDropFor == null ? null : _positiveSeconds(rawDropFor);
+  if (rawDropAfter != null && (dropAfter == null || dropFor == null)) {
+    return null;
+  }
   return SimArgs(
     link: link,
     clipPath: clip,
@@ -60,6 +77,8 @@ SimArgs? parseSimArgs(List<String> args) {
     sharedPin: values['--shared'],
     loop: loop,
     port: _optionalInt(values['--port']),
+    dropAfter: dropAfter,
+    dropFor: dropFor,
   );
 }
 
@@ -71,6 +90,16 @@ const Set<String> _valueFlags = <String>{
   '--protocol',
   '--shared',
   '--port',
+  '--drop-after',
+  '--drop-for',
 };
 
 int? _optionalInt(String? text) => text == null ? null : int.tryParse(text);
+
+Duration? _positiveSeconds(String text) {
+  final seconds = double.tryParse(text);
+  if (seconds == null || !seconds.isFinite || seconds <= 0) {
+    return null;
+  }
+  return Duration(microseconds: (seconds * 1e6).round());
+}
