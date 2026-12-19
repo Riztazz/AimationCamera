@@ -271,6 +271,11 @@ void main() {
       reason: 'reconnect applies the new configure once, not twice',
     );
     expect(localLink.sentSettings, hasLength(2));
+    expect(
+      localCamera.isRunning,
+      isTrue,
+      reason: 'camera runs again after reconnect',
+    );
 
     pairVm.dispose();
     localVm.dispose();
