@@ -161,9 +161,14 @@ final class SimSettingsState {
     List<RefusedSetting> refused,
   ) {
     if (_clipWidthPx != null || _clipHeightPx != null || _clipFps != null) {
-      final clipLabel =
-          '${_clipWidthPx ?? _widthPx}x${_clipHeightPx ?? _heightPx} at ${_clipFps ?? _fps} fps';
+      final clipW = _clipWidthPx ?? _widthPx;
+      final clipH = _clipHeightPx ?? _heightPx;
+      final clipFps = _clipFps ?? _fps;
+      final clipLabel = '${clipW}x$clipH at $clipFps fps';
+      var refusedW = false;
+      var refusedFps = false;
       if (_clipWidthPx != null && message.widthPx != _clipWidthPx) {
+        refusedW = true;
         refused.add(
           refuseSetting('w', message.widthPx, 'Simulator clip is $clipLabel.'),
         );
@@ -178,11 +183,34 @@ final class SimSettingsState {
         _heightPx = message.heightPx;
       }
       if (_clipFps != null && message.fps != _clipFps) {
+        refusedFps = true;
         refused.add(
           refuseSetting('fps', message.fps, 'Simulator clip is $clipLabel.'),
         );
       } else {
         _fps = message.fps;
+      }
+      final lensMode = lens.modes
+          .where((m) => m.widthPx == clipW && m.heightPx == clipH)
+          .firstOrNull;
+      if (lensMode == null && !refusedW) {
+        refused.add(
+          refuseSetting(
+            'w',
+            clipW,
+            'Lens ${lens.id} has no ${clipW}x$clipH mode for clip $clipLabel.',
+          ),
+        );
+      } else if (lensMode != null &&
+          !lensMode.fps.contains(clipFps) &&
+          !refusedFps) {
+        refused.add(
+          refuseSetting(
+            'fps',
+            clipFps,
+            'Lens ${lens.id} does not support $clipFps fps at ${clipW}x$clipH for clip $clipLabel.',
+          ),
+        );
       }
       return;
     }

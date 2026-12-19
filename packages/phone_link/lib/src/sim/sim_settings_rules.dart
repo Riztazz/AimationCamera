@@ -134,10 +134,13 @@ bool _checkShutterRange(
   return true;
 }
 
-/// Returns the value in [supported] closest to [asked].
-int nearestFps(List<int> supported, int asked) => supported.reduce(
-  (best, value) => (value - asked).abs() < (best - asked).abs() ? value : best,
-);
+/// Returns the value in [supported] closest to [asked], or [asked] if empty.
+int nearestFps(List<int> supported, int asked) => supported.isEmpty
+    ? asked
+    : supported.reduce(
+        (best, value) =>
+            (value - asked).abs() < (best - asked).abs() ? value : best,
+      );
 
 /// Fits [current] focus to what [lens] supports.
 FocusControl fitFocusToLens(Lens lens, FocusControl current) =>

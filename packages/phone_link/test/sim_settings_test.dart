@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:phone_link/phone_link.dart';
 import 'package:phone_link/src/sim/sim_settings.dart';
+import 'package:phone_link/src/sim/sim_settings_rules.dart';
 import 'package:test/test.dart';
 
 import 'golden_support.dart';
@@ -380,4 +381,55 @@ void main() {
       }
     },
   );
+
+  test(
+    'clip branch refuses lens that lacks clip fps while keeping clip values',
+    () {
+      final hello = _loadHello('hello-iphone.json');
+      final state = SimSettingsState.fromHello(
+        hello,
+        clipWidthPx: 3840,
+        clipHeightPx: 2160,
+        clipFps: 60,
+      );
+
+      final settings = state.applyConfigure(
+        const ConfigureMessage(
+          lens: 'back-ultrawide',
+          widthPx: 3840,
+          heightPx: 2160,
+          fps: 60,
+          mbps: 80,
+          keyIntervalS: 1,
+        ),
+      );
+
+      expect(settings.widthPx, 3840, reason: 'clip width is kept');
+      expect(settings.heightPx, 2160, reason: 'clip height is kept');
+      expect(settings.fps, 60, reason: 'clip fps is kept');
+      expect(
+        settings.refused.length,
+        1,
+        reason: 'lens lacking clip fps is refused',
+      );
+      expect(
+        settings.refused.first.field,
+        'fps',
+        reason: 'refused field is fps',
+      );
+      expect(
+        settings.refused.first.reason,
+        allOf(contains('back-ultrawide'), contains('3840x2160 at 60 fps')),
+        reason: 'refusal names both the lens and the clip',
+      );
+    },
+  );
+
+  test('nearestFps returns asked value when supported list is empty', () {
+    expect(
+      nearestFps(const <int>[], 60),
+      60,
+      reason: 'empty supported list returns asked fps instead of throwing',
+    );
+  });
 }
