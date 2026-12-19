@@ -11,6 +11,7 @@ import '../messages.dart';
 import '../result.dart';
 import '../status_meter.dart';
 import 'sim_frames.dart';
+import 'sim_settings.dart';
 
 /// Streams a clip over an open link at a fixed rate, as a phone would, and answers `record` and `stop`.
 ///
@@ -26,6 +27,7 @@ final class SimSession {
   final int _t0Ns;
   final Duration? _dropAfter;
   final Duration? _dropFor;
+  final SimSettingsState _settings;
   int _seq = 0;
   int _frameIndex = 0;
   String _activeTake = '';
@@ -42,7 +44,8 @@ final class SimSession {
     required Clock clock,
     this._dropAfter,
     this._dropFor,
-  }) : _t0Ns = clock.nowNs();
+  }) : _t0Ns = clock.nowNs(),
+       _settings = SimSettingsState.fromHello(_hello, initialFps: _fps);
 
   /// Sends [units] once, or again and again with [loop], then closes the link.
   ///
@@ -124,6 +127,10 @@ final class SimSession {
 
   void _onMessage(ControlMessage message) {
     switch (message) {
+      case ConfigureMessage():
+        _client.sendControl(_settings.applyConfigure(message));
+      case SetMessage():
+        _client.sendControl(_settings.applySet(message));
       case RecordMessage(:final take):
         _activeTake = take;
       case StopMessage(:final take) when take == _activeTake:

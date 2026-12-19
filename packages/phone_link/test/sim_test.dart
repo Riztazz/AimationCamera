@@ -84,6 +84,19 @@ void main() {
       const Duration(seconds: 5),
     );
     serverControl.add(const SyncMessage(t0Ns: 123456).toJsonString());
+    serverControl.add(
+      const ConfigureMessage(
+        lens: 'back-wide',
+        widthPx: 3840,
+        heightPx: 2160,
+        fps: 60,
+        mbps: 80,
+        keyIntervalS: 1,
+      ).toJsonString(),
+    );
+    serverControl.add(
+      const SetMessage(shutter: ShutterCap(0.004)).toJsonString(),
+    );
     serverControl.add(const RecordMessage(take: 'take-sim-1').toJsonString());
     await Future<void>.delayed(const Duration(milliseconds: 120));
     serverControl.add(const StopMessage(take: 'take-sim-1').toJsonString());
@@ -105,6 +118,20 @@ void main() {
     expect(synced.length, 1);
     expect(synced.first.t0Ns, 123456);
     expect(synced.first.t1Ns, lessThanOrEqualTo(synced.first.t2Ns));
+
+    final settings = pc.controlMessages.whereType<SettingsMessage>().toList();
+    expect(
+      settings.length,
+      2,
+      reason: 'sim answers both configure and set with a settings message',
+    );
+    expect(settings.first.lens, 'back-wide');
+    expect(settings.first.widthPx, 3840);
+    expect(settings.first.heightPx, 2160);
+    expect(settings.first.refused, isEmpty);
+    expect(settings.last.shutter.mode, ShutterMode.cap);
+    expect(settings.last.shutter.capS, 0.004);
+    expect(settings.last.refused, isEmpty);
 
     final stopped = pc.controlMessages.whereType<StoppedMessage>().toList();
     expect(stopped.length, 1);
