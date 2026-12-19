@@ -978,6 +978,8 @@ protocol CameraApi {
   func start() async throws
   /// Stops camera capture and encoding.
   func stop() async throws
+  /// Makes the encoder's next frame a key frame, so a take starts at once.
+  func requestKeyFrame() throws
   /// Returns the native steady clock in nanoseconds.
   func hostTimeNs() throws -> Int64
   /// Returns the Flutter external texture ID for the aim preview, if registered.
@@ -1076,6 +1078,20 @@ class CameraApiSetup {
       }
     } else {
       stopChannel.setMessageHandler(nil)
+    }
+    /// Makes the encoder's next frame a key frame, so a take starts at once.
+    let requestKeyFrameChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.requestKeyFrame\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      requestKeyFrameChannel.setMessageHandler { _, reply in
+        do {
+          try api.requestKeyFrame()
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      requestKeyFrameChannel.setMessageHandler(nil)
     }
     /// Returns the native steady clock in nanoseconds.
     let hostTimeNsChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.hostTimeNs\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)

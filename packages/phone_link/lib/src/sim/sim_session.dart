@@ -10,6 +10,7 @@ import '../message_types.dart';
 import '../messages.dart';
 import '../result.dart';
 import '../status_meter.dart';
+import '../take_recorder.dart';
 import 'sim_frames.dart';
 import 'sim_settings.dart';
 
@@ -28,9 +29,8 @@ final class SimSession {
   final Duration? _dropAfter;
   final Duration? _dropFor;
   final SimSettingsState _settings;
-  int _seq = 0;
+  final TakeRecorder _takes = TakeRecorder(startsAtKeyFrame: false);
   int _frameIndex = 0;
-  String _activeTake = '';
   Completer<void>? _pacing;
   Timer? _pacingTimer;
   Timer? _dropTimer;
@@ -101,7 +101,7 @@ final class SimSession {
   int get _captureTimeNs => _t0Ns + (_frameIndex * 1000000000 / _fps).round();
 
   bool _sendUnit(AnnexBAccessUnit unit) {
-    final flags = simFrameFlags(recording: _activeTake.isNotEmpty);
+    const flags = simFrameFlags;
     final parameterSets = unit.parameterSetsBytes;
     if (unit.isKeyFrame && parameterSets != null) {
       if (!_send(FrameKind.parameterSets, flags, parameterSets)) {
@@ -117,18 +117,17 @@ final class SimSession {
   }
 
   bool _send(FrameKind kind, int flags, Uint8List payload) {
-    _seq++;
     final header = simVideoHeader(
       protocol: _hello.protocol,
       kind: kind,
       flags: flags,
-      seq: _seq,
+      seq: 0,
       frameIndex: _frameIndex,
       captureTimeNs: _captureTimeNs,
       video: _video,
       payloadBytes: payload.length,
     );
-    return _client.sendMediaFrame(header, payload) is Ok;
+    return _client.sendMediaFrame(_takes.stamp(header), payload) is Ok;
   }
 
   void _onMessage(ControlMessage message) {
@@ -137,21 +136,12 @@ final class SimSession {
         _client.sendControl(_settings.applyConfigure(message));
       case SetMessage():
         _client.sendControl(_settings.applySet(message));
-      case RecordMessage(:final take):
-        _activeTake = take;
-      case StopMessage(:final take) when take == _activeTake:
-        _seq++;
-        final end = simEndOfTakeHeader(
-          protocol: _hello.protocol,
-          seq: _seq,
-          frameIndex: _frameIndex,
-          captureTimeNs: _captureTimeNs,
-        );
-        _client.sendMediaFrame(end, Uint8List(0));
-        _client.sendControl(StoppedMessage(take: take, lastSeq: _seq));
-        _activeTake = '';
       case _:
-        break;
+        _takes.onMessage(
+          message,
+          sendMedia: _client.sendMediaFrame,
+          sendControl: _client.sendControl,
+        );
     }
   }
 

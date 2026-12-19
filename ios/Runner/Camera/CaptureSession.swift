@@ -106,6 +106,9 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
 
   /// Starts the frames to [sink]. An encoder that stop closed opens again from
   /// its config; before the first configure the frames reach only the aim view.
+  /// The kept controls are applied again once the session runs: a session that
+  /// sets its preset or the device's format at start resets the shutter cap
+  /// (activeMaxExposureDuration) to the format's default.
   func start(sink: FrameSink) throws {
     try encoder.reopenIfClosed()
     self.sink = sink
@@ -113,6 +116,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     cameraDrops = 0
     sensors.start()
     if !session.isRunning { session.startRunning() }
+    if device != nil { _ = lockAndApply(controls.asControls) }
   }
 
   /// Stops the camera, the encoder and the sensors. The encoder keeps its config.

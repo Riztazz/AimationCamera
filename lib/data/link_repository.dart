@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:phone_link/phone_link.dart' as pl;
 import 'package:phone_link/phone_link.dart' show Err, Ok, Result;
@@ -66,9 +67,22 @@ abstract interface class LinkClient {
 }
 
 /// Real TLS WebSocket link backed by `packages/phone_link`'s [pl.PhoneLinkClient].
+///
+/// Its [pl.TakeRecorder] numbers each frame, marks frames recorded while a
+/// take runs, and answers `record`, `stop` and `welcome` as the simulator
+/// does. Recorded frames spool to [spoolDir] while the link is down.
 final class LinkRepository implements LinkClient {
-  /// Creates a link repository.
-  LinkRepository();
+  /// Creates a link repository that spools recorded frames in [spoolDir], by
+  /// default `phone_link_spool` in the app's temporary folder.
+  LinkRepository({Directory? spoolDir})
+    : spoolDir =
+          spoolDir ??
+          Directory(
+            '${Directory.systemTemp.path}${Platform.pathSeparator}phone_link_spool',
+          );
+
+  /// Folder of the spool files of unsaved recorded frames.
+  final Directory spoolDir;
 
   final StreamController<LinkEvent> _events =
       StreamController<LinkEvent>.broadcast();
@@ -76,7 +90,7 @@ final class LinkRepository implements LinkClient {
   pl.PhoneLinkClient? _client;
   StreamSubscription<pl.ControlMessage>? _sub;
   String _pcName = 'DESKTOP';
-  int _nextSeq = 1;
+  pl.TakeRecorder _takes = pl.TakeRecorder();
 
   @override
   Stream<LinkEvent> get events => _events.stream;
@@ -117,6 +131,7 @@ final class LinkRepository implements LinkClient {
     final connResult = await pl.PhoneLinkClient.connect(
       target: (targetResult as Ok<pl.LinkTarget>).value,
       hello: (helloMsg as Ok<pl.HelloMessage>).value,
+      spoolDir: spoolDir,
     );
     switch (connResult) {
       case final Err<pl.PhoneLinkClient> err:
@@ -124,9 +139,14 @@ final class LinkRepository implements LinkClient {
       case Ok(:final value):
         _client = value;
         _pcName = pairing.pcName;
-        _nextSeq = 1;
+        _takes = pl.TakeRecorder();
         _sub = value.incoming.listen(
           (msg) {
+            _takes.onMessage(
+              msg,
+              sendMedia: value.sendMediaFrame,
+              sendControl: value.sendControl,
+            );
             final event = mapControlMessage(msg, pcName: _pcName);
             if (event != null) _emit(event);
           },
@@ -165,7 +185,7 @@ final class LinkRepository implements LinkClient {
           stream: frame.stream,
           kind: kind,
           flags: frame.flags,
-          seq: _nextSeq++,
+          seq: 0,
           frameIndex: frame.frameIndex,
           captureTimeNs: frame.captureTimeNs,
           exposureNs: frame.exposureNs,
@@ -186,7 +206,7 @@ final class LinkRepository implements LinkClient {
           ),
           payloadBytes: frame.bytes.length,
         );
-        return client.sendMediaFrame(header, frame.bytes);
+        return client.sendMediaFrame(_takes.stamp(header), frame.bytes);
       });
 
   @override

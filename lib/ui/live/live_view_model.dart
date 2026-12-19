@@ -31,6 +31,7 @@ final class LiveViewModel extends ChangeNotifier {
   StreamSubscription<Result<EncodedFrame>>? _frameSub;
   StreamSubscription<LinkEvent>? _linkSub;
   Timer? _recTimer;
+  Future<void>? _cameraWork;
   int? _lastFrameIndex;
   int _session = 0;
   bool _stopped = true;
@@ -88,7 +89,7 @@ final class LiveViewModel extends ChangeNotifier {
           fps: configure.config.fps,
         ),
       );
-      await _applyConfigure(configure.config, session);
+      await _queueCamera(() => _applyConfigure(configure.config, session));
       return;
     }
     await _startCapture(session);
@@ -129,6 +130,7 @@ final class LiveViewModel extends ChangeNotifier {
     if (_disposed || _stopped) return;
     switch (event) {
       case LinkWelcome(:final pcName, :final activeTake):
+        if (activeTake != null) unawaited(_askKeyFrame());
         _setState(
           _state.copyWith(pcName: pcName, isRecording: activeTake != null),
         );
@@ -140,10 +142,16 @@ final class LiveViewModel extends ChangeNotifier {
             fps: config.fps,
           ),
         );
-        unawaited(_applyConfigure(config, _session));
+        final session = _session;
+        unawaited(_queueCamera(() => _applyConfigure(config, session)));
       case LinkSet(:final controls):
-        unawaited(_camera.set(controls).then(_reportSettings));
+        unawaited(
+          _queueCamera(
+            () async => _reportSettings(await _camera.set(controls)),
+          ),
+        );
       case LinkRecord():
+        unawaited(_askKeyFrame());
         _startRecTimer();
         _setState(_state.copyWith(isRecording: true, recordingSeconds: 0));
       case LinkStop():
@@ -162,6 +170,28 @@ final class LiveViewModel extends ChangeNotifier {
         _setState(
           _state.copyWith(isRecording: false, disconnectedReason: reason),
         );
+    }
+  }
+
+  /// Runs [work] after every camera call queued before it, so a set never
+  /// overtakes a configure or the capture start that follows it: both reset
+  /// the device's shutter cap.
+  Future<void> _queueCamera(Future<void> Function() work) {
+    final prior = _cameraWork;
+    final next = prior == null ? work() : prior.then((_) => work());
+    _cameraWork = next;
+    return next;
+  }
+
+  /// Asks the encoder for a key frame, where a take starts, and tells
+  /// AImation when the camera refuses.
+  Future<void> _askKeyFrame() async {
+    if (await _camera.requestKeyFrame() case Err(
+      :final id,
+      :final message,
+      :final fix,
+    )) {
+      await _link.sendError(id: id, message: message, fix: fix);
     }
   }
 

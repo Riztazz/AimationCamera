@@ -893,6 +893,8 @@ interface CameraApi {
   suspend fun start()
   /** Stops camera capture and encoding. */
   suspend fun stop()
+  /** Makes the encoder's next frame a key frame, so a take starts at once. */
+  fun requestKeyFrame()
   /** Returns the native steady clock in nanoseconds. */
   fun hostTimeNs(): Long
   /** Returns the Flutter external texture ID for the aim preview, if registered. */
@@ -997,6 +999,22 @@ interface CameraApi {
               }
               reply.reply(wrapped)
             }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aimation_camera.CameraApi.requestKeyFrame$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            val wrapped: List<Any?> = try {
+              api.requestKeyFrame()
+              listOf(null)
+            } catch (exception: Throwable) {
+              CameraApiPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
           }
         } else {
           channel.setMessageHandler(null)

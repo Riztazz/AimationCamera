@@ -21,6 +21,10 @@ final class FakeCameraBackend implements CameraBackend {
 
   Timer? _timer;
   int _frameIndex = 0;
+  bool _keyWanted = false;
+
+  /// Each configure, set, start and key frame request, oldest first.
+  final List<String> calls = <String>[];
 
   /// Whether synthetic frame capture is currently running.
   bool get isRunning => _timer != null;
@@ -121,6 +125,7 @@ final class FakeCameraBackend implements CameraBackend {
   @override
   Future<Result<pl.SettingsMessage>> configure(CameraConfig config) async {
     configureCalls++;
+    calls.add('configure');
     final gate = configureGate;
     if (gate != null) await gate.future;
     final err = configureError;
@@ -130,11 +135,14 @@ final class FakeCameraBackend implements CameraBackend {
   }
 
   @override
-  Future<Result<pl.SettingsMessage>> set(CameraControls controls) async =>
-      Ok<pl.SettingsMessage>(_settings());
+  Future<Result<pl.SettingsMessage>> set(CameraControls controls) async {
+    calls.add('set');
+    return Ok<pl.SettingsMessage>(_settings());
+  }
 
   @override
   Future<Result<void>> start() async {
+    calls.add('start');
     _timer?.cancel();
     _timer = Timer.periodic(frameInterval, (_) => _emitFrame());
     return const Ok<void>(null);
@@ -149,6 +157,13 @@ final class FakeCameraBackend implements CameraBackend {
 
   @override
   Stream<Result<EncodedFrame>> get frames => _frames.stream;
+
+  @override
+  Future<Result<void>> requestKeyFrame() async {
+    calls.add('keyFrame');
+    _keyWanted = true;
+    return const Ok<void>(null);
+  }
 
   @override
   Future<Result<int?>> aimTextureId() async => const Ok<int?>(null);
@@ -179,7 +194,8 @@ final class FakeCameraBackend implements CameraBackend {
   void _emitFrame() {
     if (_frames.isClosed) return;
     final idx = _frameIndex++;
-    final isKey = idx % _config.fps == 0;
+    final isKey = _keyWanted || idx % _config.fps == 0;
+    _keyWanted = false;
     _frames.add(
       Ok<EncodedFrame>(
         EncodedFrame(

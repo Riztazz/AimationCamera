@@ -975,6 +975,24 @@ class CameraApi {
     );
   }
 
+  /// Makes the encoder's next frame a key frame, so a take starts at once.
+  Future<void> requestKeyFrame() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.requestKeyFrame$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
   /// Returns the native steady clock in nanoseconds.
   Future<int> hostTimeNs() async {
     final pigeonVar_channelName =

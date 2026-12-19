@@ -206,7 +206,8 @@ extension _PhoneLinkSession on PhoneLinkClient {
         if (_outbox.spool?.markSaved(take) case final Err<void> err) {
           _emitError(err.retype());
         }
-      case WelcomeMessage(:final ackSeq):
+      case WelcomeMessage(:final ackSeq, :final take):
+        if (take != null) _outbox.spool?.startTake(take);
         _startWelcomeDrain(gen, ackSeq);
       case _:
         break;

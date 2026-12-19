@@ -166,6 +166,9 @@ abstract class CameraApi {
   @async
   void stop();
 
+  /// Makes the encoder's next frame a key frame, so a take starts at once.
+  void requestKeyFrame();
+
   /// Returns the native steady clock in nanoseconds.
   int hostTimeNs();
 

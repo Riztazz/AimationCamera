@@ -93,6 +93,11 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     }
   }
 
+  /// The encoder takes the request under its own lock, so it is safe from Pigeon's thread.
+  func requestKeyFrame() throws {
+    encoder.requestKeyFrame()
+  }
+
   func hostTimeNs() throws -> Int64 {
     let t = CMClockGetTime(CMClockGetHostTimeClock())
     return CMTimeConvertScale(t, timescale: 1_000_000_000, method: .default).value

@@ -36,6 +36,9 @@ abstract interface class CameraBackend {
   /// Stream of encoded H.264 frames with per-frame metadata, or errors.
   Stream<Result<EncodedFrame>> get frames;
 
+  /// Makes the encoder's next frame a key frame, so a take starts at once.
+  Future<Result<void>> requestKeyFrame();
+
   /// Flutter texture ID for the aim preview, or null on the fake backend.
   Future<Result<int?>> aimTextureId();
 
@@ -108,6 +111,13 @@ final class PigeonCameraBackend implements CameraBackend {
         ),
       ),
     ),
+  );
+
+  @override
+  Future<Result<void>> requestKeyFrame() => _guard(
+    id: 'camera.keyframe',
+    fix: 'Check the Pigeon camera channel registration.',
+    call: _api.requestKeyFrame,
   );
 
   @override
