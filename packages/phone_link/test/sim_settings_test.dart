@@ -282,4 +282,102 @@ void main() {
       );
     },
   );
+
+  test('switching to back-ultrawide at 2160p60 refuses fps and fits settings to 2160p30 and new ISO range', () {
+    final hello = _loadHello('hello-iphone.json');
+    final state = SimSettingsState.fromHello(hello);
+    state.applyConfigure(
+      const ConfigureMessage(
+        lens: 'back-wide',
+        widthPx: 3840,
+        heightPx: 2160,
+        fps: 60,
+        mbps: 80,
+        keyIntervalS: 1,
+      ),
+    );
+    state.applySet(const SetMessage(iso: IsoFixed(32)));
+
+    final switched = state.applyConfigure(
+      const ConfigureMessage(
+        lens: 'back-ultrawide',
+        widthPx: 3840,
+        heightPx: 2160,
+        fps: 60,
+        mbps: 80,
+        keyIntervalS: 1,
+      ),
+    );
+
+    expect(
+      switched.lens,
+      'back-ultrawide',
+      reason: 'lens switched to ultrawide',
+    );
+    expect(switched.widthPx, 3840, reason: 'ultrawide supports 3840 width');
+    expect(switched.heightPx, 2160, reason: 'ultrawide supports 2160 height');
+    expect(
+      switched.fps,
+      30,
+      reason: 'fps fits down to 30 supported by ultrawide 2160p',
+    );
+    expect(
+      switched.iso.mode,
+      IsoMode.fixed,
+      reason: 'fixed iso mode stays supported',
+    );
+    expect(
+      switched.iso.iso,
+      40,
+      reason: 'iso clips from 32 to ultrawide minimum 40',
+    );
+    expect(switched.refused.length, 1, reason: 'unsupported 60 fps is refused');
+    expect(switched.refused.first.field, 'fps', reason: 'refused field is fps');
+    expect(switched.refused.first.asked, 60, reason: 'refused asked echoes 60');
+  });
+
+  test(
+    'configure refuses size and fps that differ from the simulator clip',
+    () {
+      final hello = _loadHello('hello-iphone.json');
+      final state = SimSettingsState.fromHello(
+        hello,
+        clipWidthPx: 1920,
+        clipHeightPx: 1080,
+        clipFps: 60,
+      );
+
+      final settings = state.applyConfigure(
+        const ConfigureMessage(
+          lens: 'back-wide',
+          widthPx: 3840,
+          heightPx: 2160,
+          fps: 30,
+          mbps: 80,
+          keyIntervalS: 1,
+        ),
+      );
+
+      expect(settings.widthPx, 1920, reason: 'width stays at clip width');
+      expect(settings.heightPx, 1080, reason: 'height stays at clip height');
+      expect(settings.fps, 60, reason: 'fps stays at clip fps');
+      expect(
+        settings.refused.length,
+        3,
+        reason: 'w, h, and fps are all refused',
+      );
+      expect(settings.refused.map((r) => r.field).toList(), <String>[
+        'w',
+        'h',
+        'fps',
+      ], reason: 'each mismatched clip field is listed under refused');
+      for (final entry in settings.refused) {
+        expect(
+          entry.reason,
+          contains('1920x1080 at 60 fps'),
+          reason: 'refusal reason names the simulator clip',
+        );
+      }
+    },
+  );
 }

@@ -45,7 +45,13 @@ final class SimSession {
     this._dropAfter,
     this._dropFor,
   }) : _t0Ns = clock.nowNs(),
-       _settings = SimSettingsState.fromHello(_hello, initialFps: _fps);
+       _settings = SimSettingsState.fromHello(
+         _hello,
+         initialFps: _fps,
+         clipWidthPx: _video.widthPx,
+         clipHeightPx: _video.heightPx,
+         clipFps: _fps,
+       );
 
   /// Sends [units] once, or again and again with [loop], then closes the link.
   ///

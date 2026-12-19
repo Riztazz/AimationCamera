@@ -8,6 +8,9 @@ import 'sim_settings_rules.dart';
 /// Holds the simulated phone's applied settings and validates `configure` and `set` against a hello report.
 final class SimSettingsState {
   final HelloMessage _hello;
+  final int? _clipWidthPx;
+  final int? _clipHeightPx;
+  final int? _clipFps;
   Lens _lens;
   int _widthPx;
   int _heightPx;
@@ -24,6 +27,9 @@ final class SimSettingsState {
 
   SimSettingsState._(
     this._hello,
+    this._clipWidthPx,
+    this._clipHeightPx,
+    this._clipFps,
     this._lens,
     this._widthPx,
     this._heightPx,
@@ -40,21 +46,32 @@ final class SimSettingsState {
   );
 
   /// Creates the initial simulator settings from [hello]'s first lens and mode.
+  ///
+  /// When [clipWidthPx], [clipHeightPx], or [clipFps] are provided, settings
+  /// start at the clip's values and `configure` refuses values that differ.
   factory SimSettingsState.fromHello(
     HelloMessage hello, {
     int initialFps = 60,
+    int? clipWidthPx,
+    int? clipHeightPx,
+    int? clipFps,
   }) {
     final lens = hello.lenses.first;
     final mode = lens.modes.first;
-    final fps = mode.fps.contains(initialFps) ? initialFps : mode.fps.first;
+    final fps =
+        clipFps ??
+        (mode.fps.contains(initialFps) ? initialFps : mode.fps.first);
     final maxMbps = hello.encoders.isNotEmpty
         ? hello.encoders.first.max.mbps
         : 80;
     return SimSettingsState._(
       hello,
+      clipWidthPx,
+      clipHeightPx,
+      clipFps,
       lens,
-      mode.widthPx,
-      mode.heightPx,
+      clipWidthPx ?? mode.widthPx,
+      clipHeightPx ?? mode.heightPx,
       fps,
       maxMbps < 80 ? maxMbps : 80,
       1,
@@ -73,7 +90,7 @@ final class SimSettingsState {
     );
   }
 
-  /// Applies [message] against the hello report and returns the resulting settings.
+  /// Applies [message] against the hello report and clip facts, returning the resulting settings.
   SettingsMessage applyConfigure(ConfigureMessage message) {
     final refused = <RefusedSetting>[];
     final askedLens = _hello.lenses
@@ -88,36 +105,13 @@ final class SimSettingsState {
         ),
       ]);
     }
+    final lensChanged = askedLens.id != _lens.id;
     _lens = askedLens;
     _stabilization = askedLens.stabilizationOff ? 'off' : 'auto';
-    final mode = askedLens.modes
-        .where(
-          (m) => m.widthPx == message.widthPx && m.heightPx == message.heightPx,
-        )
-        .firstOrNull;
-    if (mode == null) {
-      refused.add(
-        refuseSetting(
-          'w',
-          message.widthPx,
-          'This lens has no ${message.widthPx}x${message.heightPx} mode.',
-        ),
-      );
-    } else {
-      _widthPx = message.widthPx;
-      _heightPx = message.heightPx;
-      if (mode.fps.contains(message.fps)) {
-        _fps = message.fps;
-      } else {
-        final other = askedLens.modes
-            .where((m) => m.fps.contains(message.fps))
-            .firstOrNull;
-        final reason = other != null
-            ? 'This lens gives ${message.fps} fps only at ${other.widthPx}x${other.heightPx}.'
-            : 'This lens does not support ${message.fps} fps at ${message.widthPx}x${message.heightPx}.';
-        refused.add(refuseSetting('fps', message.fps, reason));
-      }
+    if (lensChanged) {
+      _fitControlsToLens(askedLens);
     }
+    _applyModeAndFps(askedLens, message, lensChanged, refused);
     final maxMbps = _hello.encoders.isNotEmpty
         ? _hello.encoders.first.max.mbps
         : null;
@@ -146,6 +140,96 @@ final class SimSettingsState {
       _keyIntervalS = message.keyIntervalS;
     }
     return _buildMessage(refused);
+  }
+
+  void _fitControlsToLens(Lens lens) {
+    _focus = fitFocusToLens(lens, _focus);
+    _shutter = fitShutterToLens(lens, _shutter);
+    _iso = fitIsoToLens(lens, _iso);
+    if (!lens.whiteBalanceModes.contains(_whiteBalance.wire)) {
+      _whiteBalance = WhiteBalanceMode.auto;
+    }
+    if (_torch && !supportsLensFeature(lens, LensFeature.torch)) {
+      _torch = false;
+    }
+  }
+
+  void _applyModeAndFps(
+    Lens lens,
+    ConfigureMessage message,
+    bool lensChanged,
+    List<RefusedSetting> refused,
+  ) {
+    if (_clipWidthPx != null || _clipHeightPx != null || _clipFps != null) {
+      final clipLabel =
+          '${_clipWidthPx ?? _widthPx}x${_clipHeightPx ?? _heightPx} at ${_clipFps ?? _fps} fps';
+      if (_clipWidthPx != null && message.widthPx != _clipWidthPx) {
+        refused.add(
+          refuseSetting('w', message.widthPx, 'Simulator clip is $clipLabel.'),
+        );
+      } else {
+        _widthPx = message.widthPx;
+      }
+      if (_clipHeightPx != null && message.heightPx != _clipHeightPx) {
+        refused.add(
+          refuseSetting('h', message.heightPx, 'Simulator clip is $clipLabel.'),
+        );
+      } else {
+        _heightPx = message.heightPx;
+      }
+      if (_clipFps != null && message.fps != _clipFps) {
+        refused.add(
+          refuseSetting('fps', message.fps, 'Simulator clip is $clipLabel.'),
+        );
+      } else {
+        _fps = message.fps;
+      }
+      return;
+    }
+
+    final askedMode = lens.modes
+        .where(
+          (m) => m.widthPx == message.widthPx && m.heightPx == message.heightPx,
+        )
+        .firstOrNull;
+    if (askedMode == null) {
+      refused.add(
+        refuseSetting(
+          'w',
+          message.widthPx,
+          'This lens has no ${message.widthPx}x${message.heightPx} mode.',
+        ),
+      );
+      if (lensChanged) {
+        final fallback =
+            lens.modes
+                .where((m) => m.widthPx == _widthPx && m.heightPx == _heightPx)
+                .firstOrNull ??
+            lens.modes.first;
+        _widthPx = fallback.widthPx;
+        _heightPx = fallback.heightPx;
+        if (!fallback.fps.contains(_fps)) {
+          _fps = nearestFps(fallback.fps, _fps);
+        }
+      }
+      return;
+    }
+    _widthPx = message.widthPx;
+    _heightPx = message.heightPx;
+    if (askedMode.fps.contains(message.fps)) {
+      _fps = message.fps;
+    } else {
+      final other = lens.modes
+          .where((m) => m.fps.contains(message.fps))
+          .firstOrNull;
+      final reason = other != null
+          ? 'This lens gives ${message.fps} fps only at ${other.widthPx}x${other.heightPx}.'
+          : 'This lens does not support ${message.fps} fps at ${message.widthPx}x${message.heightPx}.';
+      refused.add(refuseSetting('fps', message.fps, reason));
+      if (lensChanged || !askedMode.fps.contains(_fps)) {
+        _fps = nearestFps(askedMode.fps, message.fps);
+      }
+    }
   }
 
   /// Applies [message] against the active lens and returns the resulting settings.

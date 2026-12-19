@@ -134,6 +134,72 @@ bool _checkShutterRange(
   return true;
 }
 
+/// Returns the value in [supported] closest to [asked].
+int nearestFps(List<int> supported, int asked) => supported.reduce(
+  (best, value) => (value - asked).abs() < (best - asked).abs() ? value : best,
+);
+
+/// Fits [current] focus to what [lens] supports.
+FocusControl fitFocusToLens(Lens lens, FocusControl current) =>
+    switch (current.mode) {
+      FocusMode.auto =>
+        lens.focusModes.contains('auto')
+            ? current
+            : const FocusControl(mode: FocusMode.auto),
+      FocusMode.locked =>
+        supportsLensFeature(lens, LensFeature.focusLock)
+            ? FocusControl(
+                mode: FocusMode.locked,
+                position: supportsLensFeature(lens, LensFeature.focusPosition)
+                    ? current.position
+                    : null,
+              )
+            : const FocusControl(mode: FocusMode.auto),
+      FocusMode.position =>
+        supportsLensFeature(lens, LensFeature.focusPosition)
+            ? current
+            : const FocusControl(mode: FocusMode.auto),
+    };
+
+/// Fits [current] shutter to [lens]'s supported manual shutter range.
+ShutterControl fitShutterToLens(Lens lens, ShutterControl current) {
+  if (current.mode == ShutterMode.auto) return current;
+  final range = lens.shutterNs;
+  if (range == null) {
+    return ShutterControl(mode: ShutterMode.auto, nowS: current.nowS);
+  }
+  final (minNs, maxNs) = range;
+  final minS = minNs / 1e9;
+  final maxS = maxNs / 1e9;
+  return switch (current.mode) {
+    ShutterMode.cap => () {
+      final fitted = (current.capS ?? minS).clamp(minS, maxS);
+      return ShutterControl(mode: ShutterMode.cap, capS: fitted, nowS: fitted);
+    }(),
+    ShutterMode.fixed => () {
+      final fitted = (current.fixedS ?? minS).clamp(minS, maxS);
+      return ShutterControl(
+        mode: ShutterMode.fixed,
+        fixedS: fitted,
+        nowS: fitted,
+      );
+    }(),
+    ShutterMode.auto => current,
+  };
+}
+
+/// Fits [current] ISO to [lens]'s supported manual ISO range.
+IsoControl fitIsoToLens(Lens lens, IsoControl current) {
+  if (current.mode == IsoMode.auto) return current;
+  final range = lens.iso;
+  if (range == null) {
+    return IsoControl(mode: IsoMode.auto, now: current.now);
+  }
+  final (minIso, maxIso) = range;
+  final fitted = (current.iso ?? minIso).clamp(minIso, maxIso);
+  return IsoControl(mode: IsoMode.fixed, iso: fitted, now: fitted);
+}
+
 /// Validates [iso] against [lens], returning the next state or appending a refusal.
 IsoControl applyIsoRule(
   Lens lens,

@@ -126,9 +126,14 @@ void main() {
       reason: 'sim answers both configure and set with a settings message',
     );
     expect(settings.first.lens, 'back-wide');
-    expect(settings.first.widthPx, 3840);
-    expect(settings.first.heightPx, 2160);
-    expect(settings.first.refused, isEmpty);
+    expect(settings.first.widthPx, 640);
+    expect(settings.first.heightPx, 360);
+    expect(settings.first.fps, 120);
+    expect(settings.first.refused.map((r) => r.field).toList(), <String>[
+      'w',
+      'h',
+      'fps',
+    ], reason: 'clip mismatch refuses configured w, h, and fps');
     expect(settings.last.shutter.mode, ShutterMode.cap);
     expect(settings.last.shutter.capS, 0.004);
     expect(settings.last.refused, isEmpty);
