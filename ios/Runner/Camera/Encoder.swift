@@ -193,7 +193,7 @@ final class VideoEncoder {
     return PigeonError(
       code: id,
       message: message,
-      details: "Stop and start the camera from AImation. If it repeats, pick a smaller mode."
+      details: "Choose another mode or lens in AImation Record, or tap Disconnect then Reconnect."
     )
   }
 }

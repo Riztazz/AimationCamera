@@ -24,6 +24,12 @@ final class FakeCameraBackend implements CameraBackend {
 
   /// Whether synthetic frame capture is currently running.
   bool get isRunning => _timer != null;
+
+  /// Count of [configure] calls received.
+  int configureCalls = 0;
+
+  /// Optional failure returned by [configure] in tests.
+  Result<pl.SettingsMessage>? configureError;
   CameraConfig _config = CameraConfig(
     lens: 'back-wide',
     width: 3840,
@@ -111,6 +117,9 @@ final class FakeCameraBackend implements CameraBackend {
 
   @override
   Future<Result<pl.SettingsMessage>> configure(CameraConfig config) async {
+    configureCalls++;
+    final err = configureError;
+    if (err != null) return err;
     _config = config;
     return Ok<pl.SettingsMessage>(_settings());
   }
@@ -150,7 +159,7 @@ final class FakeCameraBackend implements CameraBackend {
         cameraErr<EncodedFrame>(
           error,
           id: 'camera.frames',
-          fix: 'Stop and start the camera from AImation.',
+          fix: cameraFrameErrorFix,
         ),
       );
     }

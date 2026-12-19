@@ -135,6 +135,10 @@ void main() {
 
     expect(find.text('Disconnected'), findsOneWidget);
     expect(find.text('Link closed by AImation.'), findsOneWidget);
+    expect(
+      find.text('Tap Disconnect, then Reconnect on the Pair screen.'),
+      findsOneWidget,
+    );
 
     vm.dispose();
     await camera.dispose();

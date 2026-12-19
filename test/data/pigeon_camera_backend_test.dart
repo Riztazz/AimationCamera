@@ -118,7 +118,7 @@ void main() {
       PlatformException(
         code: 'camera.encoder.encode',
         message: 'VideoToolbox refused frame 12.',
-        details: 'Stop and start the camera from AImation.',
+        details: cameraFrameErrorFix,
       ),
     );
     final event = await eventFuture;
@@ -130,7 +130,7 @@ void main() {
     final err = event as Err<EncodedFrame>;
     expect(err.id, 'camera.encoder.encode');
     expect(err.message, 'VideoToolbox refused frame 12.');
-    expect(err.fix, 'Stop and start the camera from AImation.');
+    expect(err.fix, cameraFrameErrorFix);
     await controller.close();
   });
 

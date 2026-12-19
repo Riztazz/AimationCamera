@@ -9,6 +9,7 @@ import 'package:aimation_camera/ui/pair/pair_view_model.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phone_link/phone_link.dart' as pl;
 
 const _validQr =
     'https://192.168.1.20:47613/?key=secret123'
@@ -35,7 +36,7 @@ final _smallConfig = CameraConfig(
 final _encoderFailure = PlatformException(
   code: 'camera.encoder.encode',
   message: 'VideoToolbox refused frame 12 with status -12902.',
-  details: 'Stop and start the camera from AImation.',
+  details: cameraFrameErrorFix,
 );
 
 Future<void> _settle() => Future<void>.delayed(const Duration(milliseconds: 5));
@@ -80,14 +81,107 @@ void main() {
     expect(camera.isRunning, isFalse, reason: 'frame error stops the camera');
     expect(vm.state.cameraError, (
       message: 'VideoToolbox refused frame 12 with status -12902.',
-      fix: 'Stop and start the camera from AImation.',
+      fix: cameraFrameErrorFix,
     ), reason: 'the Live screen shows the failure and its fix');
     expect(link.sentErrors, hasLength(1), reason: 'one error to the PC');
     expect(link.sentErrors.single.id, 'camera.encoder.encode');
-    expect(
-      link.sentErrors.single.fix,
-      'Stop and start the camera from AImation.',
+    expect(link.sentErrors.single.fix, cameraFrameErrorFix);
+  });
+
+  test(
+    'a refused first configure shows its error and still starts capture',
+    () async {
+      final localCamera = FakeCameraBackend(
+        frameInterval: const Duration(milliseconds: 5),
+      );
+      localCamera.configureError = const pl.Err<pl.SettingsMessage>(
+        id: 'camera.encoder.create',
+        message: 'VideoToolbox refused 3840x2160 at 60 fps.',
+        fix: cameraFrameErrorFix,
+      );
+      final localLink = FakeLinkClient();
+      final localStore = MemoryPairingStore();
+      final pairVm = PairViewModel(
+        camera: localCamera,
+        link: localLink,
+        store: localStore,
+      );
+      expect(await pairVm.pairWithUrl(_validQr), isTrue);
+      localLink.emit(LinkConfigure(_config));
+
+      final localVm = LiveViewModel(
+        camera: localCamera,
+        link: localLink,
+        store: localStore,
+      );
+      await localVm.start();
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+
+      expect(localVm.state.cameraError, (
+        message: 'VideoToolbox refused 3840x2160 at 60 fps.',
+        fix: cameraFrameErrorFix,
+      ), reason: 'Live shows the refused configure error and fix');
+      expect(
+        localLink.sentErrors,
+        hasLength(1),
+        reason: 'PC also receives the refused configure error',
+      );
+      expect(localLink.sentErrors.single.id, 'camera.encoder.create');
+      expect(
+        localCamera.isRunning,
+        isTrue,
+        reason: 'capture still runs in the camera existing mode',
+      );
+      expect(localVm.state.frameCount, greaterThan(0));
+
+      pairVm.dispose();
+      localVm.dispose();
+      await localCamera.dispose();
+      await localLink.dispose();
+    },
+  );
+
+  test('disconnect then reconnect configures the camera only once', () async {
+    final localCamera = FakeCameraBackend(
+      frameInterval: const Duration(hours: 1),
     );
+    final localLink = FakeLinkClient();
+    final localStore = MemoryPairingStore();
+    final pairVm = PairViewModel(
+      camera: localCamera,
+      link: localLink,
+      store: localStore,
+    );
+    final localVm = LiveViewModel(
+      camera: localCamera,
+      link: localLink,
+      store: localStore,
+    );
+
+    expect(await pairVm.pairWithUrl(_validQr), isTrue);
+    await localVm.start();
+    localLink.emit(LinkConfigure(_config));
+    await _settle();
+    expect(localCamera.configureCalls, 1);
+    expect(localLink.sentSettings, hasLength(1));
+
+    await localVm.disconnect();
+    expect(await pairVm.pairWithUrl(_validQr), isTrue);
+    localLink.emit(LinkConfigure(_smallConfig));
+    await localVm.start();
+    await _settle();
+
+    expect(
+      localCamera.configureCalls,
+      2,
+      reason: 'reconnect applies the new configure once, not twice',
+    );
+    expect(localLink.sentSettings, hasLength(2));
+
+    pairVm.dispose();
+    localVm.dispose();
+    await localCamera.dispose();
+    await localLink.dispose();
   });
 
   test(
@@ -278,7 +372,7 @@ void main() {
       reason: 'the message is on screen',
     );
     expect(
-      find.text('Stop and start the camera from AImation.'),
+      find.text(cameraFrameErrorFix),
       findsOneWidget,
       reason: 'the fix is on screen',
     );

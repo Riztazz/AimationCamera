@@ -111,6 +111,7 @@ final class LiveView extends StatelessWidget {
           key: const Key('live.disconnected'),
           title: 'Disconnected',
           message: reason,
+          fix: 'Tap Disconnect, then Reconnect on the Pair screen.',
         ),
         const SizedBox(height: 14),
       ],

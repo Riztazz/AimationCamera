@@ -10,6 +10,12 @@ import 'camera_native_json.dart';
 
 export 'camera_backend_fake.dart';
 
+/// Shared recovery advice for frame-stream and encoder failures, matching
+/// `ios/Runner/Camera/Encoder.swift`.
+const cameraFrameErrorFix =
+    'Choose another mode or lens in AImation Record, '
+    'or tap Disconnect then Reconnect.';
+
 /// Platform-independent camera capture boundary.
 abstract interface class CameraBackend {
   /// Scans lenses, encoders, and sensors on this device.
@@ -98,7 +104,7 @@ final class PigeonCameraBackend implements CameraBackend {
         cameraErr<EncodedFrame>(
           error,
           id: 'camera.frames',
-          fix: 'Stop and start the camera from AImation.',
+          fix: cameraFrameErrorFix,
         ),
       ),
     ),

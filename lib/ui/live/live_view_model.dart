@@ -9,6 +9,7 @@ import '../../data/camera_backend.dart';
 import '../../data/camera_models.dart';
 import '../../data/link_repository.dart';
 import '../../data/pairing_store.dart';
+import 'live_frame_stats.dart';
 import 'live_state.dart';
 
 export 'live_state.dart';
@@ -60,8 +61,7 @@ final class LiveViewModel extends ChangeNotifier {
       ),
     );
     _stopFrames();
-    await _linkSub?.cancel();
-    if (_disposed) return;
+    _stopLink();
     _linkSub = _link.events.listen(_onLinkEvent);
     final welcome = _link.lastWelcome;
     final linkError = _link.lastError;
@@ -101,10 +101,11 @@ final class LiveViewModel extends ChangeNotifier {
     );
   }
 
-  /// Stops capture and closes the link.
+  /// Stops capture, unsubscribes from link events, and closes the link.
   Future<void> disconnect() async {
     _recTimer?.cancel();
     _stopFrames();
+    _stopLink();
     await _camera.stop();
     await _link.disconnect();
   }
@@ -147,15 +148,19 @@ final class LiveViewModel extends ChangeNotifier {
     }
   }
 
-  /// Applies [config], sends the reply to AImation, and restarts capture when
-  /// frames are stopped and the link is still open.
+  /// Applies [config], sends the reply to AImation, shows any refusal on Live,
+  /// and starts capture when frames are stopped and the link is still open.
   Future<void> _applyConfigure(CameraConfig config) async {
     final reply = await _camera.configure(config);
     if (_disposed) return;
     await _reportSettings(reply);
     if (_disposed) return;
-    if (reply is Ok && _frameSub == null && _state.disconnectedReason == null) {
+    if (reply case Err(:final message, :final fix)) {
+      _setState(_state.copyWith(cameraError: (message: message, fix: fix)));
+    } else if (_state.cameraError != null) {
       _setState(_state.copyWith(clearCameraError: true));
+    }
+    if (_frameSub == null && _state.disconnectedReason == null) {
       await _startCapture();
     }
   }
@@ -169,8 +174,6 @@ final class LiveViewModel extends ChangeNotifier {
     }
   }
 
-  /// Sends the camera's settings reply to AImation, or its failure as an
-  /// `error` message.
   Future<void> _reportSettings(Result<SettingsMessage> reply) async {
     switch (reply) {
       case Ok(:final value):
@@ -190,8 +193,6 @@ final class LiveViewModel extends ChangeNotifier {
     }
   }
 
-  /// A frame stream error stops streaming, shows the failure and its fix on
-  /// the Live screen, and tells AImation with an `error` message.
   Future<void> _onFrameError({
     required String id,
     required String message,
@@ -210,6 +211,12 @@ final class LiveViewModel extends ChangeNotifier {
     if (oldSub != null) unawaited(oldSub.cancel());
   }
 
+  void _stopLink() {
+    final oldSub = _linkSub;
+    _linkSub = null;
+    if (oldSub != null) unawaited(oldSub.cancel());
+  }
+
   void _onFrame(EncodedFrame frame) {
     unawaited(_link.sendFrame(frame));
     var dropped = _state.droppedFrames;
@@ -217,23 +224,7 @@ final class LiveViewModel extends ChangeNotifier {
       dropped += frame.frameIndex - _lastFrameIndex! - 1;
     }
     _lastFrameIndex = frame.frameIndex;
-    final shutterDen = frame.exposureNs > 0
-        ? (1e9 / frame.exposureNs).round()
-        : 0;
-    final mbps = (frame.bytes.length * 8.0 * _state.fps) / 1e6;
-    _setState(
-      _state.copyWith(
-        width: frame.width,
-        height: frame.height,
-        frameCount: _state.frameCount + 1,
-        droppedFrames: dropped,
-        frameRateHz: _state.fps,
-        mbps: (mbps * 10.0).roundToDouble() / 10.0,
-        shutterLabel: shutterDen > 0 ? '1/$shutterDen' : 'auto',
-        iso: frame.iso.round(),
-        exposureLocked: (frame.flags & 0x02) != 0,
-      ),
-    );
+    _setState(applyFrameStats(_state, frame, droppedFrames: dropped));
   }
 
   void _startRecTimer() {
@@ -254,7 +245,7 @@ final class LiveViewModel extends ChangeNotifier {
     _disposed = true;
     _recTimer?.cancel();
     _stopFrames();
-    unawaited(_linkSub?.cancel());
+    _stopLink();
     super.dispose();
   }
 }
