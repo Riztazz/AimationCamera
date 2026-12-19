@@ -1,6 +1,9 @@
-import 'package:flutter/services.dart';
+import 'dart:async';
 
-import '../core/result.dart';
+import 'package:flutter/services.dart';
+import 'package:phone_link/phone_link.dart'
+    show Err, Ok, Result, SettingsMessage;
+
 import 'camera_api.g.dart';
 import 'camera_models.dart';
 import 'camera_native_json.dart';
@@ -13,10 +16,10 @@ abstract interface class CameraBackend {
   Future<Result<CapabilityReport>> scan();
 
   /// Applies lens, resolution, frame rate, and encoder settings.
-  Future<Result<Map<String, Object?>>> configure(CameraConfig config);
+  Future<Result<SettingsMessage>> configure(CameraConfig config);
 
   /// Applies live exposure, focus, white balance, zoom, or torch overrides.
-  Future<Result<Map<String, Object?>>> set(CameraControls controls);
+  Future<Result<SettingsMessage>> set(CameraControls controls);
 
   /// Starts capture and encoded frame streaming.
   Future<Result<void>> start();
@@ -24,8 +27,8 @@ abstract interface class CameraBackend {
   /// Stops capture and encoded frame streaming.
   Future<Result<void>> stop();
 
-  /// Stream of encoded H.264 frames with per-frame metadata.
-  Stream<EncodedFrame> get frames;
+  /// Stream of encoded H.264 frames with per-frame metadata, or errors.
+  Stream<Result<EncodedFrame>> get frames;
 
   /// Flutter texture ID for the aim preview, or null on the fake backend.
   Future<Result<int?>> aimTextureId();
@@ -34,7 +37,7 @@ abstract interface class CameraBackend {
   Future<Result<int>> hostTimeNs();
 }
 
-/// Pigeon-backed camera backend used on iOS (wired to C4 Swift).
+/// Pigeon-backed camera backend used on iOS.
 final class PigeonCameraBackend implements CameraBackend {
   /// Creates a Pigeon camera backend over [api].
   PigeonCameraBackend({CameraApi? api}) : _api = api ?? CameraApi();
@@ -48,15 +51,11 @@ final class PigeonCameraBackend implements CameraBackend {
     call: _api.scan,
   )) {
     Ok(:final value) => helloFromNative(value),
-    Err(:final id, :final message, :final fix) => Err(
-      id: id,
-      message: message,
-      fix: fix,
-    ),
+    final Err<String> err => err.retype(),
   };
 
   @override
-  Future<Result<Map<String, Object?>>> configure(CameraConfig config) async =>
+  Future<Result<SettingsMessage>> configure(CameraConfig config) async =>
       _settings(
         'camera.configure',
         await _guard(
@@ -67,7 +66,7 @@ final class PigeonCameraBackend implements CameraBackend {
       );
 
   @override
-  Future<Result<Map<String, Object?>>> set(CameraControls controls) async =>
+  Future<Result<SettingsMessage>> set(CameraControls controls) async =>
       _settings(
         'camera.set',
         await _guard(
@@ -92,7 +91,18 @@ final class PigeonCameraBackend implements CameraBackend {
   );
 
   @override
-  Stream<EncodedFrame> get frames => _api.frames();
+  Stream<Result<EncodedFrame>> get frames => _api.frames().transform(
+    StreamTransformer<EncodedFrame, Result<EncodedFrame>>.fromHandlers(
+      handleData: (frame, sink) => sink.add(Ok<EncodedFrame>(frame)),
+      handleError: (error, _, sink) => sink.add(
+        cameraErr<EncodedFrame>(
+          error,
+          id: 'camera.frames',
+          fix: 'Stop and start the camera from AImation.',
+        ),
+      ),
+    ),
+  );
 
   @override
   Future<Result<int?>> aimTextureId() => _guard(
@@ -108,14 +118,10 @@ final class PigeonCameraBackend implements CameraBackend {
     call: _api.hostTimeNs,
   );
 
-  Result<Map<String, Object?>> _settings(String callId, Result<String> raw) =>
+  Result<SettingsMessage> _settings(String callId, Result<String> raw) =>
       switch (raw) {
         Ok(:final value) => settingsFromNative(value, callId),
-        Err(:final id, :final message, :final fix) => Err(
-          id: id,
-          message: message,
-          fix: fix,
-        ),
+        final Err<String> err => err.retype(),
       };
 
   /// Runs [call] and turns an error it raises into an [Err] by [cameraErr].

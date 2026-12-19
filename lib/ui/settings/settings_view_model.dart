@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:phone_link/phone_link.dart' show Ok;
 
-import '../../core/result.dart';
 import '../../data/camera_backend.dart';
 import '../../data/camera_models.dart';
 import '../../data/link_repository.dart';

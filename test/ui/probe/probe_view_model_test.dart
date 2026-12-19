@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:aimation_camera/core/result.dart';
 import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/probe_repository.dart';
 import 'package:aimation_camera/ui/probe/probe_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phone_link/phone_link.dart' show Err, Ok, Result;
 
 final class _FailingNativeGateway implements ProbeGateway {
   int shareCalls = 0;

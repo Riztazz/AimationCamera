@@ -1,17 +1,21 @@
 import 'dart:async';
 
-import '../core/result.dart';
+import 'package:phone_link/phone_link.dart' as pl;
+import 'package:phone_link/phone_link.dart' show Ok, Result;
+
 import 'camera_api.g.dart';
 import 'camera_models.dart';
+import 'link_control_map.dart';
 import 'link_repository.dart';
 
-/// In-memory fake link used in unit tests and desktop preview before A3.
+/// In-memory fake link used in unit tests and desktop preview.
 final class FakeLinkClient implements LinkClient {
   /// Creates a fake link client.
   FakeLinkClient();
 
   final StreamController<LinkEvent> _events =
       StreamController<LinkEvent>.broadcast();
+  final LinkEventCache _cache = LinkEventCache();
   bool _connected = false;
   String _pcName = 'DESKTOP';
 
@@ -22,7 +26,7 @@ final class FakeLinkClient implements LinkClient {
   int sentFrames = 0;
 
   /// Each `settings` reply passed to [sendSettings], oldest first.
-  final List<Map<String, Object?>> sentSettings = <Map<String, Object?>>[];
+  final List<pl.SettingsMessage> sentSettings = <pl.SettingsMessage>[];
 
   /// Each `error` passed to [sendError], oldest first.
   final List<({String id, String message, String fix})> sentErrors =
@@ -30,6 +34,18 @@ final class FakeLinkClient implements LinkClient {
 
   @override
   Stream<LinkEvent> get events => _events.stream;
+
+  @override
+  LinkWelcome? get lastWelcome => _cache.lastWelcome;
+
+  @override
+  LinkConfigure? get lastConfigure => _cache.lastConfigure;
+
+  @override
+  LinkError? get lastError => _cache.lastError;
+
+  @override
+  LinkDisconnected? get lastDisconnected => _cache.lastDisconnected;
 
   @override
   bool get isConnected => _connected;
@@ -42,10 +58,11 @@ final class FakeLinkClient implements LinkClient {
     PairingRecord pairing,
     Map<String, Object?> hello,
   ) async {
+    _cache.clear();
     _connected = true;
     _pcName = pairing.pcName;
     lastHello = hello;
-    _events.add(LinkWelcome(pcName: _pcName));
+    emit(LinkWelcome(pcName: _pcName));
     return const Ok<void>(null);
   }
 
@@ -62,7 +79,7 @@ final class FakeLinkClient implements LinkClient {
   }
 
   @override
-  Future<Result<void>> sendSettings(Map<String, Object?> settings) async {
+  Future<Result<void>> sendSettings(pl.SettingsMessage settings) async {
     sentSettings.add(settings);
     return const Ok<void>(null);
   }
@@ -80,7 +97,8 @@ final class FakeLinkClient implements LinkClient {
   @override
   Future<Result<void>> disconnect() async {
     _connected = false;
-    _events.add(const LinkDisconnected('Disconnected by user.'));
+    _cache.clear();
+    emit(const LinkDisconnected('Disconnected by user.'));
     return const Ok<void>(null);
   }
 
@@ -89,6 +107,7 @@ final class FakeLinkClient implements LinkClient {
     if (event is LinkDisconnected) {
       _connected = false;
     }
+    _cache.record(event);
     if (!_events.isClosed) {
       _events.add(event);
     }

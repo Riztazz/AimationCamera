@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/services.dart';
+import 'package:phone_link/phone_link.dart' show Err, Ok, Result;
 
-import '../core/result.dart';
 import 'camera_api.g.dart';
 import 'probe_metrics.dart';
 
@@ -267,8 +267,8 @@ final class ProbeRepository {
       final hostResult = await _gateway.hostClockNs();
       final afterUs = watch.elapsedMicroseconds;
       switch (hostResult) {
-        case Err(:final id, :final message, :final fix):
-          return Err<List<ClockSample>>(id: id, message: message, fix: fix);
+        case final Err<int> err:
+          return err.retype();
         case Ok(:final value):
           final midUs = (beforeUs + afterUs) ~/ 2;
           samples.add((

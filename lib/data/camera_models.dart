@@ -1,4 +1,5 @@
-import '../core/result.dart';
+import 'package:phone_link/phone_link.dart' show Err, Ok, Result;
+
 import 'camera_api.g.dart';
 
 /// Current app semantic version sent in `hello` and shown in Settings.
@@ -324,6 +325,21 @@ final class LinkCue extends LinkEvent {
 
   /// Visual cue to display.
   final CueEvent cue;
+}
+
+/// PC reported a structured error or refusal on `/control`.
+final class LinkError extends LinkEvent {
+  /// Creates a link error event.
+  const LinkError({required this.id, required this.message, required this.fix});
+
+  /// Dotted error identifier from AImation.
+  final String id;
+
+  /// Plain description of the error.
+  final String message;
+
+  /// Plain next step for the user.
+  final String fix;
 }
 
 /// Link dropped or closed with [reason].

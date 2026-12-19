@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:phone_link/phone_link.dart' show Err;
 
-import '../../core/result.dart';
 import '../../data/probe_repository.dart';
 
 /// Immutable UI state of the C1 probe screen.

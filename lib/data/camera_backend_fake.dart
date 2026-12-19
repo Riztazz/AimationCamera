@@ -1,8 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:phone_link/phone_link.dart' as pl;
+import 'package:phone_link/phone_link.dart' show Ok, Result;
 
-import '../core/result.dart';
 import 'camera_api.g.dart';
 import 'camera_backend.dart';
 import 'camera_models.dart';
@@ -14,12 +15,15 @@ final class FakeCameraBackend implements CameraBackend {
 
   /// Interval between emitted synthetic frames.
   final Duration frameInterval;
-  final StreamController<EncodedFrame> _frames =
-      StreamController<EncodedFrame>.broadcast();
+  final StreamController<Result<EncodedFrame>> _frames =
+      StreamController<Result<EncodedFrame>>.broadcast();
   final Stopwatch _watch = Stopwatch()..start();
 
   Timer? _timer;
   int _frameIndex = 0;
+
+  /// Whether synthetic frame capture is currently running.
+  bool get isRunning => _timer != null;
   CameraConfig _config = CameraConfig(
     lens: 'back-wide',
     width: 3840,
@@ -106,14 +110,14 @@ final class FakeCameraBackend implements CameraBackend {
   }
 
   @override
-  Future<Result<Map<String, Object?>>> configure(CameraConfig config) async {
+  Future<Result<pl.SettingsMessage>> configure(CameraConfig config) async {
     _config = config;
-    return Ok<Map<String, Object?>>(_settings());
+    return Ok<pl.SettingsMessage>(_settings());
   }
 
   @override
-  Future<Result<Map<String, Object?>>> set(CameraControls controls) async =>
-      Ok<Map<String, Object?>>(_settings());
+  Future<Result<pl.SettingsMessage>> set(CameraControls controls) async =>
+      Ok<pl.SettingsMessage>(_settings());
 
   @override
   Future<Result<void>> start() async {
@@ -130,7 +134,7 @@ final class FakeCameraBackend implements CameraBackend {
   }
 
   @override
-  Stream<EncodedFrame> get frames => _frames.stream;
+  Stream<Result<EncodedFrame>> get frames => _frames.stream;
 
   @override
   Future<Result<int?>> aimTextureId() async => const Ok<int?>(null);
@@ -139,10 +143,17 @@ final class FakeCameraBackend implements CameraBackend {
   Future<Result<int>> hostTimeNs() async =>
       Ok<int>(_watch.elapsedMicroseconds * 1000);
 
-  /// Ends the frame stream with [error], as native code does on an encoder
-  /// failure.
+  /// Emits [error] on the frame stream as an `Err`, as native failures do.
   void failFrames(Object error) {
-    if (!_frames.isClosed) _frames.addError(error);
+    if (!_frames.isClosed) {
+      _frames.add(
+        cameraErr<EncodedFrame>(
+          error,
+          id: 'camera.frames',
+          fix: 'Stop and start the camera from AImation.',
+        ),
+      );
+    }
   }
 
   /// Releases the internal timer and stream controller.
@@ -156,49 +167,49 @@ final class FakeCameraBackend implements CameraBackend {
     final idx = _frameIndex++;
     final isKey = idx % _config.fps == 0;
     _frames.add(
-      EncodedFrame(
-        stream: 0,
-        kind: isKey ? 1 : 2,
-        flags: 0x3E,
-        frameIndex: idx,
-        captureTimeNs: _watch.elapsedMicroseconds * 1000,
-        exposureNs: 4000000,
-        iso: 320.0,
-        lensPosition: 0.62,
-        fx: 2871.3,
-        fy: 2871.3,
-        cx: 1921.4,
-        cy: 1079.2,
-        zoom: 1.0,
-        width: _config.width,
-        height: _config.height,
-        gravityX: 0.01,
-        gravityY: -0.99,
-        gravityZ: 0.05,
-        rotationRateX: 0.001,
-        rotationRateY: 0.0,
-        rotationRateZ: -0.002,
-        bytes: Uint8List(16000),
+      Ok<EncodedFrame>(
+        EncodedFrame(
+          stream: 0,
+          kind: isKey ? 1 : 2,
+          flags: 0x3E,
+          frameIndex: idx,
+          captureTimeNs: _watch.elapsedMicroseconds * 1000,
+          exposureNs: 4000000,
+          iso: 320.0,
+          lensPosition: 0.62,
+          fx: 2871.3,
+          fy: 2871.3,
+          cx: 1921.4,
+          cy: 1079.2,
+          zoom: 1.0,
+          width: _config.width,
+          height: _config.height,
+          gravityX: 0.01,
+          gravityY: -0.99,
+          gravityZ: 0.05,
+          rotationRateX: 0.001,
+          rotationRateY: 0.0,
+          rotationRateZ: -0.002,
+          bytes: Uint8List(16000),
+        ),
       ),
     );
   }
 
-  /// The settings reply in the shape of `shared/phone-link/control-settings.json`.
-  Map<String, Object?> _settings() => <String, Object?>{
-    'type': 'settings',
-    'lens': _config.lens,
-    'w': _config.width,
-    'h': _config.height,
-    'fps': _config.fps,
-    'mbps': _config.mbps,
-    'keyInterval_s': _config.keyIntervalS,
-    'zoom': 1.0,
-    'focus': <String, Object?>{'mode': 'auto'},
-    'shutter': <String, Object?>{'mode': 'auto', 'now_s': 0.004},
-    'iso': <String, Object?>{'mode': 'auto', 'now': 320},
-    'whiteBalance': <String, Object?>{'mode': 'auto'},
-    'stabilization': 'off',
-    'torch': false,
-    'refused': const <Object?>[],
-  };
+  pl.SettingsMessage _settings() => pl.SettingsMessage(
+    lens: _config.lens,
+    widthPx: _config.width,
+    heightPx: _config.height,
+    fps: _config.fps,
+    mbps: _config.mbps,
+    keyIntervalS: _config.keyIntervalS,
+    zoom: 1.0,
+    focus: const pl.FocusControl(mode: pl.FocusMode.auto),
+    shutter: const pl.ShutterControl(mode: pl.ShutterMode.auto, nowS: 0.004),
+    iso: const pl.IsoControl(mode: pl.IsoMode.auto, now: 320),
+    whiteBalance: pl.WhiteBalanceMode.auto,
+    stabilization: 'off',
+    torch: false,
+    refused: const <pl.RefusedSetting>[],
+  );
 }
