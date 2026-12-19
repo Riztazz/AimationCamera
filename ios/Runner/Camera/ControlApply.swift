@@ -67,6 +67,7 @@ enum ControlApply {
   ) {
     let maxZoom = Double(dev.activeFormat.videoMaxZoomFactor)
     guard zoom >= 1, zoom <= maxZoom else {
+      state.zoom = Double(dev.videoZoomFactor)
       refused.append(refusal("zoom", zoom, "This mode zooms from 1 to \(short(maxZoom))."))
       return
     }
@@ -225,6 +226,7 @@ enum ControlApply {
       return
     }
     guard dev.hasTorch, dev.isTorchModeSupported(.on), dev.isTorchAvailable else {
+      state.torch = false
       refused.append(refusal("torch", true, "The torch of this lens is missing or too hot now."))
       return
     }
