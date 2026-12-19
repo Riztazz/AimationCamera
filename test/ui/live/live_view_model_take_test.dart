@@ -276,4 +276,50 @@ void main() {
       );
     },
   );
+
+  test('a record emitted before Live starts is replayed behind configure and arms beginTake', () async {
+    link.emit(LinkConfigure(_config));
+    link.emit(const LinkRecord('take-early'));
+    await vm.start();
+    await _settle();
+
+    expect(camera.calls, <String>[
+      'configure',
+      'start',
+      'keyFrame',
+    ], reason: 'cached record waits behind cached configure and start');
+    expect(link.begunTakes, <String>[
+      'take-early',
+    ], reason: 'deferred take is armed when Live replays the cached record');
+    expect(
+      vm.state.isRecording,
+      isTrue,
+      reason: 'Live enters recording state for the cached record',
+    );
+  });
+
+  test('LinkDisconnected cancels the camera log subscription', () async {
+    await vm.start();
+    expect(
+      camera.hasLogListener,
+      isTrue,
+      reason: 'Live listens to camera logs while connected',
+    );
+
+    link.emit(const LinkDisconnected('Link closed by AImation.'));
+    await _settle();
+
+    expect(
+      camera.hasLogListener,
+      isFalse,
+      reason: 'LinkDisconnected cancels the native log subscription',
+    );
+    camera.emitLog('warn:camera: late line after disconnect');
+    await _settle();
+    expect(
+      link.logs.any((l) => l.line.contains('late line after disconnect')),
+      isFalse,
+      reason: 'no native log forwards after LinkDisconnected',
+    );
+  });
 }

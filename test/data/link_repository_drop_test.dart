@@ -13,11 +13,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:phone_link/phone_link.dart' as pl;
 import 'package:phone_link/phone_link.dart' show Ok;
 
-/// Loopback TLS PC that keeps old sockets half-open across a router drop,
-/// accepts a reconnecting phone on new /control and /media sockets, and
-/// tracks every recorded media frame and status message.
-final class _HalfOpenPc {
-  _HalfOpenPc._(this.server, this.fingerprintHex, this.key) {
+/// Loopback TLS PC that drops the first `/control` socket while leaving the
+/// first `/media` socket open, accepts a reconnecting phone on new sockets,
+/// and tracks every recorded media frame and status message.
+final class _LoopbackDropPc {
+  _LoopbackDropPc._(this.server, this.fingerprintHex, this.key) {
     unawaited(_serve());
   }
 
@@ -44,7 +44,7 @@ final class _HalfOpenPc {
   String get qrUrl =>
       'https://127.0.0.1:47613/?key=$key&fp=$fingerprintHex&v=1';
 
-  static Future<_HalfOpenPc> start(Directory certDir) async {
+  static Future<_LoopbackDropPc> start(Directory certDir) async {
     final certPath = '${certDir.path}/cert.pem';
     final keyPath = '${certDir.path}/key.pem';
     final derPath = '${certDir.path}/cert.der';
@@ -92,7 +92,7 @@ final class _HalfOpenPc {
       0,
       ctx,
     );
-    return _HalfOpenPc._(server, fp, 'testkey123');
+    return _LoopbackDropPc._(server, fp, 'testkey123');
   }
 
   Future<void> _serve() async {
@@ -175,8 +175,8 @@ void main() {
     if (certDir.existsSync()) certDir.deleteSync(recursive: true);
   });
 
-  test('real app path delivers every frame and drains spool to 0 after a mid-take drop', () async {
-    final pc = await _HalfOpenPc.start(certDir);
+  test('LinkRepository and LiveViewModel deliver every frame and drain spool to 0 when the PC closes /control mid-take', () async {
+    final pc = await _LoopbackDropPc.start(certDir);
     addTearDown(pc.close);
     final spoolDir = Directory.systemTemp.createTempSync('aimcam_drop_sp_');
     addTearDown(() {
@@ -243,9 +243,8 @@ void main() {
       reason: 'frames record before the drop',
     );
 
-    // Simulate a router drop: stop accepting media on the old socket (leaving
-    // it half-open) while frames spool, then break the old control socket so
-    // the client reconnects on new /control and /media sockets.
+    // Drop media acceptance on the first socket while frames spool, then close
+    // the first /control socket so the client reconnects on new sockets.
     pc.acceptFirstMedia = false;
     pc.sendAcks = false;
     await Future<void>.delayed(const Duration(milliseconds: 80));

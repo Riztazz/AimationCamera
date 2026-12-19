@@ -209,6 +209,9 @@ final class FakeCameraBackend implements CameraBackend {
     }
   }
 
+  /// Whether a listener is currently attached to [logs].
+  bool get hasLogListener => _logs.hasListener;
+
   /// Emits one synthetic native camera log line in tests.
   void emitLog(String line) {
     if (!_logs.isClosed) _logs.add(line);

@@ -103,6 +103,7 @@ final class LinkEventCache {
   LinkWelcome? _lastWelcome;
   LinkConfigure? _lastConfigure;
   LinkSet? _lastSet;
+  LinkRecord? _lastRecord;
   LinkError? _lastError;
   LinkDisconnected? _lastDisconnected;
   LinkStatus? _lastStatus;
@@ -116,6 +117,9 @@ final class LinkEventCache {
   /// Latest set received since the connection opened. AImation sends its
   /// default set right after the configure, before a screen may listen.
   LinkSet? get lastSet => _lastSet;
+
+  /// Pending record received before Live subscribed, cleared on stop or welcome.
+  LinkRecord? get lastRecord => _lastRecord;
 
   /// Latest error refusal received since the connection opened.
   LinkError? get lastError => _lastError;
@@ -131,17 +135,22 @@ final class LinkEventCache {
     switch (event) {
       case LinkWelcome():
         _lastWelcome = event;
+        _lastRecord = null;
       case LinkConfigure():
         _lastConfigure = event;
       case LinkSet():
         _lastSet = event;
+      case LinkRecord():
+        _lastRecord = event;
+      case LinkStop():
+        _lastRecord = null;
       case LinkError():
         _lastError = event;
       case LinkDisconnected():
         _lastDisconnected = event;
       case LinkStatus():
         _lastStatus = event;
-      case LinkRecord() || LinkStop() || LinkCue():
+      case LinkCue():
         break;
     }
   }
@@ -151,6 +160,7 @@ final class LinkEventCache {
     _lastWelcome = null;
     _lastConfigure = null;
     _lastSet = null;
+    _lastRecord = null;
     _lastError = null;
     _lastDisconnected = null;
     _lastStatus = null;

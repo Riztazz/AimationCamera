@@ -273,6 +273,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   /// from an iOS interruption (such as Control Center) while capture is active.
   private func resumeAfterInterruption(trigger: String) {
     guard sink != nil else { return }
+    guard !session.isInterrupted else { return }
     guard !session.isRunning || interrupted else { return }
     interrupted = false
     if !session.isRunning { session.startRunning() }

@@ -52,6 +52,9 @@ final class FakeLinkClient implements LinkClient {
   LinkSet? get lastSet => _cache.lastSet;
 
   @override
+  LinkRecord? get lastRecord => _cache.lastRecord;
+
+  @override
   LinkError? get lastError => _cache.lastError;
 
   @override

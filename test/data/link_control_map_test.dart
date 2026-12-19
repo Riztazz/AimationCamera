@@ -181,5 +181,33 @@ void main() {
       cache.clear();
       expect(cache.lastSet, isNull, reason: 'a new connect forgets the set');
     });
+
+    test('keeps a pending record and clears it on stop or welcome', () {
+      final cache = LinkEventCache();
+      cache.record(const LinkRecord('take-early'));
+      expect(
+        cache.lastRecord?.take,
+        'take-early',
+        reason: 'record arriving before Live subscribes is cached',
+      );
+      cache.record(const LinkStop('take-early'));
+      expect(
+        cache.lastRecord,
+        isNull,
+        reason: 'stop clears the pending record',
+      );
+
+      cache.record(const LinkRecord('take-early-2'));
+      cache.record(const LinkWelcome(pcName: 'PC', activeTake: 'take-early-2'));
+      expect(
+        cache.lastRecord,
+        isNull,
+        reason: 'welcome replaces any pending record',
+      );
+
+      cache.record(const LinkRecord('take-early-3'));
+      cache.clear();
+      expect(cache.lastRecord, isNull, reason: 'clear drops pending record');
+    });
   });
 }

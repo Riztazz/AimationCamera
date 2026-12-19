@@ -18,6 +18,9 @@ abstract interface class LinkClient {
   /// Latest set received since connect, or null.
   LinkSet? get lastSet;
 
+  /// Pending record received since connect before Live subscribed, or null.
+  LinkRecord? get lastRecord;
+
   /// Latest error refusal received since connect, or null.
   LinkError? get lastError;
 

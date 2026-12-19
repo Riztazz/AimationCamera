@@ -83,6 +83,7 @@ final class LiveViewModel extends ChangeNotifier {
     final status = _link.lastStatus;
     final configure = _link.lastConfigure;
     final set = _link.lastSet;
+    final record = _link.lastRecord;
     if (welcome != null) _onLinkEvent(welcome);
     if (status != null) _onLinkEvent(status);
     if (linkError != null) _onLinkEvent(linkError);
@@ -104,8 +105,9 @@ final class LiveViewModel extends ChangeNotifier {
           ? _applyConfigure(configure.config, session)
           : _startCapture(session),
     );
-    // The set AImation sent before Live listened runs behind the configure.
+    // The set and record AImation sent before Live listened run behind the configure.
     if (set != null) _onLinkEvent(set);
+    if (record != null) _onLinkEvent(record);
     await opened;
   }
 

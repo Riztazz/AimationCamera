@@ -77,6 +77,7 @@ extension _LiveLinkEvents on LiveViewModel {
         _recordingTake = null;
         _recTimer?.cancel();
         _stopFrames();
+        _stopCameraLogs();
         unawaited(_camera.stop());
         _setState(
           _state.copyWith(
