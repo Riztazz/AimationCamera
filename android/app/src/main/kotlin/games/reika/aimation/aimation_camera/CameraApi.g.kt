@@ -967,6 +967,8 @@ interface CameraApi {
   fun expiresDays(): Long?
   /** Streams encoded H.264 frames with per-frame metadata. */
   fun frames(): Flow<EncodedFrame>
+  /** Streams native camera lifecycle log lines (`warn:...` or `info:...`) for PhoneLog. */
+  fun logs(): Flow<String>
 
   companion object {
     private val streamRegistry = CameraApiPigeonStreamRegistry()
@@ -1154,6 +1156,14 @@ interface CameraApi {
         codec,
         if (api == null) null else { _ ->
           api.frames()
+        },
+      )
+      streamRegistry.setUpFlowChannel(
+        binaryMessenger,
+        "dev.flutter.pigeon.aimation_camera.CameraApi.logs$separatedMessageChannelSuffix",
+        codec,
+        if (api == null) null else { _ ->
+          api.logs()
         },
       )
     }

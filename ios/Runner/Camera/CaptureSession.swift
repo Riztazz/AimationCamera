@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import Foundation
+import UIKit
 
 /// Owns the AVCaptureSession: the lens and its mode, the live controls, and each
 /// camera frame from the device to the encoder. Every method and delegate
@@ -13,6 +14,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   private let aimTexture: AimTexture
   private let sensors: MotionSensors
   private let encoder: VideoEncoder
+  private let log: (String, String) -> Void
 
   private var device: AVCaptureDevice?
   private var stream = ActiveStream(lens: "", width: 0, height: 0, fps: 0, mbps: 0, keyIntervalS: 1)
@@ -20,15 +22,24 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   private var sink: FrameSink?
   private var frameIndex: Int64 = 0
   private var pendingSettings: SettingsWaiter?
+  private var interrupted = false
+  private var observers: [NSObjectProtocol] = []
 
   /// Camera frames AVFoundation dropped since start.
   private(set) var cameraDrops = 0
 
-  init(sampleQueue: DispatchQueue, aimTexture: AimTexture, sensors: MotionSensors, encoder: VideoEncoder) {
+  init(
+    sampleQueue: DispatchQueue,
+    aimTexture: AimTexture,
+    sensors: MotionSensors,
+    encoder: VideoEncoder,
+    log: @escaping (String, String) -> Void = { _, msg in NSLog("%@", msg) }
+  ) {
     self.sampleQueue = sampleQueue
     self.aimTexture = aimTexture
     self.sensors = sensors
     self.encoder = encoder
+    self.log = log
     super.init()
     videoOutput.videoSettings = [
       kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
@@ -38,6 +49,11 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     // captureOutput(_:didDrop:from:), which leaves its frameIndex gap.
     videoOutput.alwaysDiscardsLateVideoFrames = true
     videoOutput.setSampleBufferDelegate(self, queue: sampleQueue)
+    registerLifecycleObservers()
+  }
+
+  deinit {
+    observers.forEach { NotificationCenter.default.removeObserver($0) }
   }
 
   /// Opens the lens and the mode [config] names, then the encoder at the size
@@ -125,6 +141,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   func start(sink: FrameSink) throws {
     try encoder.reopenIfClosed()
     self.sink = sink
+    interrupted = false
     frameIndex = 0
     cameraDrops = 0
     sensors.start()
@@ -135,6 +152,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   /// Stops the camera, the encoder and the sensors. The encoder keeps its config.
   func stop() {
     finishPendingSettings()
+    interrupted = false
     if session.isRunning { session.stopRunning() }
     encoder.stop()
     sensors.stop()
@@ -266,5 +284,76 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
 
   private func settings(_ refused: [[String: Any]]) -> [String: Any] {
     SettingsReport.build(stream: stream, device: device, state: controls, refused: refused)
+  }
+
+  private func registerLifecycleObservers() {
+    let center = NotificationCenter.default
+    observers.append(
+      center.addObserver(
+        forName: AVCaptureSession.wasInterruptedNotification,
+        object: session,
+        queue: nil
+      ) { [weak self] note in
+        let rawReason = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
+        let reason = Self.interruptionReasonName(rawReason)
+        self?.sampleQueue.async {
+          guard let self else { return }
+          self.interrupted = true
+          self.log("warn", "camera: capture session interrupted (\(reason))")
+        }
+      }
+    )
+    observers.append(
+      center.addObserver(
+        forName: AVCaptureSession.interruptionEndedNotification,
+        object: session,
+        queue: nil
+      ) { [weak self] _ in
+        self?.sampleQueue.async {
+          guard let self else { return }
+          self.log("info", "camera: capture session interruption ended")
+          self.resumeAfterInterruption(trigger: "interruptionEnded")
+        }
+      }
+    )
+    observers.append(
+      center.addObserver(
+        forName: UIApplication.didBecomeActiveNotification,
+        object: nil,
+        queue: nil
+      ) { [weak self] _ in
+        self?.sampleQueue.async {
+          self?.resumeAfterInterruption(trigger: "didBecomeActive")
+        }
+      }
+    )
+  }
+
+  /// Restarts the capture session and re-applies kept controls when returning
+  /// from an iOS interruption (such as Control Center) while capture is active.
+  private func resumeAfterInterruption(trigger: String) {
+    guard sink != nil else { return }
+    guard !session.isInterrupted else { return }
+    guard !session.isRunning || interrupted else { return }
+    interrupted = false
+    if !session.isRunning { session.startRunning() }
+    try? encoder.reopenIfClosed()
+    if device != nil { _ = lockAndApply(controls.asControls) }
+    encoder.requestKeyFrame()
+    log("info", "camera: capture session resumed (\(trigger), running=\(session.isRunning))")
+  }
+
+  private static func interruptionReasonName(_ raw: Int?) -> String {
+    guard let raw, let reason = AVCaptureSession.InterruptionReason(rawValue: raw) else {
+      return raw.map { "reason \($0)" } ?? "unknown"
+    }
+    switch reason {
+    case .videoDeviceNotAvailableInBackground: return "background"
+    case .audioDeviceInUseByAnotherClient: return "audioInUse"
+    case .videoDeviceInUseByAnotherClient: return "videoInUse"
+    case .videoDeviceNotAvailableWithMultipleForegroundApps: return "multipleApps"
+    case .videoDeviceNotAvailableDueToSystemPressure: return "systemPressure"
+    @unknown default: return "reason \(raw)"
+    }
   }
 }

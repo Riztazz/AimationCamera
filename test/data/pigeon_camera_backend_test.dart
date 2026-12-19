@@ -75,6 +75,9 @@ final class _GoldenCameraApi extends CameraApi {
   @override
   Stream<EncodedFrame> frames() =>
       frameStream ?? const Stream<EncodedFrame>.empty();
+
+  @override
+  Stream<String> logs() => const Stream<String>.empty();
 }
 
 void main() {

@@ -36,6 +36,9 @@ abstract interface class CameraBackend {
   /// Stream of encoded H.264 frames with per-frame metadata, or errors.
   Stream<Result<EncodedFrame>> get frames;
 
+  /// Stream of native camera lifecycle log lines (`warn:...` or `info:...`).
+  Stream<String> get logs;
+
   /// Makes the encoder's next frame a key frame, so a take starts at once.
   Future<Result<void>> requestKeyFrame();
 
@@ -127,6 +130,9 @@ final class PigeonCameraBackend implements CameraBackend {
       ),
     ),
   );
+
+  @override
+  Stream<String> get logs => _api.logs().handleError((Object _) {});
 
   @override
   Future<Result<void>> requestKeyFrame() => _guard(

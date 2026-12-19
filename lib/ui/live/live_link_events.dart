@@ -7,11 +7,16 @@ extension _LiveLinkEvents on LiveViewModel {
     if (_disposed || _stopped) return;
     switch (event) {
       case LinkWelcome(:final pcName, :final activeTake):
+        _recordingTake = activeTake;
         if (activeTake != null) unawaited(_askKeyFrame());
         _setState(
           _state.copyWith(pcName: pcName, isRecording: activeTake != null),
         );
       case LinkConfigure(:final config):
+        if (_recordingTake != null) {
+          _refuseConfigureWhileRecording(config);
+          return;
+        }
         _setState(
           _state.copyWith(
             width: config.width,
@@ -26,11 +31,20 @@ extension _LiveLinkEvents on LiveViewModel {
         unawaited(_queueCamera(() => _applySet(controls, session)));
       case LinkRecord(:final take):
         _link.logInfo('take: record $take');
-        unawaited(_askKeyFrame());
+        _recordingTake = take;
         _startRecTimer();
         _setState(_state.copyWith(isRecording: true, recordingSeconds: 0));
+        final session = _session;
+        unawaited(
+          _queueCamera(() async {
+            if (!_isLive(session) || _recordingTake != take) return;
+            _link.beginTake(take);
+            await _askKeyFrame();
+          }),
+        );
       case LinkStop(:final take):
         _link.logInfo('take: stop $take');
+        if (_recordingTake == take) _recordingTake = null;
         _recTimer?.cancel();
         _setState(_state.copyWith(isRecording: false));
       case LinkCue(:final cue):
@@ -57,8 +71,10 @@ extension _LiveLinkEvents on LiveViewModel {
       case LinkDisconnected(:final reason):
         _stopped = true;
         _session++;
+        _recordingTake = null;
         _recTimer?.cancel();
         _stopFrames();
+        _stopCameraLogs();
         unawaited(_camera.stop());
         _setState(
           _state.copyWith(
@@ -78,6 +94,23 @@ extension _LiveLinkEvents on LiveViewModel {
     final next = prior == null ? work() : prior.then((_) => work());
     _cameraWork = next;
     return next;
+  }
+
+  /// Refuses a camera mode change while a take is active, logging a warn and
+  /// reporting `camera.configure.recording` to AImation.
+  void _refuseConfigureWhileRecording(CameraConfig config) {
+    final take = _recordingTake ?? '';
+    _link.logWarn(
+      'camera: configure refused while recording $take '
+      '(${config.lens} ${config.width}x${config.height} at ${config.fps} fps)',
+    );
+    unawaited(
+      _link.sendError(
+        id: 'camera.configure.recording',
+        message: 'Cannot change camera mode while recording $take.',
+        fix: 'Stop the take before changing resolution, lens, or frame rate.',
+      ),
+    );
   }
 
   /// Asks the encoder for a key frame, where a take starts, and tells

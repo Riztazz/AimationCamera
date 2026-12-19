@@ -82,6 +82,9 @@ final class LinkRepository implements LinkClient {
   LinkSet? get lastSet => _cache.lastSet;
 
   @override
+  LinkRecord? get lastRecord => _cache.lastRecord;
+
+  @override
   LinkError? get lastError => _cache.lastError;
 
   @override
@@ -131,6 +134,7 @@ final class LinkRepository implements LinkClient {
       hello: parsedHello,
       takes: _takes,
       spoolDir: spoolDir,
+      deferRecord: true,
       clock: _clock,
       readFreeStorageBytes: () => _poller.freeStorageBytes,
       log: _log,
@@ -223,6 +227,9 @@ final class LinkRepository implements LinkClient {
 
   @override
   void logWarn(String line) => _log.warn(line);
+
+  @override
+  void beginTake(String take) => _client?.beginTake(take);
 
   @override
   Future<Result<void>> sendFrame(EncodedFrame frame) async => _withClient((

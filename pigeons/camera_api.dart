@@ -199,4 +199,7 @@ abstract class CameraApi {
 
   /// Streams encoded H.264 frames with per-frame metadata.
   Stream<EncodedFrame> frames();
+
+  /// Streams native camera lifecycle log lines (`warn:...` or `info:...`) for PhoneLog.
+  Stream<String> logs();
 }

@@ -705,6 +705,9 @@ final class _GatedSetCamera implements CameraBackend {
   Stream<pl.Result<EncodedFrame>> get frames => _inner.frames;
 
   @override
+  Stream<String> get logs => _inner.logs;
+
+  @override
   Future<pl.Result<void>> requestKeyFrame() => _inner.requestKeyFrame();
 
   @override

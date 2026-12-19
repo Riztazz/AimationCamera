@@ -31,9 +31,11 @@ final class LiveViewModel extends ChangeNotifier {
 
   LiveState _state = const LiveState();
   StreamSubscription<Result<EncodedFrame>>? _frameSub;
+  StreamSubscription<String>? _cameraLogSub;
   StreamSubscription<LinkEvent>? _linkSub;
   Timer? _recTimer;
   Future<void>? _cameraWork;
+  String? _recordingTake;
   int? _lastFrameIndex;
   int _session = 0;
   bool _stopped = true;
@@ -71,7 +73,9 @@ final class LiveViewModel extends ChangeNotifier {
       ),
     );
     _stopFrames();
+    _stopCameraLogs();
     _stopLink();
+    _cameraLogSub = _camera.logs.listen(_onCameraLog);
     _linkSub = _link.events.listen(_onLinkEvent);
     final welcome = _link.lastWelcome;
     final linkError = _link.lastError;
@@ -79,6 +83,7 @@ final class LiveViewModel extends ChangeNotifier {
     final status = _link.lastStatus;
     final configure = _link.lastConfigure;
     final set = _link.lastSet;
+    final record = _link.lastRecord;
     if (welcome != null) _onLinkEvent(welcome);
     if (status != null) _onLinkEvent(status);
     if (linkError != null) _onLinkEvent(linkError);
@@ -100,8 +105,9 @@ final class LiveViewModel extends ChangeNotifier {
           ? _applyConfigure(configure.config, session)
           : _startCapture(session),
     );
-    // The set AImation sent before Live listened runs behind the configure.
+    // The set and record AImation sent before Live listened run behind the configure.
     if (set != null) _onLinkEvent(set);
+    if (record != null) _onLinkEvent(record);
     await opened;
   }
 
@@ -123,8 +129,10 @@ final class LiveViewModel extends ChangeNotifier {
   Future<void> disconnect() async {
     _stopped = true;
     _session++;
+    _recordingTake = null;
     _recTimer?.cancel();
     _stopFrames();
+    _stopCameraLogs();
     _stopLink();
     _setState(
       _state.copyWith(
@@ -229,6 +237,22 @@ final class LiveViewModel extends ChangeNotifier {
     await _link.sendError(id: id, message: message, fix: fix);
   }
 
+  void _onCameraLog(String entry) {
+    if (entry.startsWith('warn:')) {
+      _link.logWarn(entry.substring(5));
+    } else if (entry.startsWith('info:')) {
+      _link.logInfo(entry.substring(5));
+    } else {
+      _link.logInfo(entry);
+    }
+  }
+
+  void _stopCameraLogs() {
+    final oldSub = _cameraLogSub;
+    _cameraLogSub = null;
+    if (oldSub != null) unawaited(oldSub.cancel());
+  }
+
   void _stopFrames() {
     final oldSub = _frameSub;
     _frameSub = null;
@@ -269,8 +293,10 @@ final class LiveViewModel extends ChangeNotifier {
     _disposed = true;
     _stopped = true;
     _session++;
+    _recordingTake = null;
     _recTimer?.cancel();
     _stopFrames();
+    _stopCameraLogs();
     _stopLink();
     super.dispose();
   }

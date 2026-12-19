@@ -17,6 +17,7 @@ final class FakeCameraBackend implements CameraBackend {
   final Duration frameInterval;
   final StreamController<Result<EncodedFrame>> _frames =
       StreamController<Result<EncodedFrame>>.broadcast();
+  final StreamController<String> _logs = StreamController<String>.broadcast();
   final Stopwatch _watch = Stopwatch()..start();
 
   Timer? _timer;
@@ -173,6 +174,9 @@ final class FakeCameraBackend implements CameraBackend {
   Stream<Result<EncodedFrame>> get frames => _frames.stream;
 
   @override
+  Stream<String> get logs => _logs.stream;
+
+  @override
   Future<Result<void>> requestKeyFrame() async {
     calls.add('keyFrame');
     _keyWanted = true;
@@ -205,10 +209,19 @@ final class FakeCameraBackend implements CameraBackend {
     }
   }
 
+  /// Whether a listener is currently attached to [logs].
+  bool get hasLogListener => _logs.hasListener;
+
+  /// Emits one synthetic native camera log line in tests.
+  void emitLog(String line) {
+    if (!_logs.isClosed) _logs.add(line);
+  }
+
   /// Releases the internal timer and stream controller.
   Future<void> dispose() async {
     _timer?.cancel();
     await _frames.close();
+    await _logs.close();
   }
 
   void _emitFrame() {

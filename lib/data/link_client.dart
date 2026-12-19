@@ -18,6 +18,9 @@ abstract interface class LinkClient {
   /// Latest set received since connect, or null.
   LinkSet? get lastSet;
 
+  /// Pending record received since connect before Live subscribed, or null.
+  LinkRecord? get lastRecord;
+
   /// Latest error refusal received since connect, or null.
   LinkError? get lastError;
 
@@ -60,6 +63,9 @@ abstract interface class LinkClient {
 
   /// Records a warning-level app log line to forward over the link.
   void logWarn(String line);
+
+  /// Arms recording for [take] after any pending camera configure completes.
+  void beginTake(String take);
 
   /// Closes the link cleanly.
   Future<Result<void>> disconnect();
