@@ -716,6 +716,59 @@ data class EncodedFrame (
     return "EncodedFrame(stream=$stream, kind=$kind, flags=$flags, frameIndex=$frameIndex, captureTimeNs=$captureTimeNs, exposureNs=$exposureNs, iso=$iso, lensPosition=$lensPosition, fx=$fx, fy=$fy, cx=$cx, cy=$cy, zoom=$zoom, width=$width, height=$height, gravityX=$gravityX, gravityY=$gravityY, gravityZ=$gravityZ, rotationRateX=$rotationRateX, rotationRateY=$rotationRateY, rotationRateZ=$rotationRateZ, bytes=${bytes.contentToString()})"
   }
 }
+
+/**
+ * Live device telemetry read from native platform APIs.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class DeviceStatus (
+  val batteryPercent: Long? = null,
+  val charging: Boolean,
+  val thermalState: String,
+  val freeStorageMb: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): DeviceStatus {
+      val batteryPercent = pigeonVar_list[0] as Long?
+      val charging = pigeonVar_list[1] as Boolean
+      val thermalState = pigeonVar_list[2] as String
+      val freeStorageMb = pigeonVar_list[3] as Long
+      return DeviceStatus(batteryPercent, charging, thermalState, freeStorageMb)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      batteryPercent,
+      charging,
+      thermalState,
+      freeStorageMb,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as DeviceStatus
+    return CameraApiPigeonUtils.deepEquals(this.batteryPercent, other.batteryPercent) && CameraApiPigeonUtils.deepEquals(this.charging, other.charging) && CameraApiPigeonUtils.deepEquals(this.thermalState, other.thermalState) && CameraApiPigeonUtils.deepEquals(this.freeStorageMb, other.freeStorageMb)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.batteryPercent)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.charging)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.thermalState)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.freeStorageMb)
+    return result
+  }
+  override fun toString(): String {
+    return "DeviceStatus(batteryPercent=$batteryPercent, charging=$charging, thermalState=$thermalState, freeStorageMb=$freeStorageMb)"
+  }
+}
 private open class CameraApiPigeonCodec : StandardMessageCodec() {
   override fun readValueOfType(type: Byte, buffer: ByteBuffer): Any? {
     return when (type) {
@@ -739,6 +792,11 @@ private open class CameraApiPigeonCodec : StandardMessageCodec() {
           EncodedFrame.fromList(it)
         }
       }
+      133.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          DeviceStatus.fromList(it)
+        }
+      }
       else -> super.readValueOfType(type, buffer)
     }
   }
@@ -758,6 +816,10 @@ private open class CameraApiPigeonCodec : StandardMessageCodec() {
       }
       is EncodedFrame -> {
         stream.write(132)
+        writeValue(stream, value.toList())
+      }
+      is DeviceStatus -> {
+        stream.write(133)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -899,6 +961,8 @@ interface CameraApi {
   fun hostTimeNs(): Long
   /** Returns the Flutter external texture ID for the aim preview, if registered. */
   fun aimTextureId(): Long?
+  /** Reads battery, charging, thermal state, and free storage on this device. */
+  suspend fun deviceStatus(): DeviceStatus
   /** Streams encoded H.264 frames with per-frame metadata. */
   fun frames(): Flow<EncodedFrame>
 
@@ -1045,6 +1109,23 @@ interface CameraApi {
               CameraApiPigeonUtils.wrapError(exception)
             }
             reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aimation_camera.CameraApi.deviceStatus$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.deviceStatus())
+              } catch (exception: Throwable) {
+                CameraApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
           }
         } else {
           channel.setMessageHandler(null)

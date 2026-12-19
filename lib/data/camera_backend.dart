@@ -44,6 +44,9 @@ abstract interface class CameraBackend {
 
   /// Native steady clock in nanoseconds.
   Future<Result<int>> hostTimeNs();
+
+  /// Reads live battery, charging, thermal state, and free storage.
+  Future<Result<DeviceStatus>> deviceStatus();
 }
 
 /// Pigeon-backed camera backend used on iOS.
@@ -132,6 +135,13 @@ final class PigeonCameraBackend implements CameraBackend {
     id: 'camera.clock',
     fix: 'Check the Pigeon camera channel registration.',
     call: _api.hostTimeNs,
+  );
+
+  @override
+  Future<Result<DeviceStatus>> deviceStatus() => _guard(
+    id: 'camera.status',
+    fix: 'Check the Pigeon camera channel registration.',
+    call: _api.deviceStatus,
   );
 
   Result<SettingsMessage> _settings(String callId, Result<String> raw) =>

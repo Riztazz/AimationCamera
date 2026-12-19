@@ -69,7 +69,12 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
         (isMobile ? PigeonCameraBackend() : FakeCameraBackend());
     _link =
         widget.linkClient ??
-        (screen == 'live' ? FakeLinkClient() : LinkRepository());
+        (screen == 'live'
+            ? FakeLinkClient()
+            : LinkRepository(
+                readDeviceStatus: _camera.deviceStatus,
+                readHostTimeNs: _camera.hostTimeNs,
+              ));
     _store = widget.pairingStore ?? SharedPrefsPairingStore();
     final probeGateway =
         widget.probeGateway ??

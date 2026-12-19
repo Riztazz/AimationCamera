@@ -62,6 +62,14 @@ final class _GoldenCameraApi extends CameraApi {
   Future<int?> aimTextureId() async => 42;
 
   @override
+  Future<DeviceStatus> deviceStatus() async => DeviceStatus(
+    batteryPercent: 73,
+    charging: true,
+    thermalState: 'fair',
+    freeStorageMb: 24680,
+  );
+
+  @override
   Stream<EncodedFrame> frames() =>
       frameStream ?? const Stream<EncodedFrame>.empty();
 }
@@ -101,6 +109,13 @@ void main() {
 
       expect((await backend.aimTextureId() as Ok<int?>).value, 42);
       expect((await backend.hostTimeNs() as Ok<int>).value, 1234567890);
+      final statusRes = await backend.deviceStatus();
+      expect(statusRes, isA<Ok<DeviceStatus>>(), reason: 'deviceStatus Ok');
+      final status = (statusRes as Ok<DeviceStatus>).value;
+      expect(status.batteryPercent, 73);
+      expect(status.charging, isTrue);
+      expect(status.thermalState, 'fair');
+      expect(status.freeStorageMb, 24680);
       await backend.start();
       await backend.stop();
       expect(api.startCalls, 1);

@@ -37,6 +37,14 @@ final class FakeCameraBackend implements CameraBackend {
 
   /// Optional gate awaited by [configure] before returning.
   Completer<void>? configureGate;
+
+  /// Synthetic device telemetry returned by [deviceStatus].
+  DeviceStatus status = DeviceStatus(
+    batteryPercent: 81,
+    charging: false,
+    thermalState: 'nominal',
+    freeStorageMb: 51234,
+  );
   CameraConfig _config = CameraConfig(
     lens: 'back-wide',
     width: 3840,
@@ -171,6 +179,9 @@ final class FakeCameraBackend implements CameraBackend {
   @override
   Future<Result<int>> hostTimeNs() async =>
       Ok<int>(_watch.elapsedMicroseconds * 1000);
+
+  @override
+  Future<Result<DeviceStatus>> deviceStatus() async => Ok<DeviceStatus>(status);
 
   /// Emits [error] on the frame stream as an `Err`, as native failures do.
   void failFrames(Object error) {

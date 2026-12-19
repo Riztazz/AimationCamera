@@ -76,9 +76,11 @@ final class LiveViewModel extends ChangeNotifier {
     final welcome = _link.lastWelcome;
     final linkError = _link.lastError;
     final disconnected = _link.lastDisconnected;
+    final status = _link.lastStatus;
     final configure = _link.lastConfigure;
     final set = _link.lastSet;
     if (welcome != null) _onLinkEvent(welcome);
+    if (status != null) _onLinkEvent(status);
     if (linkError != null) _onLinkEvent(linkError);
     if (disconnected != null) {
       _onLinkEvent(disconnected);
@@ -139,7 +141,7 @@ final class LiveViewModel extends ChangeNotifier {
   Future<void> _applyConfigure(CameraConfig config, int session) async {
     final reply = await _camera.configure(config);
     if (!_isLive(session)) return;
-    await _reportSettings(reply);
+    await _reportSettings('configure', reply);
     if (!_isLive(session)) return;
     if (reply case Err(:final message, :final fix)) {
       _setState(
@@ -164,11 +166,19 @@ final class LiveViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> _reportSettings(Result<SettingsMessage> reply) async {
+  Future<void> _reportSettings(
+    String action,
+    Result<SettingsMessage> reply,
+  ) async {
     switch (reply) {
       case Ok(:final value):
+        _link.logInfo(
+          'camera: $action ok '
+          '(${value.lens} ${value.widthPx}x${value.heightPx} at ${value.fps} fps)',
+        );
         await _link.sendSettings(value);
       case Err(:final id, :final message, :final fix):
+        _link.logWarn('camera: $action refused ($id): $message');
         await _link.sendError(id: id, message: message, fix: fix);
     }
   }
@@ -199,6 +209,7 @@ final class LiveViewModel extends ChangeNotifier {
         cameraError: (title: 'Camera stopped', message: message, fix: fix),
       ),
     );
+    _link.logWarn('camera: error ($id): $message');
     await _link.sendError(id: id, message: message, fix: fix);
   }
 

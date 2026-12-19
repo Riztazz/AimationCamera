@@ -119,3 +119,34 @@ final class LinkDisconnected extends LinkEvent {
   /// Plain reason for the disconnect.
   final String reason;
 }
+
+/// Latest device and link telemetry sampled by the link.
+final class LinkStatus extends LinkEvent {
+  /// Creates a link status event.
+  const LinkStatus({
+    required this.batteryPercent,
+    required this.charging,
+    required this.thermalState,
+    required this.freeStorageMb,
+    required this.spoolSeconds,
+    required this.isReconnecting,
+  });
+
+  /// Battery level percent (`0`..`100`), or null when unknown.
+  final int? batteryPercent;
+
+  /// Whether the device is charging or full.
+  final bool charging;
+
+  /// Thermal state label (`nominal`, `fair`, `serious`, `critical`).
+  final String thermalState;
+
+  /// Free storage in megabytes.
+  final int freeStorageMb;
+
+  /// Seconds of recorded frames waiting in the spool.
+  final double spoolSeconds;
+
+  /// Whether the link is currently reconnecting after a drop.
+  final bool isReconnecting;
+}

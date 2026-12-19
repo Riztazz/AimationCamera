@@ -254,4 +254,54 @@ void main() {
       reason: 'no attempt follows the refused one',
     );
   });
+
+  test('TakeLink forwards clock and log to PhoneLinkClient', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final spoolDir = Directory.systemTemp.createTempSync('phone_link_take_cl_');
+    addTearDown(() {
+      if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+    });
+    final synced = Completer<SyncedMessage>();
+    final logged = Completer<LogMessage>();
+    pc.onControl = (ws, msg) {
+      if (msg is SyncedMessage && !synced.isCompleted) synced.complete(msg);
+      if (msg is LogMessage && !logged.isCompleted) logged.complete(msg);
+    };
+    final clock = _FixedClock(9000000000000);
+    final phoneLog = PhoneLog(clock: clock);
+    phoneLog.info('link: phase test');
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final link = (await TakeLink.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      takes: TakeRecorder(),
+      spoolDir: spoolDir,
+      clock: clock,
+      log: phoneLog,
+    ) as Ok<TakeLink>).value;
+    addTearDown(link.close);
+
+    final ctrl = await pc.controlSocket;
+    ctrl.add(const SyncMessage(t0Ns: 12345).toJsonString());
+
+    final syncedMsg = await synced.future.timeout(const Duration(seconds: 2));
+    expect(syncedMsg.t1Ns, 9000000000000);
+    expect(syncedMsg.t2Ns, 9000000000000);
+
+    final logMsg = await logged.future.timeout(const Duration(seconds: 2));
+    expect(logMsg.tNs, 9000000000000);
+    expect(logMsg.level, LogLevel.info);
+    expect(logMsg.line, 'link: phase test');
+  });
+}
+
+final class _FixedClock implements Clock {
+  _FixedClock(this._ns);
+  final int _ns;
+  @override
+  int nowNs() => _ns;
 }

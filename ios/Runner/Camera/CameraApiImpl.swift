@@ -107,6 +107,40 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     aimTexture.textureId >= 0 ? aimTexture.textureId : nil
   }
 
+  func deviceStatus() async throws -> DeviceStatus {
+    let (batteryPercent, charging) = await MainActor.run { () -> (Int64?, Bool) in
+      let device = UIDevice.current
+      device.isBatteryMonitoringEnabled = true
+      let level = device.batteryLevel
+      let percent: Int64? =
+        level >= 0
+        ? min(Int64(100), max(Int64(0), Int64((Double(level) * 100.0).rounded())))
+        : nil
+      let state = device.batteryState
+      let isCharging = state == .charging || state == .full
+      return (percent, isCharging)
+    }
+    let thermal: String
+    switch ProcessInfo.processInfo.thermalState {
+    case .nominal: thermal = "nominal"
+    case .fair: thermal = "fair"
+    case .serious: thermal = "serious"
+    case .critical: thermal = "critical"
+    @unknown default: thermal = "nominal"
+    }
+    let docsUrl = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    let freeBytes =
+      (try? docsUrl?.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+      .volumeAvailableCapacityForImportantUsage ?? 0
+    let freeStorageMb = max(Int64(0), freeBytes / (1024 * 1024))
+    return DeviceStatus(
+      batteryPercent: batteryPercent,
+      charging: charging,
+      thermalState: thermal,
+      freeStorageMb: freeStorageMb
+    )
+  }
+
   func frames() -> AsyncThrowingStream<EncodedFrame, Error> {
     frameStream.open()
   }

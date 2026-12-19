@@ -32,6 +32,10 @@ final class FakeLinkClient implements LinkClient {
   final List<({String id, String message, String fix})> sentErrors =
       <({String id, String message, String fix})>[];
 
+  /// Each app log line written via [logInfo] or [logWarn], oldest first.
+  final List<({pl.LogLevel level, String line})> logs =
+      <({pl.LogLevel level, String line})>[];
+
   @override
   Stream<LinkEvent> get events => _events.stream;
 
@@ -49,6 +53,9 @@ final class FakeLinkClient implements LinkClient {
 
   @override
   LinkDisconnected? get lastDisconnected => _cache.lastDisconnected;
+
+  @override
+  LinkStatus? get lastStatus => _cache.lastStatus;
 
   @override
   bool get isConnected => _connected;
@@ -96,6 +103,12 @@ final class FakeLinkClient implements LinkClient {
     sentErrors.add((id: id, message: message, fix: fix));
     return const Ok<void>(null);
   }
+
+  @override
+  void logInfo(String line) => logs.add((level: pl.LogLevel.info, line: line));
+
+  @override
+  void logWarn(String line) => logs.add((level: pl.LogLevel.warn, line: line));
 
   @override
   Future<Result<void>> disconnect() async {

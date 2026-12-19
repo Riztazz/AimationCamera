@@ -2,12 +2,16 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'clock.dart';
 import 'frame_header.dart';
 import 'link.dart';
 import 'link_config.dart';
 import 'link_target.dart';
 import 'messages.dart';
+import 'phone_log.dart';
+import 'protocol.dart';
 import 'result.dart';
+import 'status_meter.dart';
 import 'take_recorder.dart';
 
 /// The phone app's link to AImation: a [PhoneLinkClient] that reconnects,
@@ -48,12 +52,22 @@ final class TakeLink {
     required TakeRecorder takes,
     required Directory spoolDir,
     ReconnectConfig reconnect = const ReconnectConfig(),
+    Clock? clock,
+    int Function()? readFreeStorageBytes,
+    PhoneLog? log,
+    StatusInputs Function()? statusInputs,
+    Duration statusInterval = statusEvery,
   }) async {
     final connected = await PhoneLinkClient.connect(
       target: target,
       hello: hello,
+      clock: clock,
       spoolDir: spoolDir,
+      readFreeStorageBytes: readFreeStorageBytes,
       reconnect: reconnect,
+      log: log,
+      statusInputs: statusInputs,
+      statusInterval: statusInterval,
     );
     return switch (connected) {
       Ok(:final value) => Ok(TakeLink._(value, takes)),

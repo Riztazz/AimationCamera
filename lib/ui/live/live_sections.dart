@@ -184,7 +184,8 @@ final class LiveStatusBox extends StatelessWidget {
             'Dropped: ${state.droppedFrames}',
           ),
           Text(
-            'Battery ${state.batteryPercent} %   '
+            'Battery ${state.batteryPercent ?? '--'} %'
+            '${state.charging ? ' (charging)' : ''}   '
             'Heat: ${state.heatState}   Wi-Fi: ${state.wifiState}',
           ),
           const Text('H.264 High, 1 key frame a second'),

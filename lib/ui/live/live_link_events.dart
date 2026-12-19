@@ -24,20 +24,39 @@ extension _LiveLinkEvents on LiveViewModel {
       case LinkSet(:final controls):
         unawaited(
           _queueCamera(
-            () async => _reportSettings(await _camera.set(controls)),
+            () async => _reportSettings('set', await _camera.set(controls)),
           ),
         );
-      case LinkRecord():
+      case LinkRecord(:final take):
+        _link.logInfo('take: record $take');
         unawaited(_askKeyFrame());
         _startRecTimer();
         _setState(_state.copyWith(isRecording: true, recordingSeconds: 0));
-      case LinkStop():
+      case LinkStop(:final take):
+        _link.logInfo('take: stop $take');
         _recTimer?.cancel();
         _setState(_state.copyWith(isRecording: false));
       case LinkCue(:final cue):
         _setState(_state.copyWith(activeCue: cue));
       case LinkError(:final message, :final fix):
         _setState(_state.copyWith(linkError: (message: message, fix: fix)));
+      case LinkStatus(
+        :final batteryPercent,
+        :final charging,
+        :final thermalState,
+        :final spoolSeconds,
+        :final isReconnecting,
+      ):
+        _setState(
+          _state.copyWith(
+            waitingSeconds: spoolSeconds,
+            batteryPercent: batteryPercent,
+            clearBattery: batteryPercent == null,
+            charging: charging,
+            heatState: thermalState,
+            wifiState: isReconnecting ? 'reconnecting' : 'good',
+          ),
+        );
       case LinkDisconnected(:final reason):
         _stopped = true;
         _session++;
@@ -45,7 +64,11 @@ extension _LiveLinkEvents on LiveViewModel {
         _stopFrames();
         unawaited(_camera.stop());
         _setState(
-          _state.copyWith(isRecording: false, disconnectedReason: reason),
+          _state.copyWith(
+            isRecording: false,
+            wifiState: 'lost',
+            disconnectedReason: reason,
+          ),
         );
     }
   }
@@ -68,6 +91,7 @@ extension _LiveLinkEvents on LiveViewModel {
       :final message,
       :final fix,
     )) {
+      _link.logWarn('camera: keyframe refused ($id): $message');
       await _link.sendError(id: id, message: message, fix: fix);
     }
   }

@@ -7,7 +7,9 @@ import 'package:phone_link/phone_link.dart' show Err, Ok, Result;
 
 import 'camera_api.g.dart';
 import 'camera_models.dart';
+import 'host_clock.dart';
 import 'link_control_map.dart';
+import 'link_status_poller.dart';
 
 export 'link_client_fake.dart';
 
@@ -37,6 +39,9 @@ abstract interface class LinkClient {
   /// Disconnect event received since connect, or null.
   LinkDisconnected? get lastDisconnected;
 
+  /// Latest status sample emitted by the link, or null.
+  LinkStatus? get lastStatus;
+
   /// Whether the WebSocket link is currently open.
   bool get isConnected;
 
@@ -65,6 +70,12 @@ abstract interface class LinkClient {
     required String fix,
   });
 
+  /// Records an info-level app log line to forward over the link.
+  void logInfo(String line);
+
+  /// Records a warning-level app log line to forward over the link.
+  void logWarn(String line);
+
   /// Closes the link cleanly.
   Future<Result<void>> disconnect();
 }
@@ -76,25 +87,47 @@ abstract interface class LinkClient {
 /// [pl.TakeRecorder] lives as long as the repository, so its seq and its
 /// ended take carry over to every new link.
 final class LinkRepository implements LinkClient {
-  /// Creates a link repository that spools recorded frames in [spoolDir], by
-  /// default `phone_link_spool` in the app's temporary folder.
-  LinkRepository({Directory? spoolDir})
-    : spoolDir =
-          spoolDir ??
-          Directory(
-            '${Directory.systemTemp.path}${Platform.pathSeparator}phone_link_spool',
-          );
+  /// Creates a link repository that spools recorded frames in [spoolDir],
+  /// aligns its clock to [readHostTimeNs], polls [readDeviceStatus] every
+  /// [statusInterval], and forwards app log lines through [log].
+  LinkRepository({
+    Directory? spoolDir,
+    Future<Result<DeviceStatus>> Function()? readDeviceStatus,
+    this._readHostTimeNs,
+    pl.PhoneLog? log,
+    Duration statusInterval = pl.statusEvery,
+    this._wsPort,
+  }) : spoolDir =
+           spoolDir ??
+           Directory(
+             '${Directory.systemTemp.path}${Platform.pathSeparator}phone_link_spool',
+           ),
+       _clock = HostClock(),
+       _poller = LinkStatusPoller(
+         readDeviceStatus: readDeviceStatus,
+         interval: statusInterval,
+       ) {
+    _log = log ?? pl.PhoneLog(clock: _clock);
+  }
 
   /// Folder of the spool files of unsaved recorded frames.
   final Directory spoolDir;
 
+  final Future<Result<int>> Function()? _readHostTimeNs;
+  final int? _wsPort;
+  final HostClock _clock;
+  late final pl.PhoneLog _log;
+  final LinkStatusPoller _poller;
   final StreamController<LinkEvent> _events =
       StreamController<LinkEvent>.broadcast();
   final LinkEventCache _cache = LinkEventCache();
+  final pl.TakeRecorder _takes = pl.TakeRecorder();
+
   pl.TakeLink? _client;
   StreamSubscription<pl.ControlMessage>? _sub;
+  StreamSubscription<pl.LinkConnectionState>? _stateSub;
   String _pcName = 'DESKTOP';
-  final pl.TakeRecorder _takes = pl.TakeRecorder();
+  bool _wasReconnecting = false;
 
   @override
   Stream<LinkEvent> get events => _events.stream;
@@ -115,6 +148,9 @@ final class LinkRepository implements LinkClient {
   LinkDisconnected? get lastDisconnected => _cache.lastDisconnected;
 
   @override
+  LinkStatus? get lastStatus => _cache.lastStatus;
+
+  @override
   bool get isConnected => _client != null;
 
   @override
@@ -127,42 +163,96 @@ final class LinkRepository implements LinkClient {
   ) async {
     await disconnect();
     _cache.clear();
-    final targetResult = pl.parseLinkAddress(pairing.address);
+    _log.info('link: connecting to ${pairing.pcName}');
+    final targetResult = _wsPort == null
+        ? pl.parseLinkAddress(pairing.address)
+        : pl.parseLinkAddress(pairing.address, wsPort: _wsPort);
     if (targetResult case final Err<pl.LinkTarget> err) {
+      _log.warn('link: bad address (${err.id}): ${err.message}');
       return err.retype();
     }
     final helloMsg = _parseHello(hello);
     if (helloMsg case final Err<pl.HelloMessage> err) {
+      _log.warn('link: bad hello (${err.id}): ${err.message}');
       return err.retype();
     }
+    if (_readHostTimeNs != null) {
+      await _clock.syncWith(_readHostTimeNs);
+    }
+    await _poller.prime();
+    final parsedHello = (helloMsg as Ok<pl.HelloMessage>).value;
     final connResult = await pl.TakeLink.connect(
       target: (targetResult as Ok<pl.LinkTarget>).value,
-      hello: (helloMsg as Ok<pl.HelloMessage>).value,
+      hello: parsedHello,
       takes: _takes,
       spoolDir: spoolDir,
+      clock: _clock,
+      readFreeStorageBytes: () => _poller.freeStorageBytes,
+      log: _log,
     );
     switch (connResult) {
       case final Err<pl.TakeLink> err:
+        _log.warn('link: connect failed (${err.id}): ${err.message}');
         return err.retype();
       case Ok(:final value):
-        _client = value;
-        _pcName = pairing.pcName;
-        _sub = value.client.incoming.listen(
-          (msg) {
-            final event = mapControlMessage(msg, pcName: _pcName);
-            if (event != null) _emit(event);
-          },
-          onDone: () {
-            _client = null;
-            _emit(
-              LinkDisconnected(
-                value.refusal?.message ?? 'Link closed by AImation.',
-              ),
-            );
-          },
-        );
+        _attachLink(value, pairing.pcName, parsedHello.expiresDays);
         return const Ok<void>(null);
     }
+  }
+
+  void _attachLink(pl.TakeLink link, String name, int? expiresDays) {
+    _client = link;
+    _pcName = name;
+    _wasReconnecting = false;
+    _log.info('link: connected to $_pcName');
+    _stateSub = link.client.connectionStates.listen(_onConnectionState);
+    _sub = link.client.incoming.listen(
+      _onIncomingMessage,
+      onDone: () {
+        _poller.stop();
+        _client = null;
+        final reason = link.refusal?.message ?? 'Link closed by AImation.';
+        _log.info('link: closed ($reason)');
+        _emit(LinkDisconnected(reason));
+      },
+    );
+    _poller.start(
+      link: link,
+      clock: _clock,
+      expiresDays: expiresDays,
+      onStatus: _emit,
+      onWarn: _log.warn,
+    );
+  }
+
+  void _onConnectionState(pl.LinkConnectionState state) {
+    switch (state) {
+      case pl.LinkConnectionState.reconnecting:
+        _wasReconnecting = true;
+        _log.warn('link: reconnecting to $_pcName');
+      case pl.LinkConnectionState.connected:
+        if (_wasReconnecting) {
+          _wasReconnecting = false;
+          _log.info('link: reconnected to $_pcName');
+        }
+      case pl.LinkConnectionState.closed:
+        _wasReconnecting = false;
+        _poller.stop();
+    }
+  }
+
+  void _onIncomingMessage(pl.ControlMessage msg) {
+    switch (msg) {
+      case pl.WelcomeMessage(:final take):
+        final suffix = take == null ? '' : ' (active take $take)';
+        _log.info('link: welcomed by $_pcName$suffix');
+      case pl.ErrorMessage(:final id, :final message):
+        _log.warn('link: PC error ($id): $message');
+      case _:
+        break;
+    }
+    final event = mapControlMessage(msg, pcName: _pcName);
+    if (event != null) _emit(event);
   }
 
   @override
@@ -184,9 +274,18 @@ final class LinkRepository implements LinkClient {
   }) async => _sendControl(pl.ErrorMessage(id: id, message: message, fix: fix));
 
   @override
+  void logInfo(String line) => _log.info(line);
+
+  @override
+  void logWarn(String line) => _log.warn(line);
+
+  @override
   Future<Result<void>> sendFrame(EncodedFrame frame) async =>
       _withClient((client) {
         final kind = pl.FrameKind.fromWire(frame.kind) ?? pl.FrameKind.delta;
+        if (kind == pl.FrameKind.key || kind == pl.FrameKind.delta) {
+          _poller.onVideoFrame();
+        }
         final header = pl.FrameHeader(
           stream: frame.stream,
           kind: kind,
@@ -217,12 +316,16 @@ final class LinkRepository implements LinkClient {
 
   @override
   Future<Result<void>> disconnect() async {
+    _poller.stop();
+    await _stateSub?.cancel();
+    _stateSub = null;
     await _sub?.cancel();
     _sub = null;
     final client = _client;
     _client = null;
     _cache.clear();
     if (client != null) {
+      _log.info('link: disconnected by user');
       await client.close();
       _emit(const LinkDisconnected('Disconnected by user.'));
     }

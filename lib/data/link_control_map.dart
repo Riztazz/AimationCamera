@@ -78,6 +78,7 @@ final class LinkEventCache {
   LinkSet? _lastSet;
   LinkError? _lastError;
   LinkDisconnected? _lastDisconnected;
+  LinkStatus? _lastStatus;
 
   /// Latest welcome received since the connection opened.
   LinkWelcome? get lastWelcome => _lastWelcome;
@@ -95,6 +96,9 @@ final class LinkEventCache {
   /// Disconnect event received since the connection opened, if any.
   LinkDisconnected? get lastDisconnected => _lastDisconnected;
 
+  /// Latest status sample emitted by the link, if any.
+  LinkStatus? get lastStatus => _lastStatus;
+
   /// Records [event] in the matching slot.
   void record(LinkEvent event) {
     switch (event) {
@@ -108,6 +112,8 @@ final class LinkEventCache {
         _lastError = event;
       case LinkDisconnected():
         _lastDisconnected = event;
+      case LinkStatus():
+        _lastStatus = event;
       case LinkRecord() || LinkStop() || LinkCue():
         break;
     }
@@ -120,5 +126,6 @@ final class LinkEventCache {
     _lastSet = null;
     _lastError = null;
     _lastDisconnected = null;
+    _lastStatus = null;
   }
 }

@@ -810,6 +810,58 @@ struct EncodedFrame: Hashable, CustomStringConvertible {
   }
 }
 
+/// Live device telemetry read from native platform APIs.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct DeviceStatus: Hashable, CustomStringConvertible {
+  var batteryPercent: Int64? = nil
+  var charging: Bool
+  var thermalState: String
+  var freeStorageMb: Int64
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> DeviceStatus? {
+    let batteryPercent: Int64? = nilOrValue(pigeonVar_list[0])
+    let charging = pigeonVar_list[1] as! Bool
+    let thermalState = pigeonVar_list[2] as! String
+    let freeStorageMb = pigeonVar_list[3] as! Int64
+
+    return DeviceStatus(
+      batteryPercent: batteryPercent,
+      charging: charging,
+      thermalState: thermalState,
+      freeStorageMb: freeStorageMb
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      batteryPercent,
+      charging,
+      thermalState,
+      freeStorageMb,
+    ]
+  }
+  static func == (lhs: DeviceStatus, rhs: DeviceStatus) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return CameraApiPigeonInternal.deepEquals(lhs.batteryPercent, rhs.batteryPercent) && CameraApiPigeonInternal.deepEquals(lhs.charging, rhs.charging) && CameraApiPigeonInternal.deepEquals(lhs.thermalState, rhs.thermalState) && CameraApiPigeonInternal.deepEquals(lhs.freeStorageMb, rhs.freeStorageMb)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("DeviceStatus")
+    CameraApiPigeonInternal.deepHash(value: batteryPercent, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: charging, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: thermalState, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: freeStorageMb, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "DeviceStatus(batteryPercent: \(String(describing: batteryPercent)), charging: \(String(describing: charging)), thermalState: \(String(describing: thermalState)), freeStorageMb: \(String(describing: freeStorageMb)))"
+  }
+}
+
 private class CameraApiPigeonCodecReader: FlutterStandardReader {
   override func readValue(ofType type: UInt8) -> Any? {
     switch type {
@@ -821,6 +873,8 @@ private class CameraApiPigeonCodecReader: FlutterStandardReader {
       return CameraControls.fromList(self.readValue() as! [Any?])
     case 132:
       return EncodedFrame.fromList(self.readValue() as! [Any?])
+    case 133:
+      return DeviceStatus.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
     }
@@ -840,6 +894,9 @@ private class CameraApiPigeonCodecWriter: FlutterStandardWriter {
       super.writeValue(value.toList())
     } else if let value = value as? EncodedFrame {
       super.writeByte(132)
+      super.writeValue(value.toList())
+    } else if let value = value as? DeviceStatus {
+      super.writeByte(133)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -984,6 +1041,8 @@ protocol CameraApi {
   func hostTimeNs() throws -> Int64
   /// Returns the Flutter external texture ID for the aim preview, if registered.
   func aimTextureId() throws -> Int64?
+  /// Reads battery, charging, thermal state, and free storage on this device.
+  func deviceStatus() async throws -> DeviceStatus
   /// Streams encoded H.264 frames with per-frame metadata.
   func frames() -> AsyncThrowingStream<EncodedFrame, Error>
 }
@@ -1120,6 +1179,22 @@ class CameraApiSetup {
       }
     } else {
       aimTextureIdChannel.setMessageHandler(nil)
+    }
+    /// Reads battery, charging, thermal state, and free storage on this device.
+    let deviceStatusChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.deviceStatus\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      deviceStatusChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.deviceStatus()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      deviceStatusChannel.setMessageHandler(nil)
     }
     /// Streams encoded H.264 frames with per-frame metadata.
     streamRegistry.setUpStreamChannel(

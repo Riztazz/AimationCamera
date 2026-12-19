@@ -22,8 +22,9 @@ final class LiveState {
     this.flashOnCues = true,
     this.waitingSeconds = 0.0,
     this.droppedFrames = 0,
-    this.batteryPercent = 81,
-    this.heatState = 'normal',
+    this.batteryPercent,
+    this.charging = false,
+    this.heatState = 'nominal',
     this.wifiState = 'good',
     this.frameCount = 0,
     this.activeCue = const CueNone(),
@@ -86,10 +87,13 @@ final class LiveState {
   /// Cumulative dropped camera frames (sequence gaps).
   final int droppedFrames;
 
-  /// Battery level percent.
-  final int batteryPercent;
+  /// Battery level percent (`0`..`100`), or null while unknown.
+  final int? batteryPercent;
 
-  /// Thermal state label (`normal`, `fair`, `serious`, `critical`).
+  /// Whether the device is plugged in and charging.
+  final bool charging;
+
+  /// Thermal state label (`nominal`, `fair`, `serious`, `critical`).
   final String heatState;
 
   /// Wi-Fi quality label (`good`, `weak`, `lost`).
@@ -138,6 +142,8 @@ final class LiveState {
     double? waitingSeconds,
     int? droppedFrames,
     int? batteryPercent,
+    bool clearBattery = false,
+    bool? charging,
     String? heatState,
     String? wifiState,
     int? frameCount,
@@ -167,7 +173,10 @@ final class LiveState {
     flashOnCues: flashOnCues ?? this.flashOnCues,
     waitingSeconds: waitingSeconds ?? this.waitingSeconds,
     droppedFrames: droppedFrames ?? this.droppedFrames,
-    batteryPercent: batteryPercent ?? this.batteryPercent,
+    batteryPercent: clearBattery
+        ? null
+        : (batteryPercent ?? this.batteryPercent),
+    charging: charging ?? this.charging,
     heatState: heatState ?? this.heatState,
     wifiState: wifiState ?? this.wifiState,
     frameCount: frameCount ?? this.frameCount,

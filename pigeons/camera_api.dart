@@ -122,6 +122,21 @@ class EncodedFrame {
   final Uint8List bytes;
 }
 
+/// Live device telemetry read from native platform APIs.
+class DeviceStatus {
+  DeviceStatus({
+    this.batteryPercent,
+    required this.charging,
+    required this.thermalState,
+    required this.freeStorageMb,
+  });
+
+  final int? batteryPercent;
+  final bool charging;
+  final String thermalState;
+  final int freeStorageMb;
+}
+
 /// Host API implemented in Swift on iOS for the C1 hardware probe.
 @HostApi()
 abstract class ProbeHostApi {
@@ -174,6 +189,10 @@ abstract class CameraApi {
 
   /// Returns the Flutter external texture ID for the aim preview, if registered.
   int? aimTextureId();
+
+  /// Reads battery, charging, thermal state, and free storage on this device.
+  @async
+  DeviceStatus deviceStatus();
 
   /// Streams encoded H.264 frames with per-frame metadata.
   Stream<EncodedFrame> frames();

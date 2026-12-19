@@ -476,4 +476,64 @@ void main() {
       reason: 'the fix is on screen',
     );
   });
+
+  testWidgets(
+    'LiveStatusBox shows battery, charging, thermal, and spool from the link',
+    (tester) async {
+      link.emit(
+        const LinkStatus(
+          batteryPercent: 64,
+          charging: true,
+          thermalState: 'serious',
+          freeStorageMb: 9000,
+          spoolSeconds: 1.5,
+          isReconnecting: false,
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LiveView(
+            viewModel: vm,
+            onOpenSettings: () {},
+            onDisconnected: () {},
+          ),
+        ),
+      );
+      expect(find.textContaining('Waiting to send: 1.5 s'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Battery 64 % (charging)   Heat: serious   Wi-Fi: good',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  test(
+    'configure, set, record, stop, and camera errors write app log lines',
+    () async {
+      link.emit(LinkConfigure(_config));
+      link.emit(LinkSet(CameraControls(shutterMode: 'auto')));
+      link.emit(const LinkRecord('take-7'));
+      link.emit(const LinkStop('take-7'));
+      await _settle();
+      camera.failFrames(_encoderFailure);
+      await _settle();
+
+      final lines = link.logs.map((e) => e.line).toList();
+      expect(lines, anyElement(contains('configure ok')));
+      expect(lines, anyElement(contains('set ok')));
+      expect(lines, anyElement(contains('take: record take-7')));
+      expect(lines, anyElement(contains('take: stop take-7')));
+      expect(
+        link.logs.any(
+          (e) =>
+              e.level == pl.LogLevel.warn &&
+              e.line.contains('camera.encoder.encode'),
+        ),
+        isTrue,
+        reason: 'camera error logs at warning level',
+      );
+    },
+  );
 }
