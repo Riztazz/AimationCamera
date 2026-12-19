@@ -88,18 +88,25 @@ extension _PhoneLinkSession on PhoneLinkClient {
   void _onSocketEnded(int gen, Completer<void> ended) {
     if (!ended.isCompleted) ended.complete();
     if (_closed || gen != _generation) return;
-    // Only a link the PC welcomed reconnects. A PC that refuses the hello
-    // sends its error and closes both sockets, and the link closes once the
-    // control socket ended, so the error reaches [incoming] first.
+    // A PC that refuses a hello sends its error and closes both sockets. The
+    // decision waits a moment for the control socket to end, so that error is
+    // read even when the media socket ends first.
+    unawaited(
+      _controlEnded.future
+          .timeout(refusalReadWait, onTimeout: () {})
+          .then((_) => _afterSocketEnded(gen)),
+    );
+  }
+
+  /// Reconnects a link the PC welcomed whose current attempt it did not
+  /// refuse; closes any other, the refusal already on [incoming].
+  void _afterSocketEnded(int gen) {
+    if (_closed || gen != _generation) return;
     final reconnect = _reconnect;
-    if (reconnect != null && _welcomed) {
+    if (reconnect != null && _welcomed && _refusal == null) {
       _beginReconnect(reconnect);
     } else {
-      unawaited(
-        _controlEnded.future
-            .timeout(_closeTimeout, onTimeout: () {})
-            .then((_) => close()),
-      );
+      unawaited(close());
     }
   }
 
@@ -122,6 +129,8 @@ extension _PhoneLinkSession on PhoneLinkClient {
       initialPause: initialPause,
       onAttemptOpened: (sockets) {
         if (_closed || gen != _generation) return false;
+        _attemptWelcomed = false;
+        _refusal = null;
         try {
           sockets.control.add(_hello.toJsonString());
         } on Object {
@@ -215,8 +224,11 @@ extension _PhoneLinkSession on PhoneLinkClient {
         }
       case WelcomeMessage(:final ackSeq, :final take):
         _welcomed = true;
+        _attemptWelcomed = true;
         if (take != null) _outbox.spool?.startTake(take);
         _startWelcomeDrain(gen, ackSeq);
+      case final ErrorMessage error when !_attemptWelcomed:
+        _refusal = error;
       case _:
         break;
     }

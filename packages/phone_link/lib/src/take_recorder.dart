@@ -6,9 +6,10 @@ import 'protocol.dart';
 import 'result.dart';
 
 /// How far past a welcome's `ackSeq` a recorder resumes a take it does not
-/// hold, such as after the app restarted mid-take. The PC's `ackSeq` trails
-/// the last seq it accepted by up to about 15 frames, and it drops every seq
-/// at or below that one, so a resume at `ackSeq + 1` would lose the parameter
+/// hold, such as after the app restarted mid-take. The PC's `ackSeq` is the
+/// last seq its take sink wrote, which trails the last seq it accepted by the
+/// sink's queue (at most 256 frames) plus one 250 ms flush window, and it
+/// drops every seq at or below the accepted one, so a resume at `ackSeq + 1` would lose the parameter
 /// sets and key frame that restart the picture. The PC takes a seq gap in a
 /// take without a refusal.
 const int resumeSeqMargin = 1024;

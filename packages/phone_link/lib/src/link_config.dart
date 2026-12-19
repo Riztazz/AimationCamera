@@ -48,6 +48,11 @@ enum LinkConnectionState {
   closed,
 }
 
+/// How long a link whose socket ended waits for its control socket to end
+/// too, so an error the PC sent before closing is read before the link
+/// decides to reconnect or close.
+const Duration refusalReadWait = Duration(milliseconds: 250);
+
 /// Retry cadence and timeout for automatic link reconnect after a socket drop.
 final class ReconnectConfig {
   /// Delay between consecutive reconnect attempts (default 1 s).

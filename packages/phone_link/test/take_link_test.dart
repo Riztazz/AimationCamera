@@ -185,4 +185,73 @@ void main() {
       reason: 'a refused hello is never sent again',
     );
   });
+
+  test('a welcomed link whose reconnect attempt the PC refuses closes with that refusal and tries no more', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final spoolDir = Directory.systemTemp.createTempSync('phone_link_take_rr_');
+    addTearDown(() {
+      if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+    });
+    pc.onControl = (ws, msg) {
+      if (msg is! HelloMessage) return;
+      if (pc.controlConnections == 1) {
+        ws.add(
+          const WelcomeMessage(
+            protocol: 1,
+            shared: 'a1b2c3d',
+            ackSeq: 0,
+            take: null,
+          ).toJsonString(),
+        );
+      } else {
+        ws.add(
+          const ErrorMessage(
+            id: 'camera.page.busy',
+            message: 'The browser page holds the camera.',
+            fix: 'Close the phone page.',
+          ).toJsonString(),
+        );
+        unawaited(pc.closeClients());
+      }
+    };
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final link = (await TakeLink.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      takes: TakeRecorder(),
+      spoolDir: spoolDir,
+      reconnect: const ReconnectConfig(
+        retryEvery: Duration(milliseconds: 50),
+        retryFor: Duration(seconds: 5),
+      ),
+    ) as Ok<TakeLink>).value;
+    addTearDown(link.close);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(
+      link.refusal,
+      isNull,
+      reason: 'a welcomed attempt carries no refusal',
+    );
+
+    await pc.dropMediaSocket();
+    await link.client.done.timeout(
+      const Duration(seconds: 3),
+      onTimeout: () => fail('a refused reconnect closes the link'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(
+      link.refusal?.id,
+      'camera.page.busy',
+      reason: 'the refusal of the reconnect attempt is kept',
+    );
+    expect(
+      pc.controlConnections,
+      2,
+      reason: 'no attempt follows the refused one',
+    );
+  });
 }

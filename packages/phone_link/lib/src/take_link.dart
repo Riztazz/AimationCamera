@@ -22,27 +22,16 @@ final class TakeLink {
 
   final TakeRecorder _takes;
   late final StreamSubscription<ControlMessage> _sub;
-  bool _welcomed = false;
-  ErrorMessage? _refusal;
 
   TakeLink._(this.client, this._takes) {
     _sub = client.incoming.listen(_onMessage);
   }
 
-  /// The error the PC sent before it welcomed this phone, which closes the
-  /// link: the browser page holds the camera, another phone is linked, or the
-  /// protocol differs. Null once the PC welcomed the phone.
-  ErrorMessage? get refusal => _welcomed ? null : _refusal;
+  /// The error that refused the link's last connection attempt, which closed
+  /// it, or null.
+  ErrorMessage? get refusal => client.refusal;
 
   void _onMessage(ControlMessage message) {
-    switch (message) {
-      case WelcomeMessage():
-        _welcomed = true;
-      case final ErrorMessage error when !_welcomed:
-        _refusal = error;
-      case _:
-        break;
-    }
     _takes.onMessage(
       message,
       sendMedia: client.sendMediaFrame,

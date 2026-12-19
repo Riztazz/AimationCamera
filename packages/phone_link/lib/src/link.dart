@@ -47,6 +47,8 @@ final class PhoneLinkClient {
   Timer? _statusTimer;
   bool _closed = false;
   bool _welcomed = false;
+  bool _attemptWelcomed = false;
+  ErrorMessage? _refusal;
   Future<void>? _closeFuture;
 
   PhoneLinkClient._({
@@ -141,6 +143,11 @@ final class PhoneLinkClient {
 
   /// Completes when the link permanently closes.
   Future<void> get done => _done.future;
+
+  /// The error the PC sent in answer to this connection attempt's hello,
+  /// before welcoming it: the browser page holds the camera, another phone is
+  /// linked, or the protocol differs. A refused attempt closes the link.
+  ErrorMessage? get refusal => _refusal;
 
   /// Whether this link is permanently closed.
   bool get isClosed => _closed;
