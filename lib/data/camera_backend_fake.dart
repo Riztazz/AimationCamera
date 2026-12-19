@@ -30,6 +30,9 @@ final class FakeCameraBackend implements CameraBackend {
 
   /// Optional failure returned by [configure] in tests.
   Result<pl.SettingsMessage>? configureError;
+
+  /// Optional gate awaited by [configure] before returning.
+  Completer<void>? configureGate;
   CameraConfig _config = CameraConfig(
     lens: 'back-wide',
     width: 3840,
@@ -118,6 +121,8 @@ final class FakeCameraBackend implements CameraBackend {
   @override
   Future<Result<pl.SettingsMessage>> configure(CameraConfig config) async {
     configureCalls++;
+    final gate = configureGate;
+    if (gate != null) await gate.future;
     final err = configureError;
     if (err != null) return err;
     _config = config;

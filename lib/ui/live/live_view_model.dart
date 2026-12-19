@@ -32,17 +32,24 @@ final class LiveViewModel extends ChangeNotifier {
   StreamSubscription<LinkEvent>? _linkSub;
   Timer? _recTimer;
   int? _lastFrameIndex;
+  int _session = 0;
+  bool _stopped = true;
   bool _disposed = false;
 
   /// Current immutable screen state.
   LiveState get state => _state;
 
+  bool _isLive(int session) => !_disposed && !_stopped && _session == session;
+
   /// Starts camera capture, listens to link events, and applies any session
   /// events that arrived before the Live screen subscribed.
   Future<void> start() async {
+    final session = ++_session;
+    _stopped = false;
     final prefs = await _store.loadPrefs();
+    if (!_isLive(session)) return;
     final texResult = await _camera.aimTextureId();
-    if (_disposed) return;
+    if (!_isLive(session)) return;
     final texId = switch (texResult) {
       Ok(:final value) => value,
       Err() => null,
@@ -81,10 +88,10 @@ final class LiveViewModel extends ChangeNotifier {
           fps: configure.config.fps,
         ),
       );
-      await _applyConfigure(configure.config);
+      await _applyConfigure(configure.config, session);
       return;
     }
-    await _startCapture();
+    await _startCapture(session);
   }
 
   /// Refreshes local display switches after returning from Settings.
@@ -103,15 +110,23 @@ final class LiveViewModel extends ChangeNotifier {
 
   /// Stops capture, unsubscribes from link events, and closes the link.
   Future<void> disconnect() async {
+    _stopped = true;
+    _session++;
     _recTimer?.cancel();
     _stopFrames();
     _stopLink();
+    _setState(
+      _state.copyWith(
+        isRecording: false,
+        disconnectedReason: 'Disconnected by user.',
+      ),
+    );
     await _camera.stop();
     await _link.disconnect();
   }
 
   void _onLinkEvent(LinkEvent event) {
-    if (_disposed) return;
+    if (_disposed || _stopped) return;
     switch (event) {
       case LinkWelcome(:final pcName, :final activeTake):
         _setState(
@@ -125,7 +140,7 @@ final class LiveViewModel extends ChangeNotifier {
             fps: config.fps,
           ),
         );
-        unawaited(_applyConfigure(config));
+        unawaited(_applyConfigure(config, _session));
       case LinkSet(:final controls):
         unawaited(_camera.set(controls).then(_reportSettings));
       case LinkRecord():
@@ -139,6 +154,8 @@ final class LiveViewModel extends ChangeNotifier {
       case LinkError(:final message, :final fix):
         _setState(_state.copyWith(linkError: (message: message, fix: fix)));
       case LinkDisconnected(:final reason):
+        _stopped = true;
+        _session++;
         _recTimer?.cancel();
         _stopFrames();
         unawaited(_camera.stop());
@@ -149,28 +166,32 @@ final class LiveViewModel extends ChangeNotifier {
   }
 
   /// Applies [config], sends the reply to AImation, shows any refusal on Live,
-  /// and starts capture when frames are stopped and the link is still open.
-  Future<void> _applyConfigure(CameraConfig config) async {
+  /// and starts capture when frames are stopped and the session is still live.
+  Future<void> _applyConfigure(CameraConfig config, int session) async {
     final reply = await _camera.configure(config);
-    if (_disposed) return;
+    if (!_isLive(session)) return;
     await _reportSettings(reply);
-    if (_disposed) return;
+    if (!_isLive(session)) return;
     if (reply case Err(:final message, :final fix)) {
-      _setState(_state.copyWith(cameraError: (message: message, fix: fix)));
+      _setState(
+        _state.copyWith(
+          cameraError: (title: 'Mode refused', message: message, fix: fix),
+        ),
+      );
     } else if (_state.cameraError != null) {
       _setState(_state.copyWith(clearCameraError: true));
     }
-    if (_frameSub == null && _state.disconnectedReason == null) {
-      await _startCapture();
+    if (_frameSub == null) {
+      await _startCapture(session);
     }
   }
 
-  Future<void> _startCapture() async {
-    _frameSub = _camera.frames.listen(_onFrameResult);
+  Future<void> _startCapture(int session) async {
+    _frameSub = _camera.frames.listen((r) => _onFrameResult(r, session));
     final started = await _camera.start();
-    if (_disposed) return;
+    if (!_isLive(session)) return;
     if (started case Err(:final id, :final message, :final fix)) {
-      await _onFrameError(id: id, message: message, fix: fix);
+      await _onFrameError(id: id, message: message, fix: fix, session: session);
     }
   }
 
@@ -183,13 +204,15 @@ final class LiveViewModel extends ChangeNotifier {
     }
   }
 
-  void _onFrameResult(Result<EncodedFrame> result) {
-    if (_disposed) return;
+  void _onFrameResult(Result<EncodedFrame> result, int session) {
+    if (!_isLive(session)) return;
     switch (result) {
       case Ok(:final value):
         _onFrame(value);
       case Err(:final id, :final message, :final fix):
-        unawaited(_onFrameError(id: id, message: message, fix: fix));
+        unawaited(
+          _onFrameError(id: id, message: message, fix: fix, session: session),
+        );
     }
   }
 
@@ -197,11 +220,16 @@ final class LiveViewModel extends ChangeNotifier {
     required String id,
     required String message,
     required String fix,
+    required int session,
   }) async {
     _stopFrames();
     await _camera.stop();
-    if (_disposed) return;
-    _setState(_state.copyWith(cameraError: (message: message, fix: fix)));
+    if (!_isLive(session)) return;
+    _setState(
+      _state.copyWith(
+        cameraError: (title: 'Camera stopped', message: message, fix: fix),
+      ),
+    );
     await _link.sendError(id: id, message: message, fix: fix);
   }
 
@@ -243,6 +271,8 @@ final class LiveViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _stopped = true;
+    _session++;
     _recTimer?.cancel();
     _stopFrames();
     _stopLink();

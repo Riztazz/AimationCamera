@@ -118,7 +118,7 @@ final class LiveView extends StatelessWidget {
       if (state.cameraError case final error?) ...<Widget>[
         LiveErrorBanner(
           key: const Key('live.cameraError'),
-          title: 'Camera stopped',
+          title: error.title,
           message: error.message,
           fix: error.fix,
         ),

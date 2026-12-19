@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/camera_backend.dart';
 import 'package:aimation_camera/data/camera_models.dart';
@@ -80,6 +82,7 @@ void main() {
     await _settle();
     expect(camera.isRunning, isFalse, reason: 'frame error stops the camera');
     expect(vm.state.cameraError, (
+      title: 'Camera stopped',
       message: 'VideoToolbox refused frame 12 with status -12902.',
       fix: cameraFrameErrorFix,
     ), reason: 'the Live screen shows the failure and its fix');
@@ -118,6 +121,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 25));
 
       expect(localVm.state.cameraError, (
+        title: 'Mode refused',
         message: 'VideoToolbox refused 3840x2160 at 60 fps.',
         fix: cameraFrameErrorFix,
       ), reason: 'Live shows the refused configure error and fix');
@@ -140,6 +144,96 @@ void main() {
       await localLink.dispose();
     },
   );
+
+  test(
+    'a configure that finishes after disconnect starts no capture',
+    () async {
+      final localCamera = FakeCameraBackend(
+        frameInterval: const Duration(milliseconds: 5),
+      );
+      final gate = Completer<void>();
+      localCamera.configureGate = gate;
+      final localLink = FakeLinkClient();
+      final localStore = MemoryPairingStore();
+      final pairVm = PairViewModel(
+        camera: localCamera,
+        link: localLink,
+        store: localStore,
+      );
+      expect(await pairVm.pairWithUrl(_validQr), isTrue);
+      localLink.emit(LinkConfigure(_config));
+
+      final localVm = LiveViewModel(
+        camera: localCamera,
+        link: localLink,
+        store: localStore,
+      );
+      final startFuture = localVm.start();
+      await _settle();
+      expect(localCamera.configureCalls, 1);
+
+      await localVm.disconnect();
+      gate.complete();
+      await startFuture;
+      await _settle();
+
+      expect(
+        localCamera.isRunning,
+        isFalse,
+        reason: 'disconnect cancels a pending configure before capture starts',
+      );
+      expect(localLink.sentSettings, isEmpty);
+      expect(localVm.state.frameCount, 0);
+
+      pairVm.dispose();
+      localVm.dispose();
+      await localCamera.dispose();
+      await localLink.dispose();
+    },
+  );
+
+  testWidgets('LiveView titles a refused configure Mode refused', (
+    tester,
+  ) async {
+    final localCamera = FakeCameraBackend(
+      frameInterval: const Duration(hours: 1),
+    );
+    localCamera.configureError = const pl.Err<pl.SettingsMessage>(
+      id: 'camera.encoder.create',
+      message: 'VideoToolbox refused 3840x2160 at 60 fps.',
+      fix: cameraFrameErrorFix,
+    );
+    final localLink = FakeLinkClient();
+    final localVm = LiveViewModel(
+      camera: localCamera,
+      link: localLink,
+      store: MemoryPairingStore(),
+    );
+    await tester.runAsync(() async {
+      await localVm.start();
+      localLink.emit(LinkConfigure(_config));
+      await _settle();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LiveView(
+          viewModel: localVm,
+          onOpenSettings: () {},
+          onDisconnected: () {},
+        ),
+      ),
+    );
+    expect(find.text('Mode refused'), findsOneWidget);
+    expect(find.text('Camera stopped'), findsNothing);
+    expect(
+      find.text('VideoToolbox refused 3840x2160 at 60 fps.'),
+      findsOneWidget,
+    );
+
+    localVm.dispose();
+    await localCamera.dispose();
+    await localLink.dispose();
+  });
 
   test('disconnect then reconnect configures the camera only once', () async {
     final localCamera = FakeCameraBackend(

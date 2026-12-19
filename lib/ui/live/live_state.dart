@@ -107,8 +107,8 @@ final class LiveState {
   /// The refusal or error reported by AImation on `/control`, or null.
   final ({String message, String fix})? linkError;
 
-  /// The camera failure that stopped streaming, with its fix, or null.
-  final ({String message, String fix})? cameraError;
+  /// The camera error banner shown on Live (stopped camera or refused mode).
+  final ({String title, String message, String fix})? cameraError;
 
   /// Formats [recordingSeconds] as `m:ss`.
   String get formattedRecordingTime {
@@ -146,7 +146,7 @@ final class LiveState {
     bool clearDisconnect = false,
     ({String message, String fix})? linkError,
     bool clearLinkError = false,
-    ({String message, String fix})? cameraError,
+    ({String title, String message, String fix})? cameraError,
     bool clearCameraError = false,
   }) => LiveState(
     pcName: pcName ?? this.pcName,
