@@ -61,3 +61,79 @@ enum SettingsReport {
     ]
   }
 }
+
+/// Holds one pending settings reply until the capture device's live frames
+/// reflect the applied control change, or a frame/time cap fires. Touched only
+/// on the capture session's serial sample queue.
+final class SettingsWaiter {
+  let refused: [[String: Any]]
+  let asked: CameraControls?
+  let minFrames: Int
+  let maxFrames: Int
+  private var seenFrames = 0
+  var timeout: DispatchWorkItem?
+  private var completion: (([[String: Any]]) -> Void)?
+
+  init(
+    refused: [[String: Any]],
+    asked: CameraControls?,
+    minFrames: Int,
+    maxFrames: Int,
+    completion: @escaping ([[String: Any]]) -> Void
+  ) {
+    self.refused = refused
+    self.asked = asked
+    self.minFrames = minFrames
+    self.maxFrames = maxFrames
+    self.completion = completion
+  }
+
+  /// Advances one live frame and returns true once the device state has settled
+  /// or the frame budget is reached.
+  func onFrame(device: AVCaptureDevice?, state: ControlState) -> Bool {
+    seenFrames += 1
+    if seenFrames < minFrames { return false }
+    if seenFrames >= maxFrames { return true }
+    guard let dev = device else { return true }
+
+    let exposureAsked = asked == nil || asked?.shutterMode != nil || asked?.isoMode != nil
+    if exposureAsked {
+      let nowS = CMTimeGetSeconds(dev.exposureDuration)
+      if state.shutterMode == "cap", let cap = state.capS, nowS.isFinite, nowS > cap * 1.1 {
+        return false
+      }
+      if state.shutterMode == "fixed", let fixed = state.fixedS, nowS.isFinite {
+        if abs(nowS - fixed) > max(fixed * 0.1, 0.0001) { return false }
+        if let iso = state.isoValue, abs(Double(dev.iso) - Double(iso)) > max(Double(iso) * 0.1, 2.0) {
+          return false
+        }
+      }
+      if state.shutterMode == "auto", dev.isAdjustingExposure {
+        return false
+      }
+    }
+
+    if asked?.focusMode != nil {
+      if state.focusMode == "position", let pos = state.focusPosition {
+        if abs(Double(dev.lensPosition) - pos) > 0.02 { return false }
+      } else if dev.isAdjustingFocus {
+        return false
+      }
+    }
+
+    if let wantTorch = asked?.torch, (dev.torchMode == .on) != wantTorch {
+      return false
+    }
+
+    return true
+  }
+
+  /// Completes this waiter once and cancels its fallback timer.
+  func finish() {
+    timeout?.cancel()
+    timeout = nil
+    guard let done = completion else { return }
+    completion = nil
+    done(refused)
+  }
+}

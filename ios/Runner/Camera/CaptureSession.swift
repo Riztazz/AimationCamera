@@ -9,6 +9,7 @@ import Foundation
 final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   private let session = AVCaptureSession()
   private let videoOutput = AVCaptureVideoDataOutput()
+  private let sampleQueue: DispatchQueue
   private let aimTexture: AimTexture
   private let sensors: MotionSensors
   private let encoder: VideoEncoder
@@ -18,11 +19,13 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   private var controls = ControlState()
   private var sink: FrameSink?
   private var frameIndex: Int64 = 0
+  private var pendingSettings: SettingsWaiter?
 
   /// Camera frames AVFoundation dropped since start.
   private(set) var cameraDrops = 0
 
   init(sampleQueue: DispatchQueue, aimTexture: AimTexture, sensors: MotionSensors, encoder: VideoEncoder) {
+    self.sampleQueue = sampleQueue
     self.aimTexture = aimTexture
     self.sensors = sensors
     self.encoder = encoder
@@ -40,17 +43,22 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   /// Opens the lens and the mode [config] names, then the encoder at the size
   /// and rate the device delivers, which a refused mode leaves as they were.
   /// The live controls are applied again, since a new format resets them.
-  func configure(config: CameraConfig) throws -> [String: Any] {
+  /// Answers through [completion] once the device reflects the new settings.
+  func configure(config: CameraConfig, completion: @escaping ([String: Any]) -> Void) throws {
+    finishPendingSettings()
     guard let picked = CaptureFormat.backLens(id: config.lens) else {
-      return settings([
-        ControlApply.refusal("lens", config.lens, "This phone has no physical back lens '\(config.lens)'.")
-      ])
+      completion(
+        settings([
+          ControlApply.refusal("lens", config.lens, "This phone has no physical back lens '\(config.lens)'.")
+        ]))
+      return
     }
     let input: AVCaptureDeviceInput
     do {
       input = try AVCaptureDeviceInput(device: picked)
     } catch {
-      return settings([ControlApply.refusal("lens", config.lens, error.localizedDescription)])
+      completion(settings([ControlApply.refusal("lens", config.lens, error.localizedDescription)]))
+      return
     }
 
     session.beginConfiguration()
@@ -60,9 +68,11 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     guard session.canAddInput(input) else {
       session.commitConfiguration()
       device = nil
-      return settings([
-        ControlApply.refusal("lens", config.lens, "The camera session takes no input from this lens.")
-      ])
+      completion(
+        settings([
+          ControlApply.refusal("lens", config.lens, "The camera session takes no input from this lens.")
+        ]))
+      return
     }
     session.addInput(input)
     if !session.outputs.contains(videoOutput), session.canAddOutput(videoOutput) {
@@ -96,12 +106,15 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
         mbps: stream.mbps,
         keyIntervalS: stream.keyIntervalS
       ))
-    return settings(refused)
+    deliverSettings(refused: refused, asked: nil, completion: completion)
   }
 
-  /// Applies live controls and answers the settings the device uses.
-  func applyControls(controls asked: CameraControls) -> [String: Any] {
-    settings(lockAndApply(asked))
+  /// Applies live controls and answers through [completion] once the device
+  /// reflects the change.
+  func applyControls(controls asked: CameraControls, completion: @escaping ([String: Any]) -> Void) {
+    finishPendingSettings()
+    let refused = lockAndApply(asked)
+    deliverSettings(refused: refused, asked: asked, completion: completion)
   }
 
   /// Starts the frames to [sink]. An encoder that stop closed opens again from
@@ -121,6 +134,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
 
   /// Stops the camera, the encoder and the sensors. The encoder keeps its config.
   func stop() {
+    finishPendingSettings()
     if session.isRunning { session.stopRunning() }
     encoder.stop()
     sensors.stop()
@@ -134,6 +148,10 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   ) {
     guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
     aimTexture.update(pixelBuffer)
+    if let waiter = pendingSettings, waiter.onFrame(device: device, state: controls) {
+      pendingSettings = nil
+      waiter.finish()
+    }
     guard let sink else { return }
     let meta = FrameMeta.read(
       sampleBuffer: sampleBuffer,
@@ -200,6 +218,50 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     }
     defer { dev.unlockForConfiguration() }
     return ControlApply.apply(asked, to: dev, state: &controls)
+  }
+
+  private func deliverSettings(
+    refused: [[String: Any]],
+    asked: CameraControls?,
+    completion: @escaping ([String: Any]) -> Void
+  ) {
+    guard session.isRunning, device != nil else {
+      completion(settings(refused))
+      return
+    }
+    let needsExposureOrFocus =
+      asked == nil || asked?.shutterMode != nil || asked?.isoMode != nil || asked?.focusMode != nil
+    let waiter = SettingsWaiter(
+      refused: refused,
+      asked: asked,
+      minFrames: needsExposureOrFocus ? 2 : 1,
+      maxFrames: 10
+    ) { [weak self] keptRefused in
+      guard let self else {
+        completion(SettingsReport.build(
+          stream: ActiveStream(lens: "", width: 0, height: 0, fps: 0, mbps: 0, keyIntervalS: 1),
+          device: nil,
+          state: ControlState(),
+          refused: keptRefused
+        ))
+        return
+      }
+      completion(self.settings(keptRefused))
+    }
+    let timer = DispatchWorkItem { [weak self, weak waiter] in
+      guard let self, let waiter, self.pendingSettings === waiter else { return }
+      self.pendingSettings = nil
+      waiter.finish()
+    }
+    waiter.timeout = timer
+    pendingSettings = waiter
+    sampleQueue.asyncAfter(deadline: .now() + 0.3, execute: timer)
+  }
+
+  private func finishPendingSettings() {
+    guard let waiter = pendingSettings else { return }
+    pendingSettings = nil
+    waiter.finish()
   }
 
   private func settings(_ refused: [[String: Any]]) -> [String: Any] {

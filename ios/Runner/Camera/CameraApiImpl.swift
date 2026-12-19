@@ -58,7 +58,13 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   func configure(config: CameraConfig) async throws -> String {
     try await withCheckedThrowingContinuation { cont in
       queue.async {
-        cont.resume(with: Result { Self.encodeJson(try self.capture.configure(config: config)) })
+        do {
+          try self.capture.configure(config: config) { report in
+            cont.resume(returning: Self.encodeJson(report))
+          }
+        } catch {
+          cont.resume(throwing: error)
+        }
       }
     }
   }
@@ -66,7 +72,9 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   func set(controls: CameraControls) async throws -> String {
     await withCheckedContinuation { cont in
       queue.async {
-        cont.resume(returning: Self.encodeJson(self.capture.applyControls(controls: controls)))
+        self.capture.applyControls(controls: controls) { report in
+          cont.resume(returning: Self.encodeJson(report))
+        }
       }
     }
   }

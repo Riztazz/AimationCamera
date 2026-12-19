@@ -157,6 +157,12 @@ final class LiveViewModel extends ChangeNotifier {
     }
   }
 
+  Future<void> _applySet(CameraControls controls, int session) async {
+    final reply = await _camera.set(controls);
+    if (!_isLive(session)) return;
+    await _reportSettings('set', reply);
+  }
+
   Future<void> _startCapture(int session) async {
     _frameSub = _camera.frames.listen((r) => _onFrameResult(r, session));
     final started = await _camera.start();
@@ -172,9 +178,13 @@ final class LiveViewModel extends ChangeNotifier {
   ) async {
     switch (reply) {
       case Ok(:final value):
+        final nowText = value.shutter.nowS == null
+            ? ''
+            : ' now=${value.shutter.nowS!.toStringAsFixed(4)}s';
         _link.logInfo(
           'camera: $action ok '
-          '(${value.lens} ${value.widthPx}x${value.heightPx} at ${value.fps} fps)',
+          '(${value.lens} ${value.widthPx}x${value.heightPx} at ${value.fps} fps'
+          ', torch=${value.torch ? 'on' : 'off'}$nowText)',
         );
         for (final refused in value.refused) {
           _link.logWarn(

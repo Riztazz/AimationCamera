@@ -22,11 +22,8 @@ extension _LiveLinkEvents on LiveViewModel {
         final session = _session;
         unawaited(_queueCamera(() => _applyConfigure(config, session)));
       case LinkSet(:final controls):
-        unawaited(
-          _queueCamera(
-            () async => _reportSettings('set', await _camera.set(controls)),
-          ),
-        );
+        final session = _session;
+        unawaited(_queueCamera(() => _applySet(controls, session)));
       case LinkRecord(:final take):
         _link.logInfo('take: record $take');
         unawaited(_askKeyFrame());

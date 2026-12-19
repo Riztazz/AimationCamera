@@ -4,6 +4,7 @@ import Foundation
 
 /// The control modes AImation asked for and the phone took, which the settings reply reports.
 struct ControlState {
+  var zoom: Double?
   var focusMode = "auto"
   var focusPosition: Double?
   var shutterMode = "auto"
@@ -12,10 +13,12 @@ struct ControlState {
   var isoMode = "auto"
   var isoValue: Int64?
   var whiteBalanceMode = "auto"
+  var torch = false
 
   /// The controls that bring a newly configured device back to this state.
   var asControls: CameraControls {
     CameraControls(
+      zoom: zoom,
       focusMode: focusMode,
       focusPosition: focusPosition,
       shutterMode: shutterMode,
@@ -23,7 +26,8 @@ struct ControlState {
       shutterFixedS: fixedS,
       isoMode: isoMode,
       isoValue: isoValue,
-      whiteBalanceMode: whiteBalanceMode
+      whiteBalanceMode: whiteBalanceMode,
+      torch: torch
     )
   }
 }
@@ -47,21 +51,27 @@ enum ControlApply {
     state: inout ControlState
   ) -> [[String: Any]] {
     var refused: [[String: Any]] = []
-    if let zoom = c.zoom { applyZoom(zoom, dev, &refused) }
+    if let zoom = c.zoom { applyZoom(zoom, dev, &state, &refused) }
     if let mode = c.focusMode { applyFocus(mode, c.focusPosition, dev, &state, &refused) }
     if c.shutterMode != nil || c.isoMode != nil { applyExposure(c, dev, &state, &refused) }
     if let mode = c.whiteBalanceMode { applyWhiteBalance(mode, dev, &state, &refused) }
-    if let torch = c.torch { applyTorch(torch, dev, &refused) }
+    if let torch = c.torch { applyTorch(torch, dev, &state, &refused) }
     return refused
   }
 
-  private static func applyZoom(_ zoom: Double, _ dev: AVCaptureDevice, _ refused: inout [[String: Any]]) {
+  private static func applyZoom(
+    _ zoom: Double,
+    _ dev: AVCaptureDevice,
+    _ state: inout ControlState,
+    _ refused: inout [[String: Any]]
+  ) {
     let maxZoom = Double(dev.activeFormat.videoMaxZoomFactor)
     guard zoom >= 1, zoom <= maxZoom else {
       refused.append(refusal("zoom", zoom, "This mode zooms from 1 to \(short(maxZoom))."))
       return
     }
     dev.videoZoomFactor = CGFloat(zoom)
+    state.zoom = zoom
   }
 
   private static func applyFocus(
@@ -203,9 +213,15 @@ enum ControlApply {
     state.whiteBalanceMode = mode
   }
 
-  private static func applyTorch(_ on: Bool, _ dev: AVCaptureDevice, _ refused: inout [[String: Any]]) {
+  private static func applyTorch(
+    _ on: Bool,
+    _ dev: AVCaptureDevice,
+    _ state: inout ControlState,
+    _ refused: inout [[String: Any]]
+  ) {
     guard on else {
       if dev.hasTorch { dev.torchMode = .off }
+      state.torch = false
       return
     }
     guard dev.hasTorch, dev.isTorchModeSupported(.on), dev.isTorchAvailable else {
@@ -213,6 +229,7 @@ enum ControlApply {
       return
     }
     dev.torchMode = .on
+    state.torch = true
   }
 
   private static func inRange(_ duration: CMTime, _ format: AVCaptureDevice.Format) -> Bool {

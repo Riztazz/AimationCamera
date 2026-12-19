@@ -570,4 +570,154 @@ void main() {
       );
     },
   );
+
+  test('a set stays pending until the camera applies it, then answers in order with the applied values, and drops after disconnect', () async {
+    final gated = _GatedSetCamera();
+    final localLink = FakeLinkClient();
+    final localVm = LiveViewModel(
+      camera: gated,
+      link: localLink,
+      store: MemoryPairingStore(),
+    );
+    await localVm.start();
+
+    // Ask 1: turn torch on and cap shutter at 1/250 s.
+    final gate1 = Completer<void>();
+    gated.nextGate = gate1;
+    localLink.emit(
+      LinkSet(
+        CameraControls(shutterMode: 'cap', shutterCapS: 0.004, torch: true),
+      ),
+    );
+    await _settle();
+    expect(
+      localLink.sentSettings,
+      isEmpty,
+      reason: 'no settings reply leaves the phone while set 1 is pending',
+    );
+
+    // Ask 2 arrives while Ask 1 is still pending: it queues behind Ask 1.
+    final gate2 = Completer<void>();
+    gated.nextGate = gate2;
+    localLink.emit(LinkSet(CameraControls(torch: false)));
+    await _settle();
+    expect(
+      gated.setCount,
+      1,
+      reason: 'set 2 waits in the camera queue until set 1 finishes',
+    );
+    expect(localLink.sentSettings, isEmpty);
+
+    // Answer 1 lands with the applied torch and settled shutter.now_s.
+    gate1.complete();
+    await _settle();
+    expect(localLink.sentSettings, hasLength(1));
+    expect(localLink.sentSettings[0].torch, isTrue);
+    expect(localLink.sentSettings[0].shutter.nowS, closeTo(0.004, 0.0004));
+    expect(gated.setCount, 2, reason: 'set 2 starts once set 1 answered');
+
+    // Answer 2 lands with torch off.
+    gate2.complete();
+    await _settle();
+    expect(localLink.sentSettings, hasLength(2));
+    expect(localLink.sentSettings[1].torch, isFalse);
+
+    // Ask 3: a set that finishes after disconnect must not send stale settings.
+    final gate3 = Completer<void>();
+    gated.nextGate = gate3;
+    localLink.emit(LinkSet(CameraControls(torch: true)));
+    await _settle();
+    await localVm.disconnect();
+    gate3.complete();
+    await _settle();
+    expect(
+      localLink.sentSettings,
+      hasLength(2),
+      reason: 'a set finishing after disconnect sends no settings',
+    );
+
+    localVm.dispose();
+    await gated.dispose();
+    await localLink.dispose();
+  });
+}
+
+final class _GatedSetCamera implements CameraBackend {
+  final FakeCameraBackend _inner = FakeCameraBackend(
+    frameInterval: const Duration(hours: 1),
+  );
+  Completer<void>? nextGate;
+  int setCount = 0;
+  bool _torch = false;
+  pl.ShutterControl _shutter = const pl.ShutterControl(
+    mode: pl.ShutterMode.auto,
+    nowS: 0.016,
+  );
+
+  @override
+  Future<pl.Result<CapabilityReport>> scan() => _inner.scan();
+
+  @override
+  Future<pl.Result<pl.SettingsMessage>> configure(CameraConfig config) =>
+      _inner.configure(config);
+
+  @override
+  Future<pl.Result<pl.SettingsMessage>> set(CameraControls controls) async {
+    setCount++;
+    final gate = nextGate;
+    nextGate = null;
+    if (gate != null) await gate.future;
+    if (controls.torch != null) _torch = controls.torch!;
+    if (controls.shutterMode == 'cap' && controls.shutterCapS != null) {
+      _shutter = pl.ShutterControl(
+        mode: pl.ShutterMode.cap,
+        capS: controls.shutterCapS,
+        nowS: controls.shutterCapS,
+      );
+    }
+    return pl.Ok<pl.SettingsMessage>(
+      pl.SettingsMessage(
+        lens: 'back-wide',
+        widthPx: 3840,
+        heightPx: 2160,
+        fps: 60,
+        mbps: 80,
+        keyIntervalS: 1,
+        zoom: 1.0,
+        focus: const pl.FocusControl(mode: pl.FocusMode.auto),
+        shutter: _shutter,
+        iso: const pl.IsoControl(mode: pl.IsoMode.auto, now: 320),
+        whiteBalance: pl.WhiteBalanceMode.auto,
+        stabilization: 'off',
+        torch: _torch,
+        refused: const <pl.RefusedSetting>[],
+      ),
+    );
+  }
+
+  @override
+  Future<pl.Result<void>> start() => _inner.start();
+
+  @override
+  Future<pl.Result<void>> stop() => _inner.stop();
+
+  @override
+  Stream<pl.Result<EncodedFrame>> get frames => _inner.frames;
+
+  @override
+  Future<pl.Result<void>> requestKeyFrame() => _inner.requestKeyFrame();
+
+  @override
+  Future<pl.Result<int?>> aimTextureId() => _inner.aimTextureId();
+
+  @override
+  Future<pl.Result<int>> hostTimeNs() => _inner.hostTimeNs();
+
+  @override
+  Future<pl.Result<DeviceStatus>> deviceStatus() => _inner.deviceStatus();
+
+  @override
+  Future<pl.Result<int?>> expiresDays() => _inner.expiresDays();
+
+  Future<void> dispose() => _inner.dispose();
 }
