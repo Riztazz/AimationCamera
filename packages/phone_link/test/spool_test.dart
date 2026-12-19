@@ -59,7 +59,8 @@ void main() {
     expect(spool.spoolSeconds, closeTo(1.5, 1e-6));
 
     spool.ack(2);
-    expect(spool.seqsAfter(0), <int>[3]);
+    expect(spool.firstSeqAfter(0), 3);
+    expect(spool.firstSeqAfter(3), isNull);
     expect(spool.containsSeq(1), isFalse);
     expect(spool.containsSeq(2), isFalse);
     expect(spool.containsSeq(3), isTrue);
@@ -157,7 +158,9 @@ void main() {
     expect((spool.record(psHeader, psBeforeRec) as Ok<bool>).value, isFalse);
     expect(spool.isEmpty, isTrue);
     expect((spool.record(keyHeader, recKey) as Ok<bool>).value, isTrue);
-    expect(spool.seqsAfter(0), <int>[4, 5]);
+    expect(spool.firstSeqAfter(0), 4);
+    expect(spool.firstSeqAfter(4), 5);
+    expect(spool.firstSeqAfter(5), isNull);
     expect(
       (spool.readPacket(4) as Ok<Uint8List?>).value,
       orderedEquals(encodeMediaPacket(psHeader, psBeforeRec)),

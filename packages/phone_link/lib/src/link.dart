@@ -22,6 +22,7 @@ part 'link_session.dart';
 final class PhoneLinkClient {
   final HelloMessage _hello;
   final Clock _clock;
+  final MediaSpool? _ownedSpool;
   final MediaOutbox _outbox;
   final ReconnectConfig? _reconnect;
   final LinkReconnector _reconnector;
@@ -53,6 +54,7 @@ final class PhoneLinkClient {
     required LinkSockets sockets,
     required Clock clock,
     required MediaSpool? spool,
+    required this._ownedSpool,
     required int drainBudgetBytes,
     required this._reconnect,
     required this._log,
@@ -66,8 +68,9 @@ final class PhoneLinkClient {
 
   /// Connects `/control` and `/media` to [target] with SHA-256 certificate pinning.
   ///
-  /// Any stale `.spool` files in [spool] or [spoolDir] left from an earlier run
-  /// are deleted on connect.
+  /// When [spoolDir] is given without [spool], the client builds and owns the
+  /// spool, purging stale `.spool` files on connect and deleting unsaved files
+  /// on [close]. A caller-supplied [spool] stays owned by the caller.
   static Future<Result<PhoneLinkClient>> connect({
     required LinkTarget target,
     required HelloMessage hello,
@@ -90,22 +93,22 @@ final class PhoneLinkClient {
         (statusInputs == null
             ? null
             : () => statusInputs().freeStorageMb * 1024 * 1024);
-    final activeSpool =
-        spool ??
-        (spoolDir != null
-            ? MediaSpool(
-                spoolDir,
-                policy: spoolPolicy,
-                readFreeStorageBytes: freeBytesReader,
-              )
-            : null);
-    activeSpool?.purgeStaleFiles();
+    final ownedSpool = spool == null && spoolDir != null
+        ? MediaSpool(
+            spoolDir,
+            policy: spoolPolicy,
+            readFreeStorageBytes: freeBytesReader,
+          )
+        : null;
+    ownedSpool?.purgeStaleFiles();
+    final activeSpool = spool ?? ownedSpool;
     final client = PhoneLinkClient._(
       target: target,
       hello: hello,
       sockets: sockets,
       clock: clock ?? StopwatchClock(),
       spool: activeSpool,
+      ownedSpool: ownedSpool,
       drainBudgetBytes:
           activeSpool?.policy.drainBudgetBytes ?? spoolPolicy.drainBudgetBytes,
       reconnect: reconnect,

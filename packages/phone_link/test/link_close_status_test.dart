@@ -123,4 +123,99 @@ void main() {
     expect(s.battery, 0.85);
     expect(s.freeStorageMb, 32000);
   });
+
+  test('close deletes an owned spoolDir spool, while a caller-passed spool stays open and reusable on a second connect', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final payload = Uint8List.fromList(<int>[1, 2, 3, 4]);
+
+    final ownedDir = Directory.systemTemp.createTempSync('phone_link_own_');
+    addTearDown(() {
+      if (ownedDir.existsSync()) ownedDir.deleteSync(recursive: true);
+    });
+    final ownedClient = (await PhoneLinkClient.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      spoolDir: ownedDir,
+    ) as Ok<PhoneLinkClient>).value;
+    ownedClient.sendMediaFrame(
+      testFrameHeader(
+        seq: 1,
+        frameIndex: 0,
+        captureTimeNs: 1_000_000_000,
+        payloadBytes: payload.length,
+      ),
+      payload,
+    );
+    expect(ownedDir.listSync().whereType<File>(), isNotEmpty);
+    await ownedClient.close();
+    expect(
+      ownedDir.listSync().whereType<File>(),
+      isEmpty,
+      reason: 'close deletes a spool built from spoolDir',
+    );
+
+    final callerDir = Directory.systemTemp.createTempSync('phone_link_ext_');
+    addTearDown(() {
+      if (callerDir.existsSync()) callerDir.deleteSync(recursive: true);
+    });
+    final callerSpool = MediaSpool(callerDir)..startTake('take-ext');
+    addTearDown(() => callerSpool.close(deleteFiles: true));
+
+    final first = (await PhoneLinkClient.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      spool: callerSpool,
+    ) as Ok<PhoneLinkClient>).value;
+    first.sendMediaFrame(
+      testFrameHeader(
+        seq: 1,
+        frameIndex: 0,
+        captureTimeNs: 1_000_000_000,
+        payloadBytes: payload.length,
+      ),
+      payload,
+    );
+    await first.close();
+    expect(
+      callerSpool.filesForTake('take-ext'),
+      isNotEmpty,
+      reason: 'close does not close or delete a caller-owned spool',
+    );
+
+    final second = (await PhoneLinkClient.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      spool: callerSpool,
+    ) as Ok<PhoneLinkClient>).value;
+    addTearDown(second.close);
+    final errors = <Err<Object?>>[];
+    final errSub = second.errors.listen(errors.add);
+    addTearDown(errSub.cancel);
+
+    expect(
+      second.sendMediaFrame(
+        testFrameHeader(
+          seq: 2,
+          frameIndex: 1,
+          captureTimeNs: 2_000_000_000,
+          payloadBytes: payload.length,
+        ),
+        payload,
+      ),
+      isA<Ok<void>>(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(
+      errors,
+      isEmpty,
+      reason: 'reusing a caller-owned spool across connects emits no link.spool.closed error',
+    );
+    expect(callerSpool.containsSeq(2), isTrue);
+    expect(pc.mediaHeaders.any((h) => h.seq == 2), isTrue);
+  });
 }

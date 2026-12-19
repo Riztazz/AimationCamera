@@ -85,16 +85,6 @@ final class MediaSpool {
   /// Wire byte length of indexed [seq], or null when [seq] is not in the spool.
   int? packetLength(int seq) => _entries[seq]?.length;
 
-  /// Returns all indexed sequence numbers strictly greater than [seq] in ascending order.
-  List<int> seqsAfter(int seq) {
-    final out = <int>[];
-    for (var next = _entries.firstKeyAfter(seq); next != null;) {
-      out.add(next);
-      next = _entries.firstKeyAfter(next);
-    }
-    return out;
-  }
-
   /// Active segment files currently on disk for [take].
   List<File> filesForTake(String take) =>
       _takes[take]?.segments.map((s) => s.file).toList(growable: false) ??

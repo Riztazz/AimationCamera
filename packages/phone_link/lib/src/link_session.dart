@@ -16,7 +16,7 @@ extension _PhoneLinkSession on PhoneLinkClient {
         pendingWrite: pendingWrite,
       );
     }
-    _outbox.spool?.close(deleteFiles: true);
+    _ownedSpool?.close(deleteFiles: true);
     await _incoming.close();
     await _errors.close();
     await _states.close();
