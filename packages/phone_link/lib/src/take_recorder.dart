@@ -21,7 +21,10 @@ typedef ControlSend = Result<void> Function(ControlMessage message);
 /// `welcome` starts at the next parameter sets or key frame, or at the next
 /// frame when [startsAtKeyFrame] is false. `stop` sends the end-of-take frame
 /// after the last recorded frame, then `stopped` naming its seq. A take that
-/// sent its end is never resumed by a later `welcome`.
+/// sent its end is never resumed by a later `welcome`: that `welcome` gets
+/// `stopped` again, since the first may have been lost in a drop. Every
+/// `welcome` raises the seq to at least its `ackSeq`, so a recorder that
+/// outlives a link never numbers a frame the PC already took.
 final class TakeRecorder {
   /// Whether a take waits for a parameter sets or key frame before its first recorded frame.
   final bool startsAtKeyFrame;
@@ -29,6 +32,7 @@ final class TakeRecorder {
   String? _armed;
   String? _active;
   String? _ended;
+  int _endSeq = 0;
   int _seq = 0;
   FrameHeader? _last;
 
@@ -66,15 +70,25 @@ final class TakeRecorder {
         sendMedia(_endHeader(), Uint8List(0));
         sendControl(StoppedMessage(take: take, lastSeq: _seq));
         _ended = take;
+        _endSeq = _seq;
         _active = null;
         _armed = null;
-      case WelcomeMessage(:final take?) when take != _ended:
-        if (take != this.take) _begin(take);
-      case WelcomeMessage(take: null):
-        _active = null;
-        _armed = null;
+      case WelcomeMessage(:final ackSeq, :final take):
+        if (ackSeq > _seq) _seq = ackSeq;
+        _onWelcome(take, sendControl);
       case _:
         break;
+    }
+  }
+
+  void _onWelcome(String? take, ControlSend sendControl) {
+    if (take == null) {
+      _active = null;
+      _armed = null;
+    } else if (take == _ended) {
+      sendControl(StoppedMessage(take: take, lastSeq: _endSeq));
+    } else if (take != this.take) {
+      _begin(take);
     }
   }
 

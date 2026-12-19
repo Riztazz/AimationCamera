@@ -1,3 +1,4 @@
+import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/camera_models.dart';
 import 'package:aimation_camera/data/link_control_map.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -164,6 +165,21 @@ void main() {
       expect(cache.lastConfigure, isNull);
       expect(cache.lastError, isNull);
       expect(cache.lastDisconnected, isNull);
+    });
+
+    test('keeps the last set until cleared', () {
+      final cache = LinkEventCache();
+      cache.record(LinkSet(CameraControls(shutterMode: 'auto')));
+      cache.record(
+        LinkSet(CameraControls(shutterMode: 'cap', shutterCapS: 0.004)),
+      );
+      expect(
+        cache.lastSet?.controls.shutterCapS,
+        0.004,
+        reason: 'the newest set wins',
+      );
+      cache.clear();
+      expect(cache.lastSet, isNull, reason: 'a new connect forgets the set');
     });
   });
 }

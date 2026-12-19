@@ -116,4 +116,33 @@ void main() {
       'set',
     ], reason: 'the cap is set after the format change and the session start');
   });
+
+  test(
+    'a set AImation sent before Live listened is applied after the configure',
+    () async {
+      link.emit(LinkConfigure(_config));
+      link.emit(LinkSet(_cap));
+      await vm.start();
+      await _settle();
+      expect(
+        camera.calls,
+        <String>['configure', 'start', 'set'],
+        reason: 'the cached set runs behind the cached configure and the start',
+      );
+      expect(link.sentSettings, hasLength(2), reason: 'both answer settings');
+    },
+  );
+
+  test(
+    'a set cached with no configure runs after the capture starts',
+    () async {
+      link.emit(LinkSet(_cap));
+      await vm.start();
+      await _settle();
+      expect(camera.calls, <String>[
+        'start',
+        'set',
+      ], reason: 'the cached set is not lost');
+    },
+  );
 }

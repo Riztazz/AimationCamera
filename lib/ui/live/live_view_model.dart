@@ -14,6 +14,8 @@ import 'live_state.dart';
 
 export 'live_state.dart';
 
+part 'live_link_events.dart';
+
 /// ViewModel for the Live screen.
 final class LiveViewModel extends ChangeNotifier {
   /// Creates a live ViewModel.
@@ -75,6 +77,7 @@ final class LiveViewModel extends ChangeNotifier {
     final linkError = _link.lastError;
     final disconnected = _link.lastDisconnected;
     final configure = _link.lastConfigure;
+    final set = _link.lastSet;
     if (welcome != null) _onLinkEvent(welcome);
     if (linkError != null) _onLinkEvent(linkError);
     if (disconnected != null) {
@@ -89,10 +92,15 @@ final class LiveViewModel extends ChangeNotifier {
           fps: configure.config.fps,
         ),
       );
-      await _queueCamera(() => _applyConfigure(configure.config, session));
-      return;
     }
-    await _startCapture(session);
+    final opened = _queueCamera(
+      () => configure != null
+          ? _applyConfigure(configure.config, session)
+          : _startCapture(session),
+    );
+    // The set AImation sent before Live listened runs behind the configure.
+    if (set != null) _onLinkEvent(set);
+    await opened;
   }
 
   /// Refreshes local display switches after returning from Settings.
@@ -124,75 +132,6 @@ final class LiveViewModel extends ChangeNotifier {
     );
     await _camera.stop();
     await _link.disconnect();
-  }
-
-  void _onLinkEvent(LinkEvent event) {
-    if (_disposed || _stopped) return;
-    switch (event) {
-      case LinkWelcome(:final pcName, :final activeTake):
-        if (activeTake != null) unawaited(_askKeyFrame());
-        _setState(
-          _state.copyWith(pcName: pcName, isRecording: activeTake != null),
-        );
-      case LinkConfigure(:final config):
-        _setState(
-          _state.copyWith(
-            width: config.width,
-            height: config.height,
-            fps: config.fps,
-          ),
-        );
-        final session = _session;
-        unawaited(_queueCamera(() => _applyConfigure(config, session)));
-      case LinkSet(:final controls):
-        unawaited(
-          _queueCamera(
-            () async => _reportSettings(await _camera.set(controls)),
-          ),
-        );
-      case LinkRecord():
-        unawaited(_askKeyFrame());
-        _startRecTimer();
-        _setState(_state.copyWith(isRecording: true, recordingSeconds: 0));
-      case LinkStop():
-        _recTimer?.cancel();
-        _setState(_state.copyWith(isRecording: false));
-      case LinkCue(:final cue):
-        _setState(_state.copyWith(activeCue: cue));
-      case LinkError(:final message, :final fix):
-        _setState(_state.copyWith(linkError: (message: message, fix: fix)));
-      case LinkDisconnected(:final reason):
-        _stopped = true;
-        _session++;
-        _recTimer?.cancel();
-        _stopFrames();
-        unawaited(_camera.stop());
-        _setState(
-          _state.copyWith(isRecording: false, disconnectedReason: reason),
-        );
-    }
-  }
-
-  /// Runs [work] after every camera call queued before it, so a set never
-  /// overtakes a configure or the capture start that follows it: both reset
-  /// the device's shutter cap.
-  Future<void> _queueCamera(Future<void> Function() work) {
-    final prior = _cameraWork;
-    final next = prior == null ? work() : prior.then((_) => work());
-    _cameraWork = next;
-    return next;
-  }
-
-  /// Asks the encoder for a key frame, where a take starts, and tells
-  /// AImation when the camera refuses.
-  Future<void> _askKeyFrame() async {
-    if (await _camera.requestKeyFrame() case Err(
-      :final id,
-      :final message,
-      :final fix,
-    )) {
-      await _link.sendError(id: id, message: message, fix: fix);
-    }
   }
 
   /// Applies [config], sends the reply to AImation, shows any refusal on Live,

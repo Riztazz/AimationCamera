@@ -28,6 +28,9 @@ abstract interface class LinkClient {
   /// Latest configure received since connect, or null.
   LinkConfigure? get lastConfigure;
 
+  /// Latest set received since connect, or null.
+  LinkSet? get lastSet;
+
   /// Latest error refusal received since connect, or null.
   LinkError? get lastError;
 
@@ -66,11 +69,12 @@ abstract interface class LinkClient {
   Future<Result<void>> disconnect();
 }
 
-/// Real TLS WebSocket link backed by `packages/phone_link`'s [pl.PhoneLinkClient].
+/// Real TLS WebSocket link backed by `packages/phone_link`'s [pl.TakeLink].
 ///
-/// Its [pl.TakeRecorder] numbers each frame, marks frames recorded while a
-/// take runs, and answers `record`, `stop` and `welcome` as the simulator
-/// does. Recorded frames spool to [spoolDir] while the link is down.
+/// The link reconnects after a drop: recorded frames spool to [spoolDir]
+/// while it is down and resend once AImation welcomes the phone back. One
+/// [pl.TakeRecorder] lives as long as the repository, so its seq and its
+/// ended take carry over to every new link.
 final class LinkRepository implements LinkClient {
   /// Creates a link repository that spools recorded frames in [spoolDir], by
   /// default `phone_link_spool` in the app's temporary folder.
@@ -87,10 +91,10 @@ final class LinkRepository implements LinkClient {
   final StreamController<LinkEvent> _events =
       StreamController<LinkEvent>.broadcast();
   final LinkEventCache _cache = LinkEventCache();
-  pl.PhoneLinkClient? _client;
+  pl.TakeLink? _client;
   StreamSubscription<pl.ControlMessage>? _sub;
   String _pcName = 'DESKTOP';
-  pl.TakeRecorder _takes = pl.TakeRecorder();
+  final pl.TakeRecorder _takes = pl.TakeRecorder();
 
   @override
   Stream<LinkEvent> get events => _events.stream;
@@ -100,6 +104,9 @@ final class LinkRepository implements LinkClient {
 
   @override
   LinkConfigure? get lastConfigure => _cache.lastConfigure;
+
+  @override
+  LinkSet? get lastSet => _cache.lastSet;
 
   @override
   LinkError? get lastError => _cache.lastError;
@@ -128,25 +135,20 @@ final class LinkRepository implements LinkClient {
     if (helloMsg case final Err<pl.HelloMessage> err) {
       return err.retype();
     }
-    final connResult = await pl.PhoneLinkClient.connect(
+    final connResult = await pl.TakeLink.connect(
       target: (targetResult as Ok<pl.LinkTarget>).value,
       hello: (helloMsg as Ok<pl.HelloMessage>).value,
+      takes: _takes,
       spoolDir: spoolDir,
     );
     switch (connResult) {
-      case final Err<pl.PhoneLinkClient> err:
+      case final Err<pl.TakeLink> err:
         return err.retype();
       case Ok(:final value):
         _client = value;
         _pcName = pairing.pcName;
-        _takes = pl.TakeRecorder();
-        _sub = value.incoming.listen(
+        _sub = value.client.incoming.listen(
           (msg) {
-            _takes.onMessage(
-              msg,
-              sendMedia: value.sendMediaFrame,
-              sendControl: value.sendControl,
-            );
             final event = mapControlMessage(msg, pcName: _pcName);
             if (event != null) _emit(event);
           },
@@ -206,7 +208,7 @@ final class LinkRepository implements LinkClient {
           ),
           payloadBytes: frame.bytes.length,
         );
-        return client.sendMediaFrame(_takes.stamp(header), frame.bytes);
+        return client.sendFrame(header, frame.bytes);
       });
 
   @override
@@ -230,11 +232,9 @@ final class LinkRepository implements LinkClient {
   }
 
   Result<void> _sendControl(pl.ControlMessage message) =>
-      _withClient((client) => client.sendControl(message));
+      _withClient((link) => link.client.sendControl(message));
 
-  Result<void> _withClient(
-    Result<void> Function(pl.PhoneLinkClient client) send,
-  ) {
+  Result<void> _withClient(Result<void> Function(pl.TakeLink link) send) {
     final client = _client;
     if (client == null) return _closedErr;
     return send(client);

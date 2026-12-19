@@ -19,4 +19,5 @@ export 'src/result.dart';
 export 'src/spool.dart';
 export 'src/sps.dart';
 export 'src/status_meter.dart';
+export 'src/take_link.dart';
 export 'src/take_recorder.dart';

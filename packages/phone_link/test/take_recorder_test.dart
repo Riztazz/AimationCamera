@@ -233,6 +233,63 @@ void main() {
       isFalse,
       reason: 'a take that sent its end stays ended while the PC saves it',
     );
+    final again = wire.control.whereType<StoppedMessage>().toList();
+    expect(
+      again,
+      hasLength(2),
+      reason: 'the welcome gets stopped again, in case the first was lost',
+    );
+    expect(
+      again.last.take,
+      'take-1',
+      reason: 'the repeated stopped names the ended take',
+    );
+    expect(
+      again.last.lastSeq,
+      wire.media.single.seq,
+      reason: 'the repeated stopped names the end frame seq',
+    );
+    expect(wire.media, hasLength(1), reason: 'the end frame is not sent twice');
+  });
+
+  test('a fresh recorder resumed by a welcome with ackSeq 1240 numbers frames from 1241', () {
+    final recorder = TakeRecorder();
+    final wire = _Wire();
+    wire.answer(
+      recorder,
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'x',
+        ackSeq: 1240,
+        take: 'take-1',
+      ),
+    );
+    final key = recorder.stamp(_frame(FrameKind.key, 0));
+    final delta = recorder.stamp(_frame(FrameKind.delta, 1));
+    expect(key.seq, 1241, reason: 'the PC drops every seq up to its ackSeq');
+    expect(delta.seq, 1242, reason: 'seq keeps counting from there');
+    wire.answer(recorder, const StopMessage(take: 'take-1'));
+    expect(
+      wire.media.single.seq,
+      1243,
+      reason: 'the end frame follows, past the ackSeq',
+    );
+  });
+
+  test('a welcome with an ackSeq below the recorder seq never lowers it', () {
+    final recorder = TakeRecorder();
+    final wire = _Wire();
+    recorder.stamp(_frame(FrameKind.key, 0));
+    recorder.stamp(_frame(FrameKind.delta, 1));
+    wire.answer(
+      recorder,
+      const WelcomeMessage(protocol: 1, shared: 'x', ackSeq: 1, take: null),
+    );
+    expect(
+      recorder.stamp(_frame(FrameKind.delta, 2)).seq,
+      3,
+      reason: 'seq never goes back',
+    );
   });
 
   test('a welcome naming the recording take keeps recording without a gap', () {

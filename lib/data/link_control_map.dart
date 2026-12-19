@@ -75,6 +75,7 @@ CameraControls mapCameraControls(pl.SetMessage msg) {
 final class LinkEventCache {
   LinkWelcome? _lastWelcome;
   LinkConfigure? _lastConfigure;
+  LinkSet? _lastSet;
   LinkError? _lastError;
   LinkDisconnected? _lastDisconnected;
 
@@ -83,6 +84,10 @@ final class LinkEventCache {
 
   /// Latest configure received since the connection opened.
   LinkConfigure? get lastConfigure => _lastConfigure;
+
+  /// Latest set received since the connection opened. AImation sends its
+  /// default set right after the configure, before a screen may listen.
+  LinkSet? get lastSet => _lastSet;
 
   /// Latest error refusal received since the connection opened.
   LinkError? get lastError => _lastError;
@@ -97,11 +102,13 @@ final class LinkEventCache {
         _lastWelcome = event;
       case LinkConfigure():
         _lastConfigure = event;
+      case LinkSet():
+        _lastSet = event;
       case LinkError():
         _lastError = event;
       case LinkDisconnected():
         _lastDisconnected = event;
-      case LinkSet() || LinkRecord() || LinkStop() || LinkCue():
+      case LinkRecord() || LinkStop() || LinkCue():
         break;
     }
   }
@@ -110,6 +117,7 @@ final class LinkEventCache {
   void clear() {
     _lastWelcome = null;
     _lastConfigure = null;
+    _lastSet = null;
     _lastError = null;
     _lastDisconnected = null;
   }

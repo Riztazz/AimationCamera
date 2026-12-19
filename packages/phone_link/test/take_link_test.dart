@@ -1,0 +1,123 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:phone_link/phone_link.dart';
+import 'package:test/test.dart';
+
+import 'fake_pc_support.dart';
+import 'golden_support.dart';
+
+void main() {
+  late Directory certDir;
+
+  setUpAll(() {
+    certDir = Directory.systemTemp.createTempSync('phone_link_take_tls_');
+  });
+
+  tearDownAll(() {
+    if (certDir.existsSync()) certDir.deleteSync(recursive: true);
+  });
+
+  test('a drop mid-take keeps one link: spooled frames resend after welcome and the seq continues', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final spoolDir = Directory.systemTemp.createTempSync('phone_link_take_sp_');
+    addTearDown(() {
+      if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+    });
+    final secondControl = Completer<WebSocket>();
+    pc.onControl = (ws, msg) {
+      if (msg is HelloMessage && pc.controlConnections >= 2) {
+        if (!secondControl.isCompleted) secondControl.complete(ws);
+      }
+    };
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final link = (await TakeLink.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      takes: TakeRecorder(),
+      spoolDir: spoolDir,
+      reconnect: const ReconnectConfig(
+        retryEvery: Duration(milliseconds: 50),
+        retryFor: Duration(seconds: 5),
+      ),
+    ) as Ok<TakeLink>).value;
+    addTearDown(link.close);
+
+    final payload = Uint8List.fromList(<int>[1, 2, 3, 4]);
+    var frameIndex = 0;
+    void send(FrameKind kind) => expect(
+      link.sendFrame(
+        testFrameHeader(
+          seq: 0,
+          frameIndex: frameIndex,
+          captureTimeNs: ++frameIndex * 1000000,
+          payloadBytes: payload.length,
+          kind: kind,
+          flags: 0,
+        ),
+        payload,
+      ),
+      isA<Ok<void>>(),
+      reason: 'a frame sends or spools',
+    );
+
+    final ctrl1 = await pc.controlSocket;
+    ctrl1.add(const RecordMessage(take: 'take-drop').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    send(FrameKind.key);
+    send(FrameKind.delta);
+    send(FrameKind.delta);
+    ctrl1.add(const AckMessage(seq: 2).toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+
+    final reconnecting = link.client.connectionStates.firstWhere(
+      (s) => s == LinkConnectionState.reconnecting,
+    );
+    await pc.dropMediaSocket();
+    await reconnecting.timeout(const Duration(seconds: 2));
+    send(FrameKind.delta);
+    send(FrameKind.delta);
+
+    final ctrl2 = await secondControl.future.timeout(
+      const Duration(seconds: 2),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    final before = pc.mediaHeaders.length;
+    final back = link.client.connectionStates.firstWhere(
+      (s) => s == LinkConnectionState.connected,
+    );
+    ctrl2.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 2,
+        take: 'take-drop',
+      ).toJsonString(),
+    );
+    await back.timeout(const Duration(seconds: 2));
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    send(FrameKind.delta);
+    ctrl2.add(const StopMessage(take: 'take-drop').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    final after = pc.mediaHeaders.sublist(before);
+    expect(
+      after.map((h) => h.seq).toList(),
+      <int>[3, 4, 5, 6, 7],
+      reason: 'spooled 3..5 resend from ackSeq + 1, live 6 and the end 7 continue the seq',
+    );
+    expect(
+      after.every((h) => (h.flags & FrameFlag.recorded) != 0),
+      isTrue,
+      reason: 'every frame of the take is recorded',
+    );
+    expect(after.last.kind, FrameKind.endOfTake, reason: 'stop ends the take');
+    final stopped = pc.controlMessages.whereType<StoppedMessage>().single;
+    expect(stopped.lastSeq, 7, reason: 'stopped names the end frame seq');
+  });
+}
