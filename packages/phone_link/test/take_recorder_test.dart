@@ -252,7 +252,7 @@ void main() {
     expect(wire.media, hasLength(1), reason: 'the end frame is not sent twice');
   });
 
-  test('a fresh recorder resumed by a welcome with ackSeq 1240 numbers frames from 1241', () {
+  test('a fresh recorder resumed by a welcome naming a take starts at ackSeq + margin + 1 with parameter sets then a key frame', () {
     final recorder = TakeRecorder();
     final wire = _Wire();
     wire.answer(
@@ -264,15 +264,47 @@ void main() {
         take: 'take-1',
       ),
     );
+    final sets = recorder.stamp(_frame(FrameKind.parameterSets, 0));
     final key = recorder.stamp(_frame(FrameKind.key, 0));
     final delta = recorder.stamp(_frame(FrameKind.delta, 1));
-    expect(key.seq, 1241, reason: 'the PC drops every seq up to its ackSeq');
-    expect(delta.seq, 1242, reason: 'seq keeps counting from there');
+    expect(
+      sets.seq,
+      1240 + resumeSeqMargin + 1,
+      reason: 'the PC drops seqs a little past its ackSeq',
+    );
+    expect(
+      _recorded(sets),
+      isTrue,
+      reason: 'the resumed take starts at the parameter sets',
+    );
+    expect(
+      key.seq,
+      sets.seq + 1,
+      reason: 'the key frame follows the parameter sets',
+    );
+    expect(_recorded(key), isTrue, reason: 'the key frame is recorded');
+    expect(delta.seq, key.seq + 1, reason: 'seq keeps counting from there');
     wire.answer(recorder, const StopMessage(take: 'take-1'));
     expect(
       wire.media.single.seq,
-      1243,
-      reason: 'the end frame follows, past the ackSeq',
+      delta.seq + 1,
+      reason: 'the end frame follows',
+    );
+  });
+
+  test('a welcome naming the take the recorder holds adds no margin', () {
+    final recorder = TakeRecorder();
+    final wire = _Wire();
+    wire.answer(recorder, const RecordMessage(take: 'take-1'));
+    recorder.stamp(_frame(FrameKind.key, 0));
+    wire.answer(
+      recorder,
+      const WelcomeMessage(protocol: 1, shared: 'x', ackSeq: 1, take: 'take-1'),
+    );
+    expect(
+      recorder.stamp(_frame(FrameKind.delta, 1)).seq,
+      2,
+      reason: 'a reconnect of the same take keeps its seq run',
     );
   });
 

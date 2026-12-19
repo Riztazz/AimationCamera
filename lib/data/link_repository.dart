@@ -154,7 +154,11 @@ final class LinkRepository implements LinkClient {
           },
           onDone: () {
             _client = null;
-            _emit(const LinkDisconnected('Link closed by AImation.'));
+            _emit(
+              LinkDisconnected(
+                value.refusal?.message ?? 'Link closed by AImation.',
+              ),
+            );
           },
         );
         return const Ok<void>(null);

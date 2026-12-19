@@ -197,6 +197,17 @@ void main() {
       reason: 'unrelated files in cache dir stay',
     );
 
+    final ctrl = await pc.controlSocket;
+    ctrl.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+
     final payload = Uint8List.fromList(<int>[7, 8, 9]);
     client.sendMediaFrame(
       testFrameHeader(

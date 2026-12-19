@@ -46,6 +46,7 @@ final class PhoneLinkClient {
   LinkConnectionState _state = LinkConnectionState.connected;
   Timer? _statusTimer;
   bool _closed = false;
+  bool _welcomed = false;
   Future<void>? _closeFuture;
 
   PhoneLinkClient._({
@@ -198,7 +199,8 @@ final class PhoneLinkClient {
       writeSocket: _writeMediaPacket,
       onSpoolError: _onSpoolError,
     );
-    if (sent case Err<void>() when _reconnect != null && _sockets != null) {
+    if (sent case Err<void>()
+        when _reconnect != null && _sockets != null && _welcomed) {
       _beginReconnect(_reconnect);
       return const Ok(null);
     }

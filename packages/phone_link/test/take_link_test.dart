@@ -67,6 +67,14 @@ void main() {
     );
 
     final ctrl1 = await pc.controlSocket;
+    ctrl1.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
     ctrl1.add(const RecordMessage(take: 'take-drop').toJsonString());
     await Future<void>.delayed(const Duration(milliseconds: 40));
     send(FrameKind.key);
@@ -119,5 +127,62 @@ void main() {
     expect(after.last.kind, FrameKind.endOfTake, reason: 'stop ends the take');
     final stopped = pc.controlMessages.whereType<StoppedMessage>().single;
     expect(stopped.lastSeq, 7, reason: 'stopped names the end frame seq');
+  });
+
+  test('a PC that refuses the hello closes the link at once with its refusal and no retry', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final spoolDir = Directory.systemTemp.createTempSync('phone_link_take_rf_');
+    addTearDown(() {
+      if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+    });
+    pc.onControl = (ws, msg) {
+      if (msg is HelloMessage) {
+        ws.add(
+          const ErrorMessage(
+            id: 'camera.app.busy',
+            message: 'Another phone is linked.',
+            fix: 'Unlink the other phone.',
+          ).toJsonString(),
+        );
+        unawaited(pc.closeClients());
+      }
+    };
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final link = (await TakeLink.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      takes: TakeRecorder(),
+      spoolDir: spoolDir,
+      reconnect: const ReconnectConfig(
+        retryEvery: Duration(milliseconds: 50),
+        retryFor: Duration(seconds: 5),
+      ),
+    ) as Ok<TakeLink>).value;
+    addTearDown(link.close);
+
+    await link.client.done.timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => fail('a refused link closes instead of retrying'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(
+      link.refusal?.id,
+      'camera.app.busy',
+      reason: 'the link keeps the refusal',
+    );
+    expect(
+      link.refusal?.message,
+      'Another phone is linked.',
+      reason: 'the refusal names why',
+    );
+    expect(
+      pc.controlConnections,
+      1,
+      reason: 'a refused hello is never sent again',
+    );
   });
 }

@@ -54,6 +54,14 @@ void main() {
     addTearDown(client.close);
 
     final ctrl1 = await pc.controlSocket;
+    ctrl1.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
     ctrl1.add(const RecordMessage(take: 'take-rec').toJsonString());
     await Future<void>.delayed(const Duration(milliseconds: 40));
 
@@ -193,6 +201,16 @@ void main() {
     final errors = <Err<Object?>>[];
     final sub = client.errors.listen(errors.add);
     addTearDown(sub.cancel);
+    final ctrl = await pc.controlSocket;
+    ctrl.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 40));
 
     await pc.close();
     await client.done.timeout(const Duration(seconds: 3));

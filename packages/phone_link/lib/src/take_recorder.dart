@@ -5,6 +5,14 @@ import 'messages.dart';
 import 'protocol.dart';
 import 'result.dart';
 
+/// How far past a welcome's `ackSeq` a recorder resumes a take it does not
+/// hold, such as after the app restarted mid-take. The PC's `ackSeq` trails
+/// the last seq it accepted by up to about 15 frames, and it drops every seq
+/// at or below that one, so a resume at `ackSeq + 1` would lose the parameter
+/// sets and key frame that restart the picture. The PC takes a seq gap in a
+/// take without a refusal.
+const int resumeSeqMargin = 1024;
+
 /// Sends one media message on `/media`.
 typedef MediaSend = Result<void> Function(
   FrameHeader header,
@@ -75,19 +83,20 @@ final class TakeRecorder {
         _armed = null;
       case WelcomeMessage(:final ackSeq, :final take):
         if (ackSeq > _seq) _seq = ackSeq;
-        _onWelcome(take, sendControl);
+        _onWelcome(take, ackSeq, sendControl);
       case _:
         break;
     }
   }
 
-  void _onWelcome(String? take, ControlSend sendControl) {
+  void _onWelcome(String? take, int ackSeq, ControlSend sendControl) {
     if (take == null) {
       _active = null;
       _armed = null;
     } else if (take == _ended) {
       sendControl(StoppedMessage(take: take, lastSeq: _endSeq));
     } else if (take != this.take) {
+      if (ackSeq + resumeSeqMargin > _seq) _seq = ackSeq + resumeSeqMargin;
       _begin(take);
     }
   }

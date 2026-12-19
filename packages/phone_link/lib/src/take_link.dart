@@ -21,19 +21,38 @@ final class TakeLink {
   final PhoneLinkClient client;
 
   final TakeRecorder _takes;
-  final StreamSubscription<ControlMessage> _sub;
+  late final StreamSubscription<ControlMessage> _sub;
+  bool _welcomed = false;
+  ErrorMessage? _refusal;
 
-  TakeLink._(this.client, this._takes)
-    : _sub = client.incoming.listen(
-        (message) => _takes.onMessage(
-          message,
-          sendMedia: client.sendMediaFrame,
-          sendControl: client.sendControl,
-        ),
-      );
+  TakeLink._(this.client, this._takes) {
+    _sub = client.incoming.listen(_onMessage);
+  }
+
+  /// The error the PC sent before it welcomed this phone, which closes the
+  /// link: the browser page holds the camera, another phone is linked, or the
+  /// protocol differs. Null once the PC welcomed the phone.
+  ErrorMessage? get refusal => _welcomed ? null : _refusal;
+
+  void _onMessage(ControlMessage message) {
+    switch (message) {
+      case WelcomeMessage():
+        _welcomed = true;
+      case final ErrorMessage error when !_welcomed:
+        _refusal = error;
+      case _:
+        break;
+    }
+    _takes.onMessage(
+      message,
+      sendMedia: client.sendMediaFrame,
+      sendControl: client.sendControl,
+    );
+  }
 
   /// Connects to [target] with [hello], spooling recorded frames in [spoolDir]
-  /// and reconnecting after a drop as [reconnect] says.
+  /// and reconnecting as [reconnect] says after a drop of a link the PC
+  /// welcomed. A link that ends before its welcome closes.
   static Future<Result<TakeLink>> connect({
     required LinkTarget target,
     required HelloMessage hello,
