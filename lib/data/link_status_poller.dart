@@ -22,22 +22,28 @@ final class LinkStatusPoller {
     thermalState: 'nominal',
     freeStorageMb: 0,
   );
+  int? _freeStorageMb;
   Timer? _timer;
   bool _polling = false;
   bool _warnedReadError = false;
   int _videoFrames = 0;
   int? _fpsWindowStartNs;
 
-  /// Last known free storage in bytes, for `MediaSpool` free-space checks.
-  int get freeStorageBytes => _last.freeStorageMb * 1024 * 1024;
+  /// Last known free storage in bytes, or null until a device read succeeds.
+  int? get freeStorageBytes =>
+      _freeStorageMb == null ? null : _freeStorageMb! * 1024 * 1024;
 
   /// Reads [DeviceStatus] once before connect so initial spool checks use real
-  /// storage figures.
-  Future<void> prime() async {
+  /// storage figures, logging any read failure via [onWarn].
+  Future<void> prime({void Function(String line)? onWarn}) async {
     final read = _readDeviceStatus;
     if (read == null) return;
-    if (await read() case Ok(:final value)) {
-      _last = value;
+    switch (await read()) {
+      case Ok(:final value):
+        _last = value;
+        _freeStorageMb = value.freeStorageMb;
+      case Err(:final id, :final message):
+        onWarn?.call('status: device read failed ($id): $message');
     }
   }
 
@@ -101,6 +107,7 @@ final class LinkStatusPoller {
         switch (await read()) {
           case Ok(:final value):
             _last = value;
+            _freeStorageMb = value.freeStorageMb;
             _warnedReadError = false;
           case Err(:final id, :final message):
             if (!_warnedReadError) {
@@ -127,7 +134,9 @@ final class LinkStatusPoller {
           expiresDays: expiresDays,
         ),
       );
-      if (!link.client.isClosed && !link.client.isReconnecting) {
+      if (!link.client.isClosed &&
+          !link.client.isReconnecting &&
+          link.client.isWelcomed) {
         link.client.sendControl(msg);
       }
       onStatus(

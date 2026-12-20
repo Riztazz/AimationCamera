@@ -89,7 +89,7 @@ final class TakeLink {
     bool deferRecord = false,
     ReconnectConfig reconnect = const ReconnectConfig(),
     Clock? clock,
-    int Function()? readFreeStorageBytes,
+    int? Function()? readFreeStorageBytes,
     PhoneLog? log,
     StatusInputs Function()? statusInputs,
     Duration statusInterval = statusEvery,

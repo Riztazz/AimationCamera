@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/camera_backend.dart';
@@ -21,10 +22,13 @@ final class _LoopbackPc {
   final String key;
   final StreamController<pl.ControlMessage> _incoming =
       StreamController<pl.ControlMessage>.broadcast();
+  final StreamController<WebSocket> _controlSockets =
+      StreamController<WebSocket>.broadcast();
   final Completer<WebSocket> _controlReady = Completer<WebSocket>();
   final List<WebSocket> _sockets = <WebSocket>[];
 
   Stream<pl.ControlMessage> get incoming => _incoming.stream;
+  Stream<WebSocket> get controlSockets => _controlSockets.stream;
   Future<WebSocket> get controlSocket => _controlReady.future;
   String get qrUrl =>
       'https://127.0.0.1:47613/?key=$key&fp=$fingerprintHex&v=1';
@@ -86,6 +90,7 @@ final class _LoopbackPc {
       _sockets.add(ws);
       if (req.uri.path == '/control') {
         if (!_controlReady.isCompleted) _controlReady.complete(ws);
+        if (!_controlSockets.isClosed) _controlSockets.add(ws);
         ws.listen((raw) {
           if (raw is! String) return;
           if (pl.ControlMessage.parse(raw) case Ok(:final value)) {
@@ -98,11 +103,18 @@ final class _LoopbackPc {
     }
   }
 
-  Future<void> close() async {
-    for (final ws in _sockets) {
+  Future<void> dropClients() async {
+    final open = List<WebSocket>.of(_sockets);
+    _sockets.clear();
+    for (final ws in open) {
       await ws.close();
     }
+  }
+
+  Future<void> close() async {
+    await dropClients();
     await server.close(force: true);
+    await _controlSockets.close();
     await _incoming.close();
   }
 }
@@ -174,12 +186,24 @@ void main() {
     expect(connected, isA<Ok<void>>(), reason: 'connect succeeds');
 
     final ctrl = await pc.controlSocket.timeout(const Duration(seconds: 3));
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(
+      received.whereType<pl.StatusMessage>(),
+      isEmpty,
+      reason: 'no status message leaves before welcome',
+    );
+    expect(
+      received.whereType<pl.LogMessage>(),
+      isEmpty,
+      reason: 'no log message leaves before welcome',
+    );
+
     ctrl.add(
       jsonEncode(<String, Object?>{
         'type': 'welcome',
         'protocol': 1,
         'shared': 'a1b2c3d',
-        'ack_seq': 0,
+        'ackSeq': 0,
         'take': null,
       }),
     );
@@ -187,6 +211,11 @@ void main() {
 
     final status = await statusCompleter.future.timeout(
       const Duration(seconds: 3),
+    );
+    expect(
+      repo.lastWelcome,
+      isNotNull,
+      reason: 'welcome parsed and cached before status arrived',
     );
     expect(status.battery, closeTo(0.64, 0.001));
     expect(status.charging, isTrue);
@@ -262,6 +291,17 @@ void main() {
         isA<Ok<void>>(),
       );
 
+      final ctrl = await pc.controlSocket.timeout(const Duration(seconds: 3));
+      ctrl.add(
+        jsonEncode(<String, Object?>{
+          'type': 'welcome',
+          'protocol': 1,
+          'shared': 'a1b2c3d',
+          'ackSeq': 0,
+          'take': null,
+        }),
+      );
+
       final warn = await warnCompleter.future.timeout(
         const Duration(seconds: 3),
       );
@@ -269,4 +309,234 @@ void main() {
       expect(warn.line, contains('Host clock channel unavailable.'));
     },
   );
+
+  test('LinkRepository logs client errors, emits LinkError, and names the last error on close', () async {
+    final pc = await _LoopbackPc.start(certDir);
+    addTearDown(pc.close);
+    final spoolDir = Directory.systemTemp.createTempSync('aimcam_spool_e_');
+    addTearDown(() {
+      if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+    });
+
+    final log = pl.PhoneLog(clock: pl.StopwatchClock());
+    final repo = LinkRepository(
+      spoolDir: spoolDir,
+      wsPort: pc.server.port,
+      log: log,
+    );
+    addTearDown(repo.dispose);
+
+    final linkErrors = <LinkError>[];
+    final disconnected = Completer<LinkDisconnected>();
+    final evSub = repo.events.listen((ev) {
+      if (ev is LinkError) linkErrors.add(ev);
+      if (ev is LinkDisconnected && !disconnected.isCompleted) {
+        disconnected.complete(ev);
+      }
+    });
+    addTearDown(evSub.cancel);
+
+    final camera = FakeCameraBackend();
+    addTearDown(camera.dispose);
+    final scan = (await camera.scan() as Ok<CapabilityReport>).value;
+    final pairing =
+        (PairingRecord.parseQrUrl(pc.qrUrl) as Ok<PairingRecord>).value;
+    expect(
+      await repo.connect(pairing, scan.toFilteredHello(const PhoneSendPrefs())),
+      isA<Ok<void>>(),
+    );
+
+    final ctrl = await pc.controlSocket.timeout(const Duration(seconds: 3));
+    ctrl.add('{not-json');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(
+      linkErrors.any((e) => e.id == 'phone.message.json'),
+      isTrue,
+      reason: 'client parse error surfaces as LinkError',
+    );
+    expect(
+      log.lines.any(
+        (l) =>
+            l.level == pl.LogLevel.warn &&
+            l.line.contains('phone.message.json'),
+      ),
+      isTrue,
+      reason: 'client error is logged as a warning',
+    );
+
+    await pc.dropClients();
+    final disc = await disconnected.future.timeout(const Duration(seconds: 3));
+    expect(
+      disc.reason,
+      isNot('Link closed by AImation.'),
+      reason: 'closing message names the last link error',
+    );
+  });
+
+  test('a failed deviceStatus read during prime logs a warning and does not disable spooling', () async {
+    final pc = await _LoopbackPc.start(certDir);
+    addTearDown(pc.close);
+    final spoolDir = Directory.systemTemp.createTempSync('aimcam_spool_s_');
+    addTearDown(() {
+      if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+    });
+
+    final repo = LinkRepository(
+      spoolDir: spoolDir,
+      wsPort: pc.server.port,
+      readDeviceStatus: () async => const pl.Err<DeviceStatus>(
+        id: 'camera.status',
+        message: 'Status unavailable.',
+        fix: 'Retry.',
+      ),
+    );
+    addTearDown(repo.dispose);
+
+    final linkErrors = <LinkError>[];
+    final evSub = repo.events.listen((ev) {
+      if (ev is LinkError) linkErrors.add(ev);
+    });
+    addTearDown(evSub.cancel);
+
+    final warnCompleter = Completer<pl.LogMessage>();
+    final logSub = pc.incoming.listen((msg) {
+      if (msg is pl.LogMessage &&
+          msg.level == pl.LogLevel.warn &&
+          msg.line.contains('camera.status') &&
+          !warnCompleter.isCompleted) {
+        warnCompleter.complete(msg);
+      }
+    });
+    addTearDown(logSub.cancel);
+
+    final camera = FakeCameraBackend();
+    addTearDown(camera.dispose);
+    final scan = (await camera.scan() as Ok<CapabilityReport>).value;
+    final pairing =
+        (PairingRecord.parseQrUrl(pc.qrUrl) as Ok<PairingRecord>).value;
+    expect(
+      await repo.connect(pairing, scan.toFilteredHello(const PhoneSendPrefs())),
+      isA<Ok<void>>(),
+    );
+
+    final ctrl = await pc.controlSocket.timeout(const Duration(seconds: 3));
+    ctrl.add(
+      jsonEncode(<String, Object?>{
+        'type': 'welcome',
+        'protocol': 1,
+        'shared': 'a1b2c3d',
+        'ackSeq': 0,
+        'take': null,
+      }),
+    );
+    ctrl.add(
+      jsonEncode(<String, Object?>{'type': 'record', 'take': 'take-sp'}),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    repo.beginTake('take-sp');
+
+    await repo.sendFrame(
+      EncodedFrame(
+        stream: 0,
+        kind: 1,
+        flags: 0x36,
+        frameIndex: 0,
+        captureTimeNs: 1000000,
+        exposureNs: 4000000,
+        iso: 320,
+        lensPosition: 0.5,
+        fx: 2800,
+        fy: 2800,
+        cx: 1920,
+        cy: 1080,
+        zoom: 1.0,
+        width: 3840,
+        height: 2160,
+        gravityX: 0,
+        gravityY: -1,
+        gravityZ: 0,
+        rotationRateX: 0,
+        rotationRateY: 0,
+        rotationRateZ: 0,
+        bytes: Uint8List.fromList(const <int>[0, 0, 0, 1, 0x65]),
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(
+      linkErrors.any((e) => e.id == 'link.spool.space'),
+      isFalse,
+      reason: 'unread storage never triggers link.spool.space',
+    );
+    expect(
+      spoolDir.listSync().whereType<File>(),
+      isNotEmpty,
+      reason: 'spool file is written when storage read failed',
+    );
+    await warnCompleter.future.timeout(const Duration(seconds: 3));
+  });
+
+  test('sendHello updates the hello sent on reconnect', () async {
+    final pc = await _LoopbackPc.start(certDir);
+    addTearDown(pc.close);
+    final spoolDir = Directory.systemTemp.createTempSync('aimcam_spool_h_');
+    addTearDown(() {
+      if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+    });
+
+    final hellos = <pl.HelloMessage>[];
+    final hello3 = Completer<pl.HelloMessage>();
+    final sub = pc.incoming.listen((msg) {
+      if (msg is pl.HelloMessage) {
+        hellos.add(msg);
+        if (hellos.length == 3 && !hello3.isCompleted) {
+          hello3.complete(msg);
+        }
+      }
+    });
+    addTearDown(sub.cancel);
+
+    final repo = LinkRepository(spoolDir: spoolDir, wsPort: pc.server.port);
+    addTearDown(repo.dispose);
+
+    final camera = FakeCameraBackend();
+    addTearDown(camera.dispose);
+    final scan = (await camera.scan() as Ok<CapabilityReport>).value;
+    final pairing =
+        (PairingRecord.parseQrUrl(pc.qrUrl) as Ok<PairingRecord>).value;
+    expect(
+      await repo.connect(pairing, scan.toFilteredHello(const PhoneSendPrefs())),
+      isA<Ok<void>>(),
+    );
+
+    final ctrl = await pc.controlSocket.timeout(const Duration(seconds: 3));
+    ctrl.add(
+      jsonEncode(<String, Object?>{
+        'type': 'welcome',
+        'protocol': 1,
+        'shared': 'a1b2c3d',
+        'ackSeq': 0,
+        'take': null,
+      }),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    final updated = scan.toFilteredHello(
+      const PhoneSendPrefs(sendImu: false, allowTorch: false),
+    );
+    expect(await repo.sendHello(updated), isA<Ok<void>>());
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    await pc.dropClients();
+    final reconnectedHello = await hello3.future.timeout(
+      const Duration(seconds: 5),
+    );
+    expect(
+      reconnectedHello.imu.gravity,
+      isFalse,
+      reason: 'reconnect transmits the latest hello opt-outs',
+    );
+    expect(reconnectedHello.imu.gyroHz, 0);
+  });
 }

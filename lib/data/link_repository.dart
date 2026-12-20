@@ -66,6 +66,9 @@ final class LinkRepository implements LinkClient {
   pl.TakeLink? _client;
   StreamSubscription<pl.ControlMessage>? _sub;
   StreamSubscription<pl.LinkConnectionState>? _stateSub;
+  StreamSubscription<pl.Err<Object?>>? _errorSub;
+  pl.Err<Object?>? _lastClientError;
+  int? _expiresDays;
   String _pcName = 'DESKTOP';
   bool _wasReconnecting = false;
 
@@ -127,7 +130,7 @@ final class LinkRepository implements LinkClient {
       _log.warn('link: bad hello (${err.id}): ${err.message}');
       return err.retype();
     }
-    await _poller.prime();
+    await _poller.prime(onWarn: _log.warn);
     final parsedHello = (helloMsg as Ok<pl.HelloMessage>).value;
     final connResult = await pl.TakeLink.connect(
       target: (targetResult as Ok<pl.LinkTarget>).value,
@@ -152,25 +155,28 @@ final class LinkRepository implements LinkClient {
   void _attachLink(pl.TakeLink link, String name, int? expiresDays) {
     _client = link;
     _pcName = name;
+    _expiresDays = expiresDays;
+    _lastClientError = null;
     _wasReconnecting = false;
     _log.info('link: connected to $_pcName');
     _stateSub = link.client.connectionStates.listen(_onConnectionState);
+    _errorSub = link.client.errors.listen((err) {
+      _lastClientError = err;
+      _log.warn('link: error (${err.id}): ${err.message}');
+      _emit(LinkError(id: err.id, message: err.message, fix: err.fix));
+    });
     _sub = link.client.incoming.listen(
       _onIncomingMessage,
       onDone: () {
         _poller.stop();
         _client = null;
-        final reason = link.refusal?.message ?? 'Link closed by AImation.';
+        final reason =
+            link.refusal?.message ??
+            _lastClientError?.message ??
+            'Link closed by AImation.';
         _log.info('link: closed ($reason)');
         _emit(LinkDisconnected(reason));
       },
-    );
-    _poller.start(
-      link: link,
-      clock: _clock,
-      expiresDays: expiresDays,
-      onStatus: _emit,
-      onWarn: _log.warn,
     );
   }
 
@@ -195,6 +201,16 @@ final class LinkRepository implements LinkClient {
       case pl.WelcomeMessage(:final take):
         final suffix = take == null ? '' : ' (active take $take)';
         _log.info('link: welcomed by $_pcName$suffix');
+        final link = _client;
+        if (link != null) {
+          _poller.start(
+            link: link,
+            clock: _clock,
+            expiresDays: _expiresDays,
+            onStatus: _emit,
+            onWarn: _log.warn,
+          );
+        }
       case pl.ErrorMessage(:final id, :final message):
         _log.warn('link: PC error ($id): $message');
       case _:
@@ -208,7 +224,9 @@ final class LinkRepository implements LinkClient {
   Future<Result<void>> sendHello(Map<String, Object?> hello) async =>
       switch (_parseHello(hello)) {
         final Err<pl.HelloMessage> err => err.retype(),
-        Ok(:final value) => _sendControl(value),
+        Ok(:final value) => _withClient(
+          (link) => link.client.updateHello(value),
+        ),
       };
 
   @override
@@ -247,8 +265,12 @@ final class LinkRepository implements LinkClient {
     _poller.stop();
     await _stateSub?.cancel();
     _stateSub = null;
+    await _errorSub?.cancel();
+    _errorSub = null;
     await _sub?.cancel();
     _sub = null;
+    _lastClientError = null;
+    _expiresDays = null;
     final client = _client;
     _client = null;
     _cache.clear();

@@ -92,6 +92,16 @@ void main() {
     ) as Ok<PhoneLinkClient>).value;
     addTearDown(client.close);
 
+    final ctrl = await pc.controlSocket;
+    ctrl.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
+
     final payload = Uint8List(4096);
     client.sendMediaFrame(
       testFrameHeader(
@@ -217,5 +227,81 @@ void main() {
     );
     expect(callerSpool.containsSeq(2), isTrue);
     expect(pc.mediaHeaders.any((h) => h.seq == 2), isTrue);
+  });
+
+  test('no log or status leaves before welcome, and a refused hello loses no log line', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+
+    final log = PhoneLog(clock: StopwatchClock());
+    log.info('buffered before connect');
+
+    final refused = (await PhoneLinkClient.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      log: log,
+      statusInputs: () => const StatusInputs(
+        fps: 60.0,
+        thermal: ThermalState.nominal,
+        battery: 0.85,
+        charging: false,
+        freeStorageMb: 32000,
+        expiresDays: 6,
+      ),
+      statusInterval: const Duration(milliseconds: 20),
+    ) as Ok<PhoneLinkClient>).value;
+    addTearDown(refused.close);
+
+    final ctrl1 = await pc.controlSocket;
+    await Future<void>.delayed(const Duration(milliseconds: 70));
+    expect(
+      pc.controlMessages.whereType<LogMessage>(),
+      isEmpty,
+      reason: 'no log line leaves before welcome',
+    );
+    expect(
+      pc.controlMessages.whereType<StatusMessage>(),
+      isEmpty,
+      reason: 'no status message leaves before welcome',
+    );
+
+    ctrl1.add(
+      const ErrorMessage(
+        id: 'camera.app.busy',
+        message: 'Another phone is linked.',
+        fix: 'Close the other phone.',
+      ).toJsonString(),
+    );
+    await pc.closeClients();
+    await refused.done.timeout(const Duration(seconds: 3));
+
+    final nextCtrl = pc.controlSocketStream.first;
+    final accepted = (await PhoneLinkClient.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      log: log,
+    ) as Ok<PhoneLinkClient>).value;
+    addTearDown(accepted.close);
+
+    final ctrl2 = await nextCtrl.timeout(const Duration(seconds: 3));
+    ctrl2.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(
+      pc.controlMessages.whereType<LogMessage>().map((m) => m.line),
+      contains('buffered before connect'),
+      reason: 'refused hello preserves buffered log lines for the next welcome',
+    );
   });
 }

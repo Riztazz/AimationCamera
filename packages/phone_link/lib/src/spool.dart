@@ -33,7 +33,7 @@ final class MediaSpool {
   /// Segment size, total byte cap, and minimum free storage limits.
   final SpoolPolicy policy;
 
-  final int Function()? _readFreeStorageBytes;
+  final int? Function()? _readFreeStorageBytes;
   final SplayTreeMap<int, _SpoolEntry> _entries =
       SplayTreeMap<int, _SpoolEntry>();
   final Map<String, TakeSegments> _takes = <String, TakeSegments>{};
@@ -174,13 +174,18 @@ final class MediaSpool {
   Result<void> _append(FrameHeader header, Uint8List payload) {
     final takeSegments = _takes.putIfAbsent(_activeTake, TakeSegments.new);
     if (!takeSegments.spaceChecked) {
-      takeSegments.spaceChecked = true;
       final freeReader = _readFreeStorageBytes;
-      if (freeReader != null) {
-        final spaceErr = checkSpoolFreeSpace(freeReader(), policy, _activeTake);
-        if (spaceErr != null) {
-          _stoppedTakes.add(_activeTake);
-          return spaceErr;
+      if (freeReader == null) {
+        takeSegments.spaceChecked = true;
+      } else {
+        final freeBytes = freeReader();
+        if (freeBytes != null) {
+          takeSegments.spaceChecked = true;
+          final spaceErr = checkSpoolFreeSpace(freeBytes, policy, _activeTake);
+          if (spaceErr != null) {
+            _stoppedTakes.add(_activeTake);
+            return spaceErr;
+          }
         }
       }
     }

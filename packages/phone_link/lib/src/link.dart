@@ -20,7 +20,7 @@ part 'link_session.dart';
 
 /// Dual-socket TLS WebSocket client for `/control` and `/media` with spool, reconnect, status, and log forwarding.
 final class PhoneLinkClient {
-  final HelloMessage _hello;
+  HelloMessage _hello;
   final Clock _clock;
   final MediaSpool? _ownedSpool;
   final MediaOutbox _outbox;
@@ -81,7 +81,7 @@ final class PhoneLinkClient {
     MediaSpool? spool,
     Directory? spoolDir,
     SpoolPolicy spoolPolicy = const SpoolPolicy(),
-    int Function()? readFreeStorageBytes,
+    int? Function()? readFreeStorageBytes,
     ReconnectConfig? reconnect,
     PhoneLog? log,
     StatusInputs Function()? statusInputs,
@@ -122,7 +122,6 @@ final class PhoneLinkClient {
       await client.close();
       return err.retype();
     }
-    log?.attach(client.sendControl);
     if (statusInputs != null) {
       client.startStatus(statusInputs, interval: statusInterval);
     }
@@ -152,6 +151,9 @@ final class PhoneLinkClient {
   /// Whether this link is permanently closed.
   bool get isClosed => _closed;
 
+  /// Whether the current connection attempt has received a `welcome` from AImation.
+  bool get isWelcomed => _attemptWelcomed;
+
   /// Whether this link is currently offline or draining spooled frames after a drop.
   bool get isReconnecting => _state == LinkConnectionState.reconnecting;
 
@@ -164,6 +166,12 @@ final class PhoneLinkClient {
   /// Builds a [StatusMessage] from [inputs], measured socket Mbit/s, [spoolSeconds], and [droppedFrames].
   StatusMessage buildStatus(StatusInputs inputs) =>
       _statusMeter.build(inputs, spoolS: spoolSeconds);
+
+  /// Replaces the `hello` sent on future reconnects and transmits [hello] now.
+  Result<void> updateHello(HelloMessage hello) {
+    _hello = hello;
+    return sendControl(hello);
+  }
 
   /// Sends one [ControlMessage] as exact compact JSON text on `/control`.
   Result<void> sendControl(ControlMessage message) {
@@ -222,7 +230,12 @@ final class PhoneLinkClient {
     _statusMeter.resetWindow();
     _statusTimer?.cancel();
     _statusTimer = Timer.periodic(interval, (_) {
-      if (_closed || _sockets == null || _outbox.isBuffering) return;
+      if (_closed ||
+          _sockets == null ||
+          !_attemptWelcomed ||
+          _outbox.isBuffering) {
+        return;
+      }
       if (sendControl(buildStatus(readInputs())) case final Err<void> err) {
         _emitError(err.retype());
       }

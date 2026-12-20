@@ -286,6 +286,14 @@ void main() {
     addTearDown(link.close);
 
     final ctrl = await pc.controlSocket;
+    ctrl.add(
+      const WelcomeMessage(
+        protocol: 1,
+        shared: 'a1b2c3d',
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
     ctrl.add(const SyncMessage(t0Ns: 12345).toJsonString());
 
     final syncedMsg = await synced.future.timeout(const Duration(seconds: 2));
