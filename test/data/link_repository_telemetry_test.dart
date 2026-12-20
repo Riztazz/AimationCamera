@@ -382,9 +382,11 @@ void main() {
       if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
     });
 
+    final log = pl.PhoneLog(clock: pl.StopwatchClock());
     final repo = LinkRepository(
       spoolDir: spoolDir,
       wsPort: pc.server.port,
+      log: log,
       readDeviceStatus: () async => const pl.Err<DeviceStatus>(
         id: 'camera.status',
         message: 'Status unavailable.',
@@ -399,17 +401,6 @@ void main() {
     });
     addTearDown(evSub.cancel);
 
-    final warnCompleter = Completer<pl.LogMessage>();
-    final logSub = pc.incoming.listen((msg) {
-      if (msg is pl.LogMessage &&
-          msg.level == pl.LogLevel.warn &&
-          msg.line.contains('camera.status') &&
-          !warnCompleter.isCompleted) {
-        warnCompleter.complete(msg);
-      }
-    });
-    addTearDown(logSub.cancel);
-
     final camera = FakeCameraBackend();
     addTearDown(camera.dispose);
     final scan = (await camera.scan() as Ok<CapabilityReport>).value;
@@ -418,6 +409,13 @@ void main() {
     expect(
       await repo.connect(pairing, scan.toFilteredHello(const PhoneSendPrefs())),
       isA<Ok<void>>(),
+    );
+    expect(
+      log.lines.any(
+        (l) => l.level == pl.LogLevel.warn && l.line.contains('camera.status'),
+      ),
+      isTrue,
+      reason: 'prime logs the failed deviceStatus read before welcome',
     );
 
     final ctrl = await pc.controlSocket.timeout(const Duration(seconds: 3));
@@ -474,7 +472,79 @@ void main() {
       isNotEmpty,
       reason: 'spool file is written when storage read failed',
     );
-    await warnCompleter.future.timeout(const Duration(seconds: 3));
+  });
+
+  test('disposing LinkRepository during a pending connect closes the new link and starts no poller', () async {
+    final pc = await _LoopbackPc.start(certDir);
+    addTearDown(pc.close);
+    final spoolDir = Directory.systemTemp.createTempSync('aimcam_spool_d_');
+    addTearDown(() {
+      if (spoolDir.existsSync()) spoolDir.deleteSync(recursive: true);
+    });
+
+    var deviceReads = 0;
+    final repo = LinkRepository(
+      spoolDir: spoolDir,
+      wsPort: pc.server.port,
+      statusInterval: const Duration(milliseconds: 20),
+      readDeviceStatus: () async {
+        deviceReads++;
+        return Ok<DeviceStatus>(
+          DeviceStatus(
+            batteryPercent: 80,
+            charging: false,
+            thermalState: 'nominal',
+            freeStorageMb: 8000,
+          ),
+        );
+      },
+    );
+    addTearDown(repo.dispose);
+
+    final camera = FakeCameraBackend();
+    addTearDown(camera.dispose);
+    final scan = (await camera.scan() as Ok<CapabilityReport>).value;
+    final pairing =
+        (PairingRecord.parseQrUrl(pc.qrUrl) as Ok<PairingRecord>).value;
+
+    Future<void>? disposeFuture;
+    final ctrlSub = pc.controlSockets.listen((ws) {
+      disposeFuture ??= repo.dispose();
+      ws.add(
+        jsonEncode(<String, Object?>{
+          'type': 'welcome',
+          'protocol': 1,
+          'shared': 'a1b2c3d',
+          'ackSeq': 0,
+          'take': null,
+        }),
+      );
+    });
+    addTearDown(ctrlSub.cancel);
+
+    final result = await repo.connect(
+      pairing,
+      scan.toFilteredHello(const PhoneSendPrefs()),
+    );
+    await disposeFuture;
+    final readsAtDispose = deviceReads;
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    expect(
+      result,
+      isA<pl.Err<void>>(),
+      reason: 'connect returning after dispose reports closed error',
+    );
+    expect(
+      repo.isConnected,
+      isFalse,
+      reason: 'disposed repository does not attach the late TakeLink',
+    );
+    expect(
+      deviceReads,
+      readsAtDispose,
+      reason: 'disposed repository starts no status poller timer',
+    );
   });
 
   test('sendHello updates the hello sent on reconnect', () async {

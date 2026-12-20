@@ -71,6 +71,8 @@ final class LinkRepository implements LinkClient {
   int? _expiresDays;
   String _pcName = 'DESKTOP';
   bool _wasReconnecting = false;
+  bool _disposed = false;
+  int _connectGen = 0;
 
   @override
   Stream<LinkEvent> get events => _events.stream;
@@ -107,7 +109,10 @@ final class LinkRepository implements LinkClient {
     PairingRecord pairing,
     Map<String, Object?> hello,
   ) async {
+    if (_disposed) return _closedErr;
     await disconnect();
+    if (_disposed) return _closedErr;
+    final gen = ++_connectGen;
     _cache.clear();
     if (_readHostTimeNs != null) {
       if (await _clock.syncWith(_readHostTimeNs) case Err(
@@ -116,6 +121,7 @@ final class LinkRepository implements LinkClient {
       )) {
         _log.warn('clock: sync failed ($id): $message');
       }
+      if (_disposed || gen != _connectGen) return _closedErr;
     }
     _log.info('link: connecting to ${pairing.pcName}');
     final targetResult = _wsPort == null
@@ -131,6 +137,7 @@ final class LinkRepository implements LinkClient {
       return err.retype();
     }
     await _poller.prime(onWarn: _log.warn);
+    if (_disposed || gen != _connectGen) return _closedErr;
     final parsedHello = (helloMsg as Ok<pl.HelloMessage>).value;
     final connResult = await pl.TakeLink.connect(
       target: (targetResult as Ok<pl.LinkTarget>).value,
@@ -147,6 +154,10 @@ final class LinkRepository implements LinkClient {
         _log.warn('link: connect failed (${err.id}): ${err.message}');
         return err.retype();
       case Ok(:final value):
+        if (_disposed || gen != _connectGen) {
+          await value.close();
+          return _closedErr;
+        }
         _attachLink(value, pairing.pcName, parsedHello.expiresDays);
         return const Ok<void>(null);
     }
@@ -262,6 +273,7 @@ final class LinkRepository implements LinkClient {
 
   @override
   Future<Result<void>> disconnect() async {
+    _connectGen++;
     _poller.stop();
     await _stateSub?.cancel();
     _stateSub = null;
@@ -284,6 +296,8 @@ final class LinkRepository implements LinkClient {
 
   /// Closes the event stream and underlying link.
   Future<void> dispose() async {
+    _disposed = true;
+    _connectGen++;
     await disconnect();
     await _events.close();
   }
