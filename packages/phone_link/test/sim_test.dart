@@ -237,4 +237,73 @@ void main() {
       reason: 'clip ran through the final frame 59 after reconnecting',
     );
   });
+
+  test('bin/sim.dart shares one clock between synced replies and frame capture times', () async {
+    const connectDelay = Duration(milliseconds: 250);
+    final pc = await FakePc.start(certDir, connectDelay: connectDelay);
+    addTearDown(pc.close);
+
+    final firstVideoFrame = Completer<FrameHeader>();
+    pc.onMedia = (header) {
+      if (!firstVideoFrame.isCompleted &&
+          (header.kind == FrameKind.key || header.kind == FrameKind.delta)) {
+        firstVideoFrame.complete(header);
+      }
+    };
+
+    final proc = await Process.start(Platform.resolvedExecutable, <String>[
+      'run',
+      'bin/sim.dart',
+      '--link',
+      pc.qrUrl,
+      '--port',
+      '${pc.server.port}',
+      '--clip',
+      'test/fixtures/clip_360p30.h264',
+      '--report',
+      '../../shared/phone-link/hello-iphone.json',
+      '--fps',
+      '60',
+      '--loop',
+    ]);
+    final stderrFuture = proc.stderr.transform(utf8.decoder).join();
+    unawaited(proc.stdout.drain<void>());
+
+    final serverControl = await pc.controlSocket.timeout(
+      const Duration(seconds: 5),
+    );
+    final frame = await firstVideoFrame.future.timeout(
+      const Duration(seconds: 5),
+    );
+    final syncedReady = Completer<SyncedMessage>();
+    pc.onControl = (_, msg) {
+      if (msg is SyncedMessage && !syncedReady.isCompleted) {
+        syncedReady.complete(msg);
+      }
+    };
+    serverControl.add(const SyncMessage(t0Ns: 1).toJsonString());
+    final synced = await syncedReady.future.timeout(const Duration(seconds: 5));
+
+    await pc.closeClients();
+    final exit = await proc.exitCode.timeout(
+      const Duration(seconds: 5),
+      onTimeout: () {
+        proc.kill();
+        fail('sim timed out');
+      },
+    );
+    expect(exit, 0, reason: 'sim stderr: ${await stderrFuture}');
+    expect(
+      frame.captureTimeNs,
+      greaterThanOrEqualTo(200 * 1000 * 1000),
+      reason:
+          'SimSession clock must start before the connect handshake, not after',
+    );
+    expect(
+      (synced.t1Ns - frame.captureTimeNs).abs(),
+      lessThan(150 * 1000 * 1000),
+      reason:
+          'synced t1_ns and frame captureTime_ns must come from the same clock',
+    );
+  });
 }

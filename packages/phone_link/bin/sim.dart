@@ -52,10 +52,11 @@ Future<Result<void>> _run(SimArgs args) async {
 
   final spoolDir = Directory.systemTemp.createTempSync('phone_link_sim_spool_');
   try {
+    final clock = StopwatchClock();
     final connected = await PhoneLinkClient.connect(
       target: (target as Ok<LinkTarget>).value,
       hello: sent,
-      clock: StopwatchClock(),
+      clock: clock,
       spoolDir: spoolDir,
       reconnect: args.dropAfter != null ? const ReconnectConfig() : null,
     );
@@ -65,7 +66,7 @@ Future<Result<void>> _run(SimArgs args) async {
       hello: sent,
       video: (video as Ok<SimVideo>).value,
       fps: args.fps,
-      clock: StopwatchClock(),
+      clock: clock,
       dropAfter: args.dropAfter,
       dropFor: args.dropFor,
     ).run(clip, loop: args.loop);

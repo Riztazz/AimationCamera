@@ -32,13 +32,22 @@ final class FakePc {
   int controlConnections = 0;
   int mediaConnections = 0;
 
-  FakePc._(this.server, this.fingerprintHex, this.key) {
+  /// Delay before upgrading `/media`, used to test clock sharing across connect.
+  final Duration connectDelay;
+
+  FakePc._(
+    this.server,
+    this.fingerprintHex,
+    this.key, {
+    this.connectDelay = Duration.zero,
+  }) {
     unawaited(_serve());
   }
 
   static Future<FakePc> start(
     Directory certDir, {
     String key = 'testkey123',
+    Duration connectDelay = Duration.zero,
   }) async {
     final certPath = '${certDir.path}/cert.pem';
     final keyPath = '${certDir.path}/key.pem';
@@ -80,7 +89,7 @@ final class FakePc {
       0,
       ctx,
     );
-    return FakePc._(server, fp, key);
+    return FakePc._(server, fp, key, connectDelay: connectDelay);
   }
 
   String get qrUrl =>
@@ -117,6 +126,9 @@ final class FakePc {
         req.response.statusCode = HttpStatus.forbidden;
         await req.response.close();
         continue;
+      }
+      if (req.uri.path == '/media' && connectDelay > Duration.zero) {
+        await Future<void>.delayed(connectDelay);
       }
       final ws = await WebSocketTransformer.upgrade(req);
       if (req.uri.path == '/control') {
