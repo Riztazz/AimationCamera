@@ -1,9 +1,14 @@
+import 'dart:async';
+
+import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/camera_backend.dart';
 import 'package:aimation_camera/data/camera_models.dart';
 import 'package:aimation_camera/data/link_repository.dart';
 import 'package:aimation_camera/data/pairing_store.dart';
 import 'package:aimation_camera/ui/live/live_view_model.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phone_link/phone_link.dart' show Ok, Result, SettingsMessage;
 
 void main() {
   test('LiveViewModel tracks frames, record, cue, and link drop', () async {
@@ -61,4 +66,254 @@ void main() {
     await camera.dispose();
     await link.dispose();
   });
+
+  testWidgets(
+    'a cue clears back to CueNone when its duration ends and on dispose',
+    (WidgetTester tester) async {
+      final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+      final link = FakeLinkClient();
+      final store = MemoryPairingStore();
+      final vm = LiveViewModel(camera: camera, link: link, store: store);
+
+      await vm.start();
+
+      link.emit(const LinkCue(CueCountdown(3, durationMs: 250)));
+      await tester.pump();
+      expect(vm.state.activeCue, isA<CueCountdown>());
+
+      await tester.pump(const Duration(milliseconds: 249));
+      expect(
+        vm.state.activeCue,
+        isA<CueCountdown>(),
+        reason: 'cue stays active until durationMs elapses',
+      );
+
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(
+        vm.state.activeCue,
+        isA<CueNone>(),
+        reason: 'cue clears back to CueNone once durationMs elapses',
+      );
+
+      link.emit(const LinkCue(CueStart(durationMs: 300)));
+      await tester.pump();
+      expect(vm.state.activeCue, isA<CueStart>());
+
+      vm.dispose();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      await camera.dispose();
+      await link.dispose();
+    },
+  );
+
+  test('a cue clears back to CueNone on disconnect and on start', () async {
+    final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+    final link = FakeLinkClient();
+    final store = MemoryPairingStore();
+    final vm = LiveViewModel(camera: camera, link: link, store: store);
+
+    await vm.start();
+    link.emit(const LinkCue(CueCountdown(3)));
+    await Future<void>.delayed(Duration.zero);
+    expect(vm.state.activeCue, isA<CueCountdown>());
+
+    await vm.disconnect();
+    expect(
+      vm.state.activeCue,
+      isA<CueNone>(),
+      reason: 'disconnect clears any active cue',
+    );
+
+    await link.connect(_pairing, const <String, Object?>{});
+    await vm.start();
+    link.emit(const LinkCue(CueStart()));
+    await Future<void>.delayed(Duration.zero);
+    expect(vm.state.activeCue, isA<CueStart>());
+
+    await vm.start();
+    expect(
+      vm.state.activeCue,
+      isA<CueNone>(),
+      reason: 'starting a new Live session clears any prior cue',
+    );
+
+    vm.dispose();
+    await camera.dispose();
+    await link.dispose();
+  });
+
+  testWidgets('a Welcome with no active take cancels the recording timer', (
+    WidgetTester tester,
+  ) async {
+    final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+    final link = FakeLinkClient();
+    final store = MemoryPairingStore();
+    final vm = LiveViewModel(camera: camera, link: link, store: store);
+
+    await vm.start();
+    link.emit(const LinkRecord('take-1'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(vm.state.isRecording, isTrue);
+    expect(vm.state.recordingSeconds, 2);
+
+    link.emit(const LinkWelcome(pcName: 'PC'));
+    await tester.pump();
+    expect(vm.state.isRecording, isFalse);
+
+    var notifications = 0;
+    vm.addListener(() => notifications++);
+    await tester.pump(const Duration(seconds: 3));
+    expect(
+      notifications,
+      0,
+      reason: 'Welcome with no active take cancels _recTimer',
+    );
+
+    vm.dispose();
+    await camera.dispose();
+    await link.dispose();
+  });
+
+  test('start resets frameCount, droppedFrames, waitingSeconds, wifiState, and lastFrameIndex', () async {
+    final camera = _ManualFrameCamera();
+    final link = FakeLinkClient();
+    final store = MemoryPairingStore();
+    final vm = LiveViewModel(camera: camera, link: link, store: store);
+
+    await vm.start();
+    camera.emitFrame(_frame(10));
+    camera.emitFrame(_frame(15));
+    link.emit(
+      const LinkStatus(
+        batteryPercent: 80,
+        charging: false,
+        thermalState: 'nominal',
+        freeStorageMb: 4000,
+        spoolSeconds: 2.5,
+        isReconnecting: false,
+      ),
+    );
+    link.emit(const LinkDisconnected('Link dropped'));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(vm.state.frameCount, 2);
+    expect(vm.state.droppedFrames, 4);
+    expect(vm.state.waitingSeconds, 2.5);
+    expect(vm.state.wifiState, 'lost');
+
+    await link.connect(_pairing, const <String, Object?>{});
+    await vm.start();
+    expect(vm.state.frameCount, 0, reason: 'new session resets frameCount');
+    expect(
+      vm.state.droppedFrames,
+      0,
+      reason: 'new session resets droppedFrames',
+    );
+    expect(
+      vm.state.waitingSeconds,
+      0.0,
+      reason: 'new session resets waitingSeconds',
+    );
+    expect(vm.state.wifiState, 'good', reason: 'new session resets wifiState');
+
+    camera.emitFrame(_frame(100));
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      vm.state.droppedFrames,
+      0,
+      reason: 'new session resets _lastFrameIndex so first frame is not a gap',
+    );
+
+    vm.dispose();
+    await camera.dispose();
+    await link.dispose();
+  });
 }
+
+final class _ManualFrameCamera implements CameraBackend {
+  final FakeCameraBackend _inner = FakeCameraBackend(
+    frameInterval: const Duration(hours: 1),
+  );
+  final StreamController<Result<EncodedFrame>> _frames =
+      StreamController<Result<EncodedFrame>>.broadcast();
+
+  void emitFrame(EncodedFrame frame) => _frames.add(Ok<EncodedFrame>(frame));
+
+  @override
+  Stream<Result<EncodedFrame>> get frames => _frames.stream;
+
+  @override
+  Future<Result<CapabilityReport>> scan() => _inner.scan();
+
+  @override
+  Future<Result<SettingsMessage>> configure(CameraConfig config) =>
+      _inner.configure(config);
+
+  @override
+  Future<Result<SettingsMessage>> set(CameraControls controls) =>
+      _inner.set(controls);
+
+  @override
+  Future<Result<void>> start() => _inner.start();
+
+  @override
+  Future<Result<void>> stop() => _inner.stop();
+
+  @override
+  Stream<String> get logs => _inner.logs;
+
+  @override
+  Future<Result<void>> requestKeyFrame() => _inner.requestKeyFrame();
+
+  @override
+  Future<Result<int?>> aimTextureId() => _inner.aimTextureId();
+
+  @override
+  Future<Result<int>> hostTimeNs() => _inner.hostTimeNs();
+
+  @override
+  Future<Result<DeviceStatus>> deviceStatus() => _inner.deviceStatus();
+
+  @override
+  Future<Result<int?>> expiresDays() => _inner.expiresDays();
+
+  Future<void> dispose() async {
+    await _frames.close();
+    await _inner.dispose();
+  }
+}
+
+final _pairing = PairingRecord(
+  address: 'https://192.168.1.20:47613/?key=k&fp=${'a' * 64}&v=1',
+  pcName: 'PC',
+  host: '192.168.1.20',
+  key: 'k',
+  fingerprint: 'a' * 64,
+);
+
+EncodedFrame _frame(int index) => EncodedFrame(
+  stream: 0,
+  kind: 2,
+  flags: 0x36,
+  frameIndex: index,
+  captureTimeNs: index * 16666667,
+  exposureNs: 4000000,
+  iso: 320,
+  lensPosition: 0.5,
+  fx: 2800,
+  fy: 2800,
+  cx: 1920,
+  cy: 1080,
+  zoom: 1.0,
+  width: 3840,
+  height: 2160,
+  gravityX: 0,
+  gravityY: -1,
+  gravityZ: 0,
+  rotationRateX: 0,
+  rotationRateY: 0,
+  rotationRateZ: 0,
+  bytes: Uint8List.fromList(const <int>[0, 0, 0, 1, 0x41]),
+);

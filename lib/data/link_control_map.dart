@@ -24,11 +24,16 @@ LinkEvent? mapControlMessage(pl.ControlMessage msg, {required String pcName}) =>
       pl.SetMessage() => LinkSet(mapCameraControls(msg)),
       pl.RecordMessage(:final take) => LinkRecord(take),
       pl.StopMessage(:final take) => LinkStop(take),
-      pl.CueMessage(:final kind, :final count) => LinkCue(switch (kind) {
-        pl.CueKind.countdown => CueCountdown(count ?? 3),
-        pl.CueKind.start => const CueStart(),
-        pl.CueKind.stop => const CueStop(),
-      }),
+      pl.CueMessage(:final kind, :final count, :final durationMs) => LinkCue(
+        switch (kind) {
+          pl.CueKind.countdown => CueCountdown(
+            count ?? 3,
+            durationMs: durationMs,
+          ),
+          pl.CueKind.start => CueStart(durationMs: durationMs),
+          pl.CueKind.stop => CueStop(durationMs: durationMs),
+        },
+      ),
       pl.ErrorMessage(:final id, :final message, :final fix) => LinkError(
         id: id,
         message: message,

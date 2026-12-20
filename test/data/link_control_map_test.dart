@@ -90,28 +90,43 @@ void main() {
       );
       final cue =
           mapControlMessage(
-                const pl.CueMessage(kind: pl.CueKind.countdown, count: 2),
+                const pl.CueMessage(
+                  kind: pl.CueKind.countdown,
+                  count: 2,
+                  durationMs: 600,
+                ),
                 pcName: 'PC',
               )!
               as LinkCue;
       expect((cue.cue as CueCountdown).seconds, 2);
       expect(
-        (mapControlMessage(
-                  const pl.CueMessage(kind: pl.CueKind.start),
-                  pcName: 'PC',
-                )!
-                as LinkCue)
-            .cue,
-        isA<CueStart>(),
+        cue.cue.durationMs,
+        600,
+        reason: 'countdown cue carries durationMs',
       );
+      final startCue =
+          mapControlMessage(
+                const pl.CueMessage(kind: pl.CueKind.start, durationMs: 400),
+                pcName: 'PC',
+              )!
+              as LinkCue;
+      expect(startCue.cue, isA<CueStart>());
       expect(
-        (mapControlMessage(
-                  const pl.CueMessage(kind: pl.CueKind.stop),
-                  pcName: 'PC',
-                )!
-                as LinkCue)
-            .cue,
-        isA<CueStop>(),
+        startCue.cue.durationMs,
+        400,
+        reason: 'start cue carries durationMs',
+      );
+      final stopCue =
+          mapControlMessage(
+                const pl.CueMessage(kind: pl.CueKind.stop, durationMs: 500),
+                pcName: 'PC',
+              )!
+              as LinkCue;
+      expect(stopCue.cue, isA<CueStop>());
+      expect(
+        stopCue.cue.durationMs,
+        500,
+        reason: 'stop cue carries durationMs',
       );
     });
 

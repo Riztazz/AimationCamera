@@ -50,6 +50,7 @@ final class ProbeViewModel extends ChangeNotifier {
 
   final ProbeRepository _repository;
   ProbeState _state = const ProbeIdle();
+  bool _disposed = false;
 
   /// Current immutable screen state.
   ProbeState get state => _state;
@@ -85,7 +86,14 @@ final class ProbeViewModel extends ChangeNotifier {
   }
 
   void _setState(ProbeState next) {
+    if (_disposed) return;
     _state = next;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }

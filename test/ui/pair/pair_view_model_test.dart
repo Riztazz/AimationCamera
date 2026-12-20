@@ -1,9 +1,13 @@
+import 'dart:async';
+
+import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/camera_backend.dart';
 import 'package:aimation_camera/data/camera_models.dart';
 import 'package:aimation_camera/data/link_repository.dart';
 import 'package:aimation_camera/data/pairing_store.dart';
 import 'package:aimation_camera/ui/pair/pair_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phone_link/phone_link.dart' show Result, SettingsMessage;
 
 const _validQr =
     'https://192.168.1.20:47613/?key=secret123'
@@ -54,4 +58,73 @@ void main() {
     await link.dispose();
     vm.dispose();
   });
+
+  test(
+    'PairViewModel does not notify listeners when disposed during init',
+    () async {
+      final gate = Completer<void>();
+      final camera = _GatedScanCamera(gate);
+      final link = FakeLinkClient();
+      final store = MemoryPairingStore();
+      final vm = PairViewModel(camera: camera, link: link, store: store);
+
+      final initFuture = vm.init();
+      vm.dispose();
+      gate.complete();
+      await initFuture;
+
+      await camera.dispose();
+      await link.dispose();
+    },
+  );
+}
+
+final class _GatedScanCamera implements CameraBackend {
+  _GatedScanCamera(this._gate);
+
+  final Completer<void> _gate;
+  final FakeCameraBackend _inner = FakeCameraBackend();
+
+  @override
+  Future<Result<CapabilityReport>> scan() async {
+    await _gate.future;
+    return _inner.scan();
+  }
+
+  @override
+  Future<Result<SettingsMessage>> configure(CameraConfig config) =>
+      _inner.configure(config);
+
+  @override
+  Future<Result<SettingsMessage>> set(CameraControls controls) =>
+      _inner.set(controls);
+
+  @override
+  Future<Result<void>> start() => _inner.start();
+
+  @override
+  Future<Result<void>> stop() => _inner.stop();
+
+  @override
+  Stream<Result<EncodedFrame>> get frames => _inner.frames;
+
+  @override
+  Stream<String> get logs => _inner.logs;
+
+  @override
+  Future<Result<void>> requestKeyFrame() => _inner.requestKeyFrame();
+
+  @override
+  Future<Result<int?>> aimTextureId() => _inner.aimTextureId();
+
+  @override
+  Future<Result<int>> hostTimeNs() => _inner.hostTimeNs();
+
+  @override
+  Future<Result<DeviceStatus>> deviceStatus() => _inner.deviceStatus();
+
+  @override
+  Future<Result<int?>> expiresDays() => _inner.expiresDays();
+
+  Future<void> dispose() => _inner.dispose();
 }

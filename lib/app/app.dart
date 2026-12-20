@@ -25,6 +25,7 @@ final class AimationCameraApp extends StatefulWidget {
     super.key,
     this.cameraBackend,
     this.linkClient,
+    this.createLink,
     this.pairingStore,
     this.probeGateway,
   });
@@ -32,8 +33,12 @@ final class AimationCameraApp extends StatefulWidget {
   /// Optional camera backend override.
   final CameraBackend? cameraBackend;
 
-  /// Optional link client override.
+  /// Optional link client override (owned by the caller).
   final LinkClient? linkClient;
+
+  /// Optional factory for creating a [LinkClient] owned by this widget.
+  @visibleForTesting
+  final LinkClient Function()? createLink;
 
   /// Optional pairing store override.
   final PairingStore? pairingStore;
@@ -50,6 +55,8 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
   late final CameraBackend _camera;
   late final LinkClient _link;
   late final PairingStore _store;
+  late final bool _ownsCamera;
+  late final bool _ownsLink;
   late final PairViewModel _pairVm;
   late final LiveViewModel _liveVm;
   late final SettingsViewModel _settingsVm;
@@ -65,11 +72,14 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
     final screen = !kIsWeb && !isMobile
         ? (Platform.environment['AIMATION_SCREEN'] ?? '')
         : '';
+    _ownsCamera = widget.cameraBackend == null;
     _camera =
         widget.cameraBackend ??
         (isMobile ? PigeonCameraBackend() : FakeCameraBackend());
+    _ownsLink = widget.linkClient == null;
     _link =
         widget.linkClient ??
+        widget.createLink?.call() ??
         (screen == 'live'
             ? FakeLinkClient()
             : LinkRepository(
@@ -107,6 +117,19 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
     _liveVm.dispose();
     _settingsVm.dispose();
     _probeVm.dispose();
+    if (_ownsLink) {
+      switch (_link) {
+        case final LinkRepository repo:
+          unawaited(repo.dispose());
+        case final FakeLinkClient fake:
+          unawaited(fake.dispose());
+      }
+    }
+    if (_ownsCamera) {
+      if (_camera case final FakeCameraBackend fake) {
+        unawaited(fake.dispose());
+      }
+    }
     super.dispose();
   }
 

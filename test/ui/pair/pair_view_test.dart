@@ -6,6 +6,7 @@ import 'package:aimation_camera/ui/pair/pair_view.dart';
 import 'package:aimation_camera/ui/pair/pair_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 void main() {
   testWidgets('PairView shows instruction, paste field, and Reconnect button', (
@@ -98,6 +99,57 @@ void main() {
         find.text('This app expires in 3 days'),
         findsOneWidget,
         reason: '3 days left warns on Pair',
+      );
+
+      vm.dispose();
+      await camera.dispose();
+      await link.dispose();
+    },
+  );
+
+  testWidgets(
+    'PairView accepts a new QR scan after Disconnect resets pairing',
+    (WidgetTester tester) async {
+      final qr = 'https://192.168.1.20:47613/?key=abc&fp=${'a' * 64}&v=1';
+      final camera = FakeCameraBackend();
+      final link = FakeLinkClient();
+      final store = MemoryPairingStore();
+      final vm = PairViewModel(camera: camera, link: link, store: store);
+
+      var pairedCount = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PairView(
+            viewModel: vm,
+            useQrScanner: true,
+            onPaired: () => pairedCount++,
+            onOpenSettings: () {},
+          ),
+        ),
+      );
+
+      final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
+      final capture = BarcodeCapture(
+        barcodes: <Barcode>[Barcode(rawValue: qr)],
+      );
+
+      scanner.onDetect?.call(capture);
+      await tester.pumpAndSettle();
+      expect(pairedCount, 1, reason: 'first QR scan pairs and opens Live');
+      expect(vm.state.isPaired, isTrue);
+
+      vm.resetPaired();
+      await tester.pump();
+
+      final scannerAfter = tester.widget<MobileScanner>(
+        find.byType(MobileScanner),
+      );
+      scannerAfter.onDetect?.call(capture);
+      await tester.pumpAndSettle();
+      expect(
+        pairedCount,
+        2,
+        reason: 'after Disconnect resets pairing, a new QR scan pairs again',
       );
 
       vm.dispose();

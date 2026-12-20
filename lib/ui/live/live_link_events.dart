@@ -8,9 +8,20 @@ extension _LiveLinkEvents on LiveViewModel {
     switch (event) {
       case LinkWelcome(:final pcName, :final activeTake):
         _recordingTake = activeTake;
-        if (activeTake != null) unawaited(_askKeyFrame());
+        if (activeTake != null) {
+          if (_recTimer == null || !_recTimer!.isActive) {
+            _startRecTimer();
+          }
+          unawaited(_askKeyFrame());
+        } else {
+          _cancelRecTimer();
+        }
         _setState(
-          _state.copyWith(pcName: pcName, isRecording: activeTake != null),
+          _state.copyWith(
+            pcName: pcName,
+            isRecording: activeTake != null,
+            recordingSeconds: activeTake == null ? 0 : _state.recordingSeconds,
+          ),
         );
       case LinkConfigure(:final config):
         if (_recordingTake != null) {
@@ -45,10 +56,10 @@ extension _LiveLinkEvents on LiveViewModel {
       case LinkStop(:final take):
         _link.logInfo('take: stop $take');
         if (_recordingTake == take) _recordingTake = null;
-        _recTimer?.cancel();
+        _cancelRecTimer();
         _setState(_state.copyWith(isRecording: false));
       case LinkCue(:final cue):
-        _setState(_state.copyWith(activeCue: cue));
+        _showCue(cue);
       case LinkError(:final message, :final fix):
         _setState(_state.copyWith(linkError: (message: message, fix: fix)));
       case LinkStatus(
@@ -72,13 +83,15 @@ extension _LiveLinkEvents on LiveViewModel {
         _stopped = true;
         _session++;
         _recordingTake = null;
-        _recTimer?.cancel();
+        _cancelRecTimer();
+        _cancelCueTimer();
         _stopFrames();
         _stopCameraLogs();
         unawaited(_camera.stop());
         _setState(
           _state.copyWith(
             isRecording: false,
+            activeCue: const CueNone(),
             wifiState: 'lost',
             disconnectedReason: reason,
           ),

@@ -38,7 +38,31 @@ final class _PairViewState extends State<PairView> {
   bool _scanConsumed = false;
 
   @override
+  void initState() {
+    super.initState();
+    widget.viewModel.addListener(_onViewModelChanged);
+  }
+
+  @override
+  void didUpdateWidget(PairView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.viewModel != widget.viewModel) {
+      oldWidget.viewModel.removeListener(_onViewModelChanged);
+      widget.viewModel.addListener(_onViewModelChanged);
+    }
+  }
+
+  void _onViewModelChanged() {
+    // Re-arm the QR scanner once pairing ends and no attempt is in flight.
+    final state = widget.viewModel.state;
+    if (!state.isPaired && !state.isConnecting) {
+      _scanConsumed = false;
+    }
+  }
+
+  @override
   void dispose() {
+    widget.viewModel.removeListener(_onViewModelChanged);
     _urlController.dispose();
     super.dispose();
   }
@@ -138,7 +162,7 @@ final class _PairViewState extends State<PairView> {
         children: <Widget>[
           MobileScanner(
             onDetect: (BarcodeCapture capture) {
-              if (_scanConsumed) return;
+              if (_scanConsumed || widget.viewModel.state.isPaired) return;
               final raw = capture.barcodes.firstOrNull?.rawValue;
               if (raw == null || raw.isEmpty) return;
               _scanConsumed = true;

@@ -2,8 +2,11 @@ import 'camera_api.g.dart';
 
 /// Visual cue requested by AImation (`cue` control message).
 sealed class CueEvent {
-  /// Creates a cue event.
-  const CueEvent();
+  /// Creates a cue event with an optional display duration in milliseconds.
+  const CueEvent({this.durationMs});
+
+  /// Display duration in milliseconds, or null to use the default duration.
+  final int? durationMs;
 }
 
 /// No cue flash active.
@@ -15,7 +18,7 @@ final class CueNone extends CueEvent {
 /// Amber countdown cue showing [seconds].
 final class CueCountdown extends CueEvent {
   /// Creates a countdown cue.
-  const CueCountdown(this.seconds);
+  const CueCountdown(this.seconds, {super.durationMs});
 
   /// Countdown number displayed full-screen.
   final int seconds;
@@ -24,13 +27,13 @@ final class CueCountdown extends CueEvent {
 /// Green start-of-take flash.
 final class CueStart extends CueEvent {
   /// Creates a start cue.
-  const CueStart();
+  const CueStart({super.durationMs});
 }
 
 /// Red stop-of-take flash.
 final class CueStop extends CueEvent {
   /// Creates a stop cue.
-  const CueStop();
+  const CueStop({super.durationMs});
 }
 
 /// Inbound control event delivered by `LinkClient`.

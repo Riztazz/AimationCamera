@@ -63,6 +63,7 @@ final class PairViewModel extends ChangeNotifier {
   final PairingStore _store;
 
   PairState _state = const PairState();
+  bool _disposed = false;
 
   /// Current immutable screen state.
   PairState get state => _state;
@@ -70,7 +71,9 @@ final class PairViewModel extends ChangeNotifier {
   /// Loads saved pairing and scans device capabilities for expiry days.
   Future<void> init() async {
     final saved = await _store.loadPairing();
+    if (_disposed) return;
     final scanResult = await _camera.scan();
+    if (_disposed) return;
     final expires = switch (scanResult) {
       Ok(:final value) => value.expiresDays,
       Err() => null,
@@ -102,11 +105,13 @@ final class PairViewModel extends ChangeNotifier {
   }
 
   Future<bool> _connect(PairingRecord record) async {
-    if (_state.isConnecting) return false;
+    if (_disposed || _state.isConnecting) return false;
     _setState(_state.copyWith(isConnecting: true, clearError: true));
 
     final prefs = await _store.loadPrefs();
+    if (_disposed) return false;
     final scanResult = await _camera.scan();
+    if (_disposed) return false;
     final hello = switch (scanResult) {
       Ok(:final value) => value.toFilteredHello(prefs),
       Err(:final message) => () {
@@ -117,10 +122,12 @@ final class PairViewModel extends ChangeNotifier {
     if (hello == null) return false;
 
     final linkResult = await _link.connect(record, hello);
+    if (_disposed) return false;
     return switch (linkResult) {
       Err(:final message) => _fail(message),
       Ok() => () async {
         await _store.savePairing(record);
+        if (_disposed) return false;
         _setState(
           _state.copyWith(
             savedPairing: record,
@@ -146,7 +153,14 @@ final class PairViewModel extends ChangeNotifier {
   }
 
   void _setState(PairState next) {
+    if (_disposed) return;
     _state = next;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }

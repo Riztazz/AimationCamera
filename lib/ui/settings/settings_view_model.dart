@@ -69,6 +69,7 @@ final class SettingsViewModel extends ChangeNotifier {
 
   SettingsState _state = const SettingsState();
   CapabilityReport? _report;
+  bool _disposed = false;
 
   /// Current immutable screen state.
   SettingsState get state => _state;
@@ -76,7 +77,9 @@ final class SettingsViewModel extends ChangeNotifier {
   /// Loads saved switches and scans device capabilities.
   Future<void> init() async {
     final prefs = await _store.loadPrefs();
+    if (_disposed) return;
     final scanResult = await _camera.scan();
+    if (_disposed) return;
     if (scanResult case Ok(:final value)) {
       _report = value;
       _setState(
@@ -115,15 +118,24 @@ final class SettingsViewModel extends ChangeNotifier {
       _updatePrefs(_state.prefs.copyWith(flashOnCues: value), false);
 
   Future<void> _updatePrefs(PhoneSendPrefs next, bool affectsHello) async {
+    if (_disposed) return;
     _setState(_state.copyWith(prefs: next));
     await _store.savePrefs(next);
+    if (_disposed) return;
     if (affectsHello && _link.isConnected && _report != null) {
       await _link.sendHello(_report!.toFilteredHello(next));
     }
   }
 
   void _setState(SettingsState next) {
+    if (_disposed) return;
     _state = next;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }

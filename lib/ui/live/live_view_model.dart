@@ -16,6 +16,8 @@ export 'live_state.dart';
 
 part 'live_link_events.dart';
 
+const _defaultCueDuration = Duration(milliseconds: 600);
+
 /// ViewModel for the Live screen.
 final class LiveViewModel extends ChangeNotifier {
   /// Creates a live ViewModel.
@@ -34,6 +36,7 @@ final class LiveViewModel extends ChangeNotifier {
   StreamSubscription<String>? _cameraLogSub;
   StreamSubscription<LinkEvent>? _linkSub;
   Timer? _recTimer;
+  Timer? _cueTimer;
   Future<void>? _cameraWork;
   String? _recordingTake;
   int? _lastFrameIndex;
@@ -51,6 +54,10 @@ final class LiveViewModel extends ChangeNotifier {
   Future<void> start() async {
     final session = ++_session;
     _stopped = false;
+    _recordingTake = null;
+    _lastFrameIndex = null;
+    _cancelRecTimer();
+    _cancelCueTimer();
     final prefs = await _store.loadPrefs();
     if (!_isLive(session)) return;
     final texResult = await _camera.aimTextureId();
@@ -63,6 +70,13 @@ final class LiveViewModel extends ChangeNotifier {
       _state.copyWith(
         pcName: _link.pcName,
         aimTextureId: texId,
+        isRecording: false,
+        recordingSeconds: 0,
+        waitingSeconds: 0.0,
+        droppedFrames: 0,
+        frameCount: 0,
+        wifiState: 'good',
+        activeCue: const CueNone(),
         sendCameraMatrix: prefs.sendCameraMatrix,
         sendImu: prefs.sendImu,
         dimWhileRecording: prefs.dimWhileRecording,
@@ -130,13 +144,15 @@ final class LiveViewModel extends ChangeNotifier {
     _stopped = true;
     _session++;
     _recordingTake = null;
-    _recTimer?.cancel();
+    _cancelRecTimer();
+    _cancelCueTimer();
     _stopFrames();
     _stopCameraLogs();
     _stopLink();
     _setState(
       _state.copyWith(
         isRecording: false,
+        activeCue: const CueNone(),
         disconnectedReason: 'Disconnected by user.',
       ),
     );
@@ -275,11 +291,37 @@ final class LiveViewModel extends ChangeNotifier {
     _setState(applyFrameStats(_state, frame, droppedFrames: dropped));
   }
 
+  void _showCue(CueEvent cue) {
+    _cancelCueTimer();
+    _setState(_state.copyWith(activeCue: cue));
+    if (cue is CueNone) return;
+    final ms = cue.durationMs;
+    final duration = (ms != null && ms > 0)
+        ? Duration(milliseconds: ms)
+        : _defaultCueDuration;
+    final session = _session;
+    _cueTimer = Timer(duration, () {
+      _cueTimer = null;
+      if (!_isLive(session)) return;
+      _setState(_state.copyWith(activeCue: const CueNone()));
+    });
+  }
+
   void _startRecTimer() {
-    _recTimer?.cancel();
+    _cancelRecTimer();
     _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       _setState(_state.copyWith(recordingSeconds: _state.recordingSeconds + 1));
     });
+  }
+
+  void _cancelRecTimer() {
+    _recTimer?.cancel();
+    _recTimer = null;
+  }
+
+  void _cancelCueTimer() {
+    _cueTimer?.cancel();
+    _cueTimer = null;
   }
 
   void _setState(LiveState next) {
@@ -294,7 +336,8 @@ final class LiveViewModel extends ChangeNotifier {
     _stopped = true;
     _session++;
     _recordingTake = null;
-    _recTimer?.cancel();
+    _cancelRecTimer();
+    _cancelCueTimer();
     _stopFrames();
     _stopCameraLogs();
     _stopLink();
