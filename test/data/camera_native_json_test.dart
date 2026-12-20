@@ -154,5 +154,90 @@ void main() {
         reason: 'the error id names the call that returned the settings',
       );
     });
+
+    test(
+      'fixed shutter with auto ISO refusal carries the locked ISO value',
+      () {
+        final map = jsonDecode(
+          _golden('control-settings.json'),
+        ) as Map<String, Object?>;
+        map['shutter'] = <String, Object?>{
+          'mode': 'fixed',
+          'fixed_s': 0.004,
+          'now_s': 0.004,
+        };
+        map['iso'] = <String, Object?>{'mode': 'fixed', 'iso': 100, 'now': 100};
+        map['refused'] = <Object?>[
+          <String, Object?>{
+            'field': 'iso',
+            'asked': 'auto',
+            'reason': 'iOS holds the ISO while the shutter is fixed.',
+          },
+        ];
+        final result = settingsFromNative(jsonEncode(map), 'camera.set');
+        expect(
+          result,
+          isA<Ok<SettingsMessage>>(),
+          reason: 'fixed exposure with locked ISO parses cleanly',
+        );
+        final settings = (result as Ok<SettingsMessage>).value;
+        expect(settings.iso.iso, 100, reason: 'locked ISO value is kept');
+        expect(settings.refused.single.field, 'iso');
+      },
+    );
+
+    test(
+      'lens switch with refused kept exposure reports synced auto modes',
+      () {
+        final map = jsonDecode(
+          _golden('control-settings.json'),
+        ) as Map<String, Object?>;
+        map['lens'] = 'back-ultrawide';
+        map['shutter'] = <String, Object?>{'mode': 'auto', 'now_s': 0.008};
+        map['iso'] = <String, Object?>{'mode': 'auto', 'now': 64};
+        map['refused'] = <Object?>[
+          <String, Object?>{
+            'field': 'iso',
+            'asked': 32,
+            'reason': 'This mode takes an ISO from 40 to 2000.',
+          },
+        ];
+        final result = settingsFromNative(jsonEncode(map), 'camera.configure');
+        expect(
+          result,
+          isA<Ok<SettingsMessage>>(),
+          reason: 'synced auto exposure after refusal parses cleanly',
+        );
+        final settings = (result as Ok<SettingsMessage>).value;
+        expect(settings.lens, 'back-ultrawide');
+        expect(settings.shutter.mode.wire, 'auto');
+        expect(settings.iso.mode.wire, 'auto');
+        expect(settings.refused.single.field, 'iso');
+      },
+    );
+
+    test('refused mode keeps the active lens and a non-zero fps', () {
+      final map =
+          jsonDecode(_golden('control-settings.json')) as Map<String, Object?>;
+      map['lens'] = 'back-wide';
+      map['fps'] = 60;
+      map['refused'] = <Object?>[
+        <String, Object?>{
+          'field': 'fps',
+          'asked': 60,
+          'reason': 'This lens gives no 60 fps at 3840x2160.',
+        },
+      ];
+      final result = settingsFromNative(jsonEncode(map), 'camera.configure');
+      expect(
+        result,
+        isA<Ok<SettingsMessage>>(),
+        reason: 'refused mode with kept lens and non-zero fps parses cleanly',
+      );
+      final settings = (result as Ok<SettingsMessage>).value;
+      expect(settings.lens, 'back-wide');
+      expect(settings.fps, 60);
+      expect(settings.refused.single.field, 'fps');
+    });
   });
 }

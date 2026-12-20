@@ -69,6 +69,14 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
         ]))
       return
     }
+    let format: AVCaptureDevice.Format
+    switch findFormat(picked, config) {
+    case .matched(let matched):
+      format = matched
+    case .refused(let refusal):
+      completion(settings([refusal]))
+      return
+    }
     let input: AVCaptureDeviceInput
     do {
       input = try AVCaptureDeviceInput(device: picked)
@@ -80,10 +88,11 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     session.beginConfiguration()
     // The device's own active format decides the mode, never a session preset.
     if session.canSetSessionPreset(.inputPriority) { session.sessionPreset = .inputPriority }
-    session.inputs.forEach { session.removeInput($0) }
+    let previousInputs = session.inputs
+    previousInputs.forEach { session.removeInput($0) }
     guard session.canAddInput(input) else {
+      previousInputs.filter { session.canAddInput($0) }.forEach { session.addInput($0) }
       session.commitConfiguration()
-      device = nil
       completion(
         settings([
           ControlApply.refusal("lens", config.lens, "The camera session takes no input from this lens.")
@@ -94,7 +103,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     if !session.outputs.contains(videoOutput), session.canAddOutput(videoOutput) {
       session.addOutput(videoOutput)
     }
-    var refused = selectMode(picked, config)
+    var refused = applyMode(picked, format: format, fps: Int32(clamping: config.fps))
     if let connection = videoOutput.connection(with: .video) {
       connection.preferredVideoStabilizationMode = .off
       if connection.isCameraIntrinsicMatrixDeliverySupported {
@@ -113,7 +122,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
       mbps: Int32(clamping: config.mbps),
       keyIntervalS: Int32(clamping: config.keyIntervalS)
     )
-    refused += lockAndApply(controls.asControls)
+    refused += lockAndApply(controls.asControls, syncOnRefusal: true)
     try encoder.configure(
       EncoderConfig(
         width: stream.width,
@@ -146,7 +155,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     cameraDrops = 0
     sensors.start()
     if !session.isRunning { session.startRunning() }
-    if device != nil { _ = lockAndApply(controls.asControls) }
+    if device != nil { _ = lockAndApply(controls.asControls, syncOnRefusal: true) }
   }
 
   /// Stops the camera, the encoder and the sensors. The encoder keeps its config.
@@ -198,24 +207,38 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     cameraDrops += 1
   }
 
-  /// Sets the format of [config]'s size and rate on [dev], or refuses it.
-  private func selectMode(_ dev: AVCaptureDevice, _ config: CameraConfig) -> [[String: Any]] {
+  private enum FormatLookup {
+    case matched(AVCaptureDevice.Format)
+    case refused([String: Any])
+  }
+
+  /// Finds the 8-bit 4:2:0 format of [dev] for [config]'s size and rate, or refuses it.
+  private func findFormat(_ dev: AVCaptureDevice, _ config: CameraConfig) -> FormatLookup {
     let width = Int32(clamping: config.width)
     let height = Int32(clamping: config.height)
     let fps = Int32(clamping: config.fps)
     let sized = CaptureFormat.formats(of: dev, width: width, height: height)
     guard !sized.isEmpty else {
-      return [
-        ControlApply.refusal("w", Int(config.width), "This lens has no 8-bit 4:2:0 mode of \(width)x\(height).")
-      ]
+      return .refused(
+        ControlApply.refusal("w", Int(config.width), "This lens has no 8-bit 4:2:0 mode of \(width)x\(height)."))
     }
     guard fps > 0, let format = sized.first(where: { CaptureFormat.supports($0, fps: fps) }) else {
-      return [ControlApply.refusal("fps", Int(config.fps), "This lens gives no \(fps) fps at \(width)x\(height).")]
+      return .refused(
+        ControlApply.refusal("fps", Int(config.fps), "This lens gives no \(fps) fps at \(width)x\(height)."))
     }
+    return .matched(format)
+  }
+
+  /// Sets [format] and [fps] on [dev], or returns the lock refusal.
+  private func applyMode(
+    _ dev: AVCaptureDevice,
+    format: AVCaptureDevice.Format,
+    fps: Int32
+  ) -> [[String: Any]] {
     do {
       try dev.lockForConfiguration()
     } catch {
-      return [ControlApply.refusal("fps", Int(config.fps), error.localizedDescription)]
+      return [ControlApply.refusal("fps", Int(fps), error.localizedDescription)]
     }
     dev.activeFormat = format
     let duration = CMTime(value: 1, timescale: fps)
@@ -225,17 +248,18 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     return []
   }
 
-  private func lockAndApply(_ asked: CameraControls) -> [[String: Any]] {
+  private func lockAndApply(_ asked: CameraControls, syncOnRefusal: Bool = false) -> [[String: Any]] {
     guard let dev = device else {
       return [ControlApply.refusal("camera", "set", "AImation sets the controls only after it configured the camera.")]
     }
     do {
       try dev.lockForConfiguration()
     } catch {
+      if syncOnRefusal { ControlApply.syncAll(from: dev, state: &controls) }
       return [ControlApply.refusal("camera", "set", error.localizedDescription)]
     }
     defer { dev.unlockForConfiguration() }
-    return ControlApply.apply(asked, to: dev, state: &controls)
+    return ControlApply.apply(asked, to: dev, state: &controls, syncOnRefusal: syncOnRefusal)
   }
 
   private func deliverSettings(
@@ -338,7 +362,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     interrupted = false
     if !session.isRunning { session.startRunning() }
     try? encoder.reopenIfClosed()
-    if device != nil { _ = lockAndApply(controls.asControls) }
+    if device != nil { _ = lockAndApply(controls.asControls, syncOnRefusal: true) }
     encoder.requestKeyFrame()
     log("info", "camera: capture session resumed (\(trigger), running=\(session.isRunning))")
   }

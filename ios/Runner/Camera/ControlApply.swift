@@ -44,19 +44,36 @@ enum ControlApply {
   }
 
   /// Applies each control [c] sets and returns the refused ones. [state] takes
-  /// each mode the device took.
+  /// each mode the device took. When [syncOnRefusal] is true, a refused control
+  /// syncs its fields in [state] back to the device's active mode.
   static func apply(
     _ c: CameraControls,
     to dev: AVCaptureDevice,
-    state: inout ControlState
+    state: inout ControlState,
+    syncOnRefusal: Bool = false
   ) -> [[String: Any]] {
     var refused: [[String: Any]] = []
     if let zoom = c.zoom { applyZoom(zoom, dev, &state, &refused) }
-    if let mode = c.focusMode { applyFocus(mode, c.focusPosition, dev, &state, &refused) }
-    if c.shutterMode != nil || c.isoMode != nil { applyExposure(c, dev, &state, &refused) }
-    if let mode = c.whiteBalanceMode { applyWhiteBalance(mode, dev, &state, &refused) }
+    if let mode = c.focusMode {
+      applyFocus(mode, c.focusPosition, dev, &state, &refused, syncOnRefusal: syncOnRefusal)
+    }
+    if c.shutterMode != nil || c.isoMode != nil {
+      applyExposure(c, dev, &state, &refused, syncOnRefusal: syncOnRefusal)
+    }
+    if let mode = c.whiteBalanceMode {
+      applyWhiteBalance(mode, dev, &state, &refused, syncOnRefusal: syncOnRefusal)
+    }
     if let torch = c.torch { applyTorch(torch, dev, &state, &refused) }
     return refused
+  }
+
+  /// Syncs every field of [state] to the device's active modes.
+  static func syncAll(from dev: AVCaptureDevice, state: inout ControlState) {
+    state.zoom = Double(dev.videoZoomFactor)
+    syncFocus(from: dev, state: &state)
+    syncExposure(from: dev, state: &state)
+    syncWhiteBalance(from: dev, state: &state)
+    state.torch = dev.torchMode == .on
   }
 
   private static func applyZoom(
@@ -80,7 +97,8 @@ enum ControlApply {
     _ position: Double?,
     _ dev: AVCaptureDevice,
     _ state: inout ControlState,
-    _ refused: inout [[String: Any]]
+    _ refused: inout [[String: Any]],
+    syncOnRefusal: Bool
   ) {
     switch mode {
     case "auto" where dev.isFocusModeSupported(.continuousAutoFocus):
@@ -91,6 +109,7 @@ enum ControlApply {
       state.focusPosition = nil
     case "position" where dev.isLockingFocusWithCustomLensPositionSupported:
       guard let pos = position, pos >= 0, pos <= 1 else {
+        if syncOnRefusal { syncFocus(from: dev, state: &state) }
         refused.append(
           refusal("focus", position.map { $0 as Any } ?? mode, "A lens position runs from 0 to 1."))
         return
@@ -98,6 +117,7 @@ enum ControlApply {
       dev.setFocusModeLocked(lensPosition: Float(pos))
       state.focusPosition = pos
     default:
+      if syncOnRefusal { syncFocus(from: dev, state: &state) }
       refused.append(refusal("focus", mode, "This lens has no focus mode '\(mode)'."))
       return
     }
@@ -108,31 +128,36 @@ enum ControlApply {
     _ c: CameraControls,
     _ dev: AVCaptureDevice,
     _ state: inout ControlState,
-    _ refused: inout [[String: Any]]
+    _ refused: inout [[String: Any]],
+    syncOnRefusal: Bool
   ) {
     let shutter = c.shutterMode ?? state.shutterMode
     if shutter == "fixed" {
-      applyFixedExposure(c, dev, &state, &refused)
+      applyFixedExposure(c, dev, &state, &refused, syncOnRefusal: syncOnRefusal)
       return
     }
     if c.isoMode == "fixed" {
+      if syncOnRefusal { syncExposure(from: dev, state: &state) }
       refused.append(refusal(
         "iso", c.isoValue.map { Int($0) as Any } ?? "fixed",
         "iOS fixes the ISO only with a fixed shutter. Set the shutter to fixed, or the ISO to auto."))
       return
     }
     guard dev.isExposureModeSupported(.continuousAutoExposure) else {
+      if syncOnRefusal { syncExposure(from: dev, state: &state) }
       refused.append(refusal("shutter", shutter, "This lens has no auto exposure."))
       return
     }
     switch shutter {
     case "cap":
       guard let cap = c.shutterCapS ?? state.capS else {
+        if syncOnRefusal { syncExposure(from: dev, state: &state) }
         refused.append(refusal("shutter", "cap", "A capped shutter needs cap_s in seconds."))
         return
       }
       let duration = CMTime(seconds: cap, preferredTimescale: 1_000_000_000)
       guard inRange(duration, dev.activeFormat) else {
+        if syncOnRefusal { syncExposure(from: dev, state: &state) }
         refused.append(refusal("shutter", cap, shutterRange(dev.activeFormat)))
         return
       }
@@ -144,6 +169,7 @@ enum ControlApply {
       dev.activeMaxExposureDuration = .invalid
       state.capS = nil
     default:
+      if syncOnRefusal { syncExposure(from: dev, state: &state) }
       refused.append(refusal("shutter", shutter, "The shutter modes are auto, cap and fixed."))
       return
     }
@@ -157,9 +183,11 @@ enum ControlApply {
     _ c: CameraControls,
     _ dev: AVCaptureDevice,
     _ state: inout ControlState,
-    _ refused: inout [[String: Any]]
+    _ refused: inout [[String: Any]],
+    syncOnRefusal: Bool
   ) {
     guard dev.isExposureModeSupported(.custom) else {
+      if syncOnRefusal { syncExposure(from: dev, state: &state) }
       refused.append(refusal("shutter", "fixed", "This lens has no manual exposure."))
       return
     }
@@ -181,13 +209,16 @@ enum ControlApply {
         "iso", Int(iso),
         "This mode takes an ISO from \(Int(format.minISO)) to \(Int(format.maxISO))."))
     }
-    guard refused.count == before, let seconds, let duration else { return }
+    guard refused.count == before, let seconds, let duration else {
+      if syncOnRefusal { syncExposure(from: dev, state: &state) }
+      return
+    }
     dev.setExposureModeCustom(duration: duration, iso: iso.map { Float($0) } ?? AVCaptureDevice.currentISO)
     state.shutterMode = "fixed"
     state.fixedS = seconds
     state.capS = nil
     state.isoMode = "fixed"
-    state.isoValue = iso
+    state.isoValue = iso ?? clampedIso(dev)
     if c.isoMode == "auto" {
       refused.append(refusal(
         "iso", "auto",
@@ -199,7 +230,8 @@ enum ControlApply {
     _ mode: String,
     _ dev: AVCaptureDevice,
     _ state: inout ControlState,
-    _ refused: inout [[String: Any]]
+    _ refused: inout [[String: Any]],
+    syncOnRefusal: Bool
   ) {
     let modes: [String: AVCaptureDevice.WhiteBalanceMode] = [
       "auto": .continuousAutoWhiteBalance,
@@ -207,11 +239,55 @@ enum ControlApply {
     ]
     let target = modes[mode]
     guard let target, dev.isWhiteBalanceModeSupported(target) else {
+      if syncOnRefusal { syncWhiteBalance(from: dev, state: &state) }
       refused.append(refusal("whiteBalance", mode, "This lens has no white balance mode '\(mode)'."))
       return
     }
     dev.whiteBalanceMode = target
     state.whiteBalanceMode = mode
+  }
+
+  private static func clampedIso(_ dev: AVCaptureDevice) -> Int64 {
+    let format = dev.activeFormat
+    let minIso = Int64(ceil(format.minISO))
+    let maxIso = Int64(floor(format.maxISO))
+    let current = Int64(dev.iso.rounded())
+    return minIso <= maxIso ? min(max(current, minIso), maxIso) : current
+  }
+
+  private static func syncFocus(from dev: AVCaptureDevice, state: inout ControlState) {
+    state.focusMode = dev.focusMode == .locked ? "locked" : "auto"
+    state.focusPosition = nil
+  }
+
+  private static func syncExposure(from dev: AVCaptureDevice, state: inout ControlState) {
+    if dev.exposureMode == .custom {
+      let durationS = CMTimeGetSeconds(dev.exposureDuration)
+      if durationS.isFinite, durationS > 0 {
+        state.shutterMode = "fixed"
+        state.fixedS = durationS
+        state.capS = nil
+        state.isoMode = "fixed"
+        state.isoValue = clampedIso(dev)
+        return
+      }
+    }
+    let cap = dev.activeMaxExposureDuration
+    let capS = CMTimeGetSeconds(cap)
+    if cap.isValid, !cap.isIndefinite, cap.value > 0, capS.isFinite, capS > 0 {
+      state.shutterMode = "cap"
+      state.capS = capS
+    } else {
+      state.shutterMode = "auto"
+      state.capS = nil
+    }
+    state.fixedS = nil
+    state.isoMode = "auto"
+    state.isoValue = nil
+  }
+
+  private static func syncWhiteBalance(from dev: AVCaptureDevice, state: inout ControlState) {
+    state.whiteBalanceMode = dev.whiteBalanceMode == .locked ? "locked" : "auto"
   }
 
   private static func applyTorch(

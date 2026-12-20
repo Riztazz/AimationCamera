@@ -53,14 +53,21 @@ enum CaptureFormat {
     }
   }
 
-  /// The size of the device's active format and the rate its frame duration gives.
+  /// The size of the device's active format and the rate its frame duration gives,
+  /// falling back to the active format's frame rate range when the duration is invalid.
   static func activeMode(of device: AVCaptureDevice) -> (width: Int32, height: Int32, fps: Int32) {
     let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
     let duration = device.activeVideoMinFrameDuration
-    let fps =
-      duration.value > 0
-      ? Int32((Double(duration.timescale) / Double(duration.value)).rounded())
-      : 0
+    let fps: Int32
+    if duration.isValid, !duration.isIndefinite, duration.value > 0, duration.timescale > 0 {
+      fps = max(1, Int32((Double(duration.timescale) / Double(duration.value)).rounded()))
+    } else {
+      let rangeMax = device.activeFormat.videoSupportedFrameRateRanges
+        .map(\.maxFrameRate)
+        .filter { $0.isFinite && $0 > 0 }
+        .max()
+      fps = rangeMax.map { max(1, Int32($0.rounded())) } ?? 30
+    }
     return (width: dims.width, height: dims.height, fps: fps)
   }
 }
