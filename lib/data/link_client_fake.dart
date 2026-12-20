@@ -25,6 +25,9 @@ final class FakeLinkClient implements LinkClient {
   /// Count of frames passed to [sendFrame].
   int sentFrames = 0;
 
+  /// Most recent frame passed to [sendFrame], or null if none.
+  EncodedFrame? lastFrame;
+
   /// Each `settings` reply passed to [sendSettings], oldest first.
   final List<pl.SettingsMessage> sentSettings = <pl.SettingsMessage>[];
 
@@ -91,6 +94,7 @@ final class FakeLinkClient implements LinkClient {
   @override
   Future<Result<void>> sendFrame(EncodedFrame frame) async {
     sentFrames++;
+    lastFrame = frame;
     return const Ok<void>(null);
   }
 

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:phone_link/phone_link.dart'
-    show Err, Ok, Result, SettingsMessage;
+    show Err, FrameFlag, Ok, RefusedSetting, Result, SettingsMessage;
 
 import '../../data/camera_api.g.dart';
 import '../../data/camera_backend.dart';
@@ -17,6 +17,11 @@ export 'live_state.dart';
 part 'live_link_events.dart';
 
 const _defaultCueDuration = Duration(milliseconds: 600);
+const _torchOptOutRefusal = RefusedSetting(
+  field: 'torch',
+  asked: true,
+  reason: 'Torch control is turned off in Settings on the phone.',
+);
 
 /// ViewModel for the Live screen.
 final class LiveViewModel extends ChangeNotifier {
@@ -41,6 +46,7 @@ final class LiveViewModel extends ChangeNotifier {
   String? _recordingTake;
   int? _lastFrameIndex;
   int _session = 0;
+  bool _allowTorch = true;
   bool _stopped = true;
   bool _disposed = false;
 
@@ -60,6 +66,7 @@ final class LiveViewModel extends ChangeNotifier {
     _cancelCueTimer();
     final prefs = await _store.loadPrefs();
     if (!_isLive(session)) return;
+    _allowTorch = prefs.allowTorch;
     final texResult = await _camera.aimTextureId();
     if (!_isLive(session)) return;
     final texId = switch (texResult) {
@@ -129,6 +136,7 @@ final class LiveViewModel extends ChangeNotifier {
   Future<void> reloadPrefs() async {
     final prefs = await _store.loadPrefs();
     if (_disposed) return;
+    _allowTorch = prefs.allowTorch;
     _setState(
       _state.copyWith(
         sendCameraMatrix: prefs.sendCameraMatrix,
@@ -182,9 +190,17 @@ final class LiveViewModel extends ChangeNotifier {
   }
 
   Future<void> _applySet(CameraControls controls, int session) async {
-    final reply = await _camera.set(controls);
+    final refuseTorch = controls.torch == true && !_allowTorch;
+    final forward = refuseTorch ? _withoutTorch(controls) : controls;
+    final reply = await _camera.set(forward);
     if (!_isLive(session)) return;
-    await _reportSettings('set', reply);
+    final reported = switch (reply) {
+      Ok(:final value) when refuseTorch => Ok<SettingsMessage>(
+        _withRefusal(value, _torchOptOutRefusal),
+      ),
+      _ => reply,
+    };
+    await _reportSettings('set', reported);
   }
 
   Future<void> _startCapture(int session) async {
@@ -282,13 +298,18 @@ final class LiveViewModel extends ChangeNotifier {
   }
 
   void _onFrame(EncodedFrame frame) {
-    unawaited(_link.sendFrame(frame));
+    final outbound = _maskFrameOptOuts(
+      frame,
+      sendCameraMatrix: _state.sendCameraMatrix,
+      sendImu: _state.sendImu,
+    );
+    unawaited(_link.sendFrame(outbound));
     var dropped = _state.droppedFrames;
     if (_lastFrameIndex != null && frame.frameIndex > _lastFrameIndex! + 1) {
       dropped += frame.frameIndex - _lastFrameIndex! - 1;
     }
     _lastFrameIndex = frame.frameIndex;
-    _setState(applyFrameStats(_state, frame, droppedFrames: dropped));
+    _setState(applyFrameStats(_state, outbound, droppedFrames: dropped));
   }
 
   void _showCue(CueEvent cue) {
@@ -344,3 +365,68 @@ final class LiveViewModel extends ChangeNotifier {
     super.dispose();
   }
 }
+
+EncodedFrame _maskFrameOptOuts(
+  EncodedFrame frame, {
+  required bool sendCameraMatrix,
+  required bool sendImu,
+}) {
+  if (sendCameraMatrix && sendImu) return frame;
+  var flags = frame.flags;
+  if (!sendCameraMatrix) flags &= ~FrameFlag.intrinsicsValid;
+  if (!sendImu) flags &= ~FrameFlag.imuValid;
+  return EncodedFrame(
+    stream: frame.stream,
+    kind: frame.kind,
+    flags: flags,
+    frameIndex: frame.frameIndex,
+    captureTimeNs: frame.captureTimeNs,
+    exposureNs: frame.exposureNs,
+    iso: frame.iso,
+    lensPosition: frame.lensPosition,
+    fx: sendCameraMatrix ? frame.fx : 0.0,
+    fy: sendCameraMatrix ? frame.fy : 0.0,
+    cx: sendCameraMatrix ? frame.cx : 0.0,
+    cy: sendCameraMatrix ? frame.cy : 0.0,
+    zoom: frame.zoom,
+    width: frame.width,
+    height: frame.height,
+    gravityX: sendImu ? frame.gravityX : 0.0,
+    gravityY: sendImu ? frame.gravityY : 0.0,
+    gravityZ: sendImu ? frame.gravityZ : 0.0,
+    rotationRateX: sendImu ? frame.rotationRateX : 0.0,
+    rotationRateY: sendImu ? frame.rotationRateY : 0.0,
+    rotationRateZ: sendImu ? frame.rotationRateZ : 0.0,
+    bytes: frame.bytes,
+  );
+}
+
+CameraControls _withoutTorch(CameraControls c) => CameraControls(
+  zoom: c.zoom,
+  focusMode: c.focusMode,
+  focusPosition: c.focusPosition,
+  shutterMode: c.shutterMode,
+  shutterCapS: c.shutterCapS,
+  shutterFixedS: c.shutterFixedS,
+  isoMode: c.isoMode,
+  isoValue: c.isoValue,
+  whiteBalanceMode: c.whiteBalanceMode,
+);
+
+SettingsMessage _withRefusal(SettingsMessage s, RefusedSetting refusal) =>
+    SettingsMessage(
+      lens: s.lens,
+      widthPx: s.widthPx,
+      heightPx: s.heightPx,
+      fps: s.fps,
+      mbps: s.mbps,
+      keyIntervalS: s.keyIntervalS,
+      zoom: s.zoom,
+      focus: s.focus,
+      shutter: s.shutter,
+      iso: s.iso,
+      whiteBalance: s.whiteBalance,
+      stabilization: s.stabilization,
+      torch: s.torch,
+      refused: <RefusedSetting>[...s.refused, refusal],
+    );

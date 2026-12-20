@@ -42,6 +42,9 @@ final class FakeCameraBackend implements CameraBackend {
   /// Optional refused settings attached to [configure] and [set] replies.
   List<pl.RefusedSetting> refusedSettings = const <pl.RefusedSetting>[];
 
+  /// Most recent controls passed to [set], or null if none.
+  CameraControls? lastControls;
+
   /// Synthetic device telemetry returned by [deviceStatus].
   DeviceStatus status = DeviceStatus(
     batteryPercent: 81,
@@ -152,6 +155,7 @@ final class FakeCameraBackend implements CameraBackend {
   @override
   Future<Result<pl.SettingsMessage>> set(CameraControls controls) async {
     calls.add('set');
+    lastControls = controls;
     return Ok<pl.SettingsMessage>(_settings());
   }
 

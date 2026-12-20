@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/camera_backend.dart';
 import 'package:aimation_camera/data/camera_models.dart';
+import 'package:aimation_camera/data/link_control_map.dart';
 import 'package:aimation_camera/data/link_repository.dart';
 import 'package:aimation_camera/data/pairing_store.dart';
 import 'package:aimation_camera/ui/live/live_view_model.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phone_link/phone_link.dart' show Ok, Result, SettingsMessage;
+import 'package:phone_link/phone_link.dart'
+    show FrameFlag, Ok, Result, SettingsMessage;
 
 void main() {
   test('LiveViewModel tracks frames, record, cue, and link drop', () async {
@@ -230,6 +232,148 @@ void main() {
     await camera.dispose();
     await link.dispose();
   });
+
+  test(
+    'sendCameraMatrix off clears fx, fy, cx, cy and FrameFlag.intrinsicsValid',
+    () async {
+      final camera = _ManualFrameCamera();
+      final link = FakeLinkClient();
+      final store = MemoryPairingStore(
+        prefs: const PhoneSendPrefs(sendCameraMatrix: false),
+      );
+      final vm = LiveViewModel(camera: camera, link: link, store: store);
+
+      await vm.start();
+      camera.emitFrame(_frame(0));
+      await Future<void>.delayed(Duration.zero);
+
+      final sent = link.lastFrame;
+      expect(sent, isNotNull, reason: 'frame was forwarded to link');
+      final header = mapFrameHeader(sent!);
+      expect(
+        header.flags & FrameFlag.intrinsicsValid,
+        0,
+        reason: 'intrinsicsValid flag bit 0x10 is cleared when matrix is off',
+      );
+      expect(
+        header.flags & FrameFlag.imuValid,
+        FrameFlag.imuValid,
+        reason: 'imuValid flag bit 0x20 stays set when IMU is on',
+      );
+      expect(header.fx, 0.0, reason: 'fx is zeroed when matrix is off');
+      expect(header.fy, 0.0, reason: 'fy is zeroed when matrix is off');
+      expect(header.cx, 0.0, reason: 'cx is zeroed when matrix is off');
+      expect(header.cy, 0.0, reason: 'cy is zeroed when matrix is off');
+      expect(header.gravity, (
+        0.01,
+        -0.99,
+        0.05,
+      ), reason: 'gravity stays intact when IMU is on');
+
+      vm.dispose();
+      await camera.dispose();
+      await link.dispose();
+    },
+  );
+
+  test(
+    'sendImu off clears gravity, rotationRate and FrameFlag.imuValid',
+    () async {
+      final camera = _ManualFrameCamera();
+      final link = FakeLinkClient();
+      final store = MemoryPairingStore(
+        prefs: const PhoneSendPrefs(sendImu: false),
+      );
+      final vm = LiveViewModel(camera: camera, link: link, store: store);
+
+      await vm.start();
+      camera.emitFrame(_frame(0));
+      await Future<void>.delayed(Duration.zero);
+
+      final sent = link.lastFrame;
+      expect(sent, isNotNull, reason: 'frame was forwarded to link');
+      final header = mapFrameHeader(sent!);
+      expect(
+        header.flags & FrameFlag.imuValid,
+        0,
+        reason: 'imuValid flag bit 0x20 is cleared when IMU is off',
+      );
+      expect(
+        header.flags & FrameFlag.intrinsicsValid,
+        FrameFlag.intrinsicsValid,
+        reason: 'intrinsicsValid flag bit 0x10 stays set when matrix is on',
+      );
+      expect(header.gravity, (
+        0.0,
+        0.0,
+        0.0,
+      ), reason: 'gravity is zeroed when IMU is off');
+      expect(header.rotationRateRadPerS, (
+        0.0,
+        0.0,
+        0.0,
+      ), reason: 'rotationRate is zeroed when IMU is off');
+      expect(header.fx, 2800.0, reason: 'fx stays intact when matrix is on');
+
+      vm.dispose();
+      await camera.dispose();
+      await link.dispose();
+    },
+  );
+
+  test('allowTorch off strips torch true from camera.set and sends a torch refusal', () async {
+    final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+    final link = FakeLinkClient();
+    final store = MemoryPairingStore(
+      prefs: const PhoneSendPrefs(allowTorch: false),
+    );
+    final vm = LiveViewModel(camera: camera, link: link, store: store);
+
+    await vm.start();
+    link.emit(
+      LinkSet(
+        CameraControls(shutterMode: 'cap', shutterCapS: 0.004, torch: true),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      camera.lastControls?.torch,
+      isNull,
+      reason:
+          'torch true is never forwarded to the camera while allowTorch is off',
+    );
+    expect(
+      camera.lastControls?.shutterCapS,
+      0.004,
+      reason: 'other controls in the same set command are still forwarded',
+    );
+    expect(link.sentSettings, hasLength(1));
+    final refused = link.sentSettings.single.refused;
+    expect(
+      refused.any((r) => r.field == 'torch' && r.asked == true),
+      isTrue,
+      reason: 'settings reply includes a torch refusal when allowTorch is off',
+    );
+
+    // Turning torch off stays allowed even when allowTorch is off.
+    link.emit(LinkSet(CameraControls(torch: false)));
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      camera.lastControls?.torch,
+      isFalse,
+      reason: 'torch false is still forwarded when allowTorch is off',
+    );
+    expect(
+      link.sentSettings.last.refused,
+      isEmpty,
+      reason: 'torch false is not refused',
+    );
+
+    vm.dispose();
+    await camera.dispose();
+    await link.dispose();
+  });
 }
 
 final class _ManualFrameCamera implements CameraBackend {
@@ -309,11 +453,11 @@ EncodedFrame _frame(int index) => EncodedFrame(
   zoom: 1.0,
   width: 3840,
   height: 2160,
-  gravityX: 0,
-  gravityY: -1,
-  gravityZ: 0,
-  rotationRateX: 0,
-  rotationRateY: 0,
-  rotationRateZ: 0,
+  gravityX: 0.01,
+  gravityY: -0.99,
+  gravityZ: 0.05,
+  rotationRateX: 0.001,
+  rotationRateY: 0.02,
+  rotationRateZ: -0.002,
   bytes: Uint8List.fromList(const <int>[0, 0, 0, 1, 0x41]),
 );
