@@ -40,6 +40,7 @@ final class PhoneLinkClient {
   final StatusMeter _statusMeter;
   final Duration _closeTimeout;
   final StatefulCommandHandler? _onCommand;
+  final bool _autoStartStoreOnRecord;
   final void Function(String take)? _onLowStorageStop;
   final AsyncMediaBatchWriter? _mediaWriterOverride;
   final CommandFifo _commandFifo = CommandFifo();
@@ -59,7 +60,7 @@ final class PhoneLinkClient {
   Completer<void> _mediaEnded = Completer<void>();
   Future<void>? _drainFuture;
   Future<void>? _mediaPumpFuture;
-  Future<void>? _activeWriteFuture;
+  Future<void> _mediaWriteTail = Future<void>.value();
   bool _mediaPumpRunning = false;
   int _generation = 0;
   LinkConnectionState _state = LinkConnectionState.connected;
@@ -85,6 +86,7 @@ final class PhoneLinkClient {
     required this._log,
     required this._closeTimeout,
     required this._onCommand,
+    required this._autoStartStoreOnRecord,
     required this._onLowStorageStop,
     required this._mediaWriterOverride,
     SettingsMessage? Function()? fallbackUploadSettings,
@@ -108,7 +110,12 @@ final class PhoneLinkClient {
         fallbackSettings: fallbackUploadSettings,
         sendControl: sendControl,
         writeBatch: _writeUploadBatch,
-        onUploadingChanged: onUploadStateChanged,
+        onUploadingChanged: (uploading) {
+          onUploadStateChanged?.call(uploading);
+          if (!uploading) {
+            _scheduleMediaPump(_generation);
+          }
+        },
         onError: _emitError,
       );
     }
@@ -136,6 +143,7 @@ final class PhoneLinkClient {
     Duration statusInterval = statusEvery,
     Duration closeTimeout = defaultCloseTimeout,
     StatefulCommandHandler? onCommand,
+    bool autoStartStoreOnRecord = true,
     SettingsMessage? Function()? fallbackUploadSettings,
     void Function(bool uploading)? onUploadStateChanged,
     void Function(String take)? onLowStorageStop,
@@ -181,6 +189,7 @@ final class PhoneLinkClient {
       log: log,
       closeTimeout: closeTimeout,
       onCommand: onCommand,
+      autoStartStoreOnRecord: autoStartStoreOnRecord,
       onLowStorageStop: onLowStorageStop,
       mediaWriterOverride: mediaWriterOverride,
       fallbackUploadSettings: fallbackUploadSettings,

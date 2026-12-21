@@ -21,7 +21,7 @@ extension _PhoneLinkSession on PhoneLinkClient {
     _sockets = null;
     _drainFuture = null;
     _mediaPumpFuture = null;
-    _activeWriteFuture = null;
+    _mediaWriteTail = Future<void>.value();
     _ownedStore?.close();
     await _incoming.close();
     await _errors.close();
@@ -43,12 +43,10 @@ extension _PhoneLinkSession on PhoneLinkClient {
         // Best-effort wait before close.
       }
     }
-    if (_activeWriteFuture != null) {
-      try {
-        await _activeWriteFuture;
-      } on Object {
-        // Best-effort wait before close.
-      }
+    try {
+      await _mediaWriteTail;
+    } on Object {
+      // Best-effort wait before close.
     }
     // Drain any packets enqueued synchronously right before close().
     if (!_outbox.isBuffering && _sockets == sockets && gen == _generation) {
@@ -57,7 +55,7 @@ extension _PhoneLinkSession on PhoneLinkClient {
           gen == _generation) {
         final batch = _outbox.nextBatch(onStoreError: _onStoreError);
         if (batch.isEmpty) break;
-        final res = await _writeBatchRaw(sockets, batch);
+        final res = await _writeMediaBatch(gen, batch);
         if (res is Err<void>) break;
       }
     }
@@ -105,13 +103,6 @@ extension _PhoneLinkSession on PhoneLinkClient {
 
   Future<Result<void>> _writeUploadBatch(List<Uint8List> batch) async {
     final gen = _generation;
-    if (_activeWriteFuture != null) {
-      try {
-        await _activeWriteFuture;
-      } on Object {
-        // Wait for any in-flight live write before stream=1 write.
-      }
-    }
     final res = await _writeMediaBatch(gen, batch);
     if (res case final Err<void> err) {
       _handleMediaWriteFailure(gen, err);
@@ -119,24 +110,28 @@ extension _PhoneLinkSession on PhoneLinkClient {
     return res;
   }
 
-  Future<Result<void>> _writeMediaBatch(int gen, List<Uint8List> batch) async {
-    final sockets = _sockets;
-    if (gen != _generation || sockets == null) {
-      return const Err(
-        id: 'link.reconnecting',
-        message: 'Media socket is offline.',
-        fix: 'Wait for reconnect to complete.',
-      );
-    }
-    final writeFuture = _writeBatchRaw(sockets, batch);
-    _activeWriteFuture = writeFuture.then((_) {});
-    try {
-      return await writeFuture;
-    } finally {
-      if (gen == _generation) {
-        _activeWriteFuture = null;
+  /// Serializes every `/media` write on one per-generation Future chain so
+  /// live sends, welcome drain, and `stream=1` uploads never overlap `addStream`.
+  Future<Result<void>> _writeMediaBatch(int gen, List<Uint8List> batch) {
+    final prev = _mediaWriteTail;
+    final done = Completer<void>();
+    _mediaWriteTail = done.future;
+    return () async {
+      try {
+        await prev;
+        final sockets = _sockets;
+        if (gen != _generation || sockets == null) {
+          return const Err<void>(
+            id: 'link.reconnecting',
+            message: 'Media socket is offline.',
+            fix: 'Wait for reconnect to complete.',
+          );
+        }
+        return await _writeBatchRaw(sockets, batch);
+      } finally {
+        if (!done.isCompleted) done.complete();
       }
-    }
+    }();
   }
 
   Future<Result<void>> _writeBatchRaw(
@@ -270,7 +265,7 @@ extension _PhoneLinkSession on PhoneLinkClient {
     _cancelRxSilenceTimer();
     _drainFuture = null;
     _mediaPumpFuture = null;
-    _activeWriteFuture = null;
+    _mediaWriteTail = Future<void>.value();
     _mediaPumpRunning = false;
     _commandFifo.reset();
     _uploadEngine?.cancel();
@@ -400,7 +395,10 @@ extension _PhoneLinkSession on PhoneLinkClient {
         _attemptWelcomed = true;
         _outbox.store?.reconcileSavedTakes(savedTakes);
         if (take != null) {
-          _outbox.store?.startTake(take, hello: _hello, isLive: true);
+          final existing = _outbox.store?.manifestFor(take);
+          if (existing == null || !existing.complete) {
+            _outbox.store?.startTake(take, hello: _hello, isLive: true);
+          }
         }
         sendTakesList();
         _startWelcomeDrain(gen, ackSeq);
@@ -463,7 +461,7 @@ extension _PhoneLinkSession on PhoneLinkClient {
               sendControl(stampReplyTo(reply, cmdId));
             }
           });
-        } else if (cmd is RecordMessage) {
+        } else if (cmd is RecordMessage && _autoStartStoreOnRecord) {
           _outbox.store?.startTake(cmd.take, hello: _hello, isLive: true);
         }
       case _:

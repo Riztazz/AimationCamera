@@ -27,6 +27,126 @@ typedef _LivePacketEntry = ({
 /// One packet read from a stored take for `stream=1` offline upload.
 typedef StoredUploadPacket = ({int seq, Uint8List packet, FrameKind kind});
 
+/// Lazy segment-by-segment reader for `stream=1` uploads.
+///
+/// Opens at most one `.aimf` segment file at a time and reads a single packet
+/// on each [nextPacket] call so multi-GB takes stay O(1 packet) in RAM.
+final class TakeUploadReader {
+  final List<TakeSegmentFile> _segments;
+  final int _ackSeq;
+  int _segIndex = 0;
+  RandomAccessFile? _raf;
+  int _offset = 0;
+  int _fileLength = 0;
+  bool _closed = false;
+
+  TakeUploadReader._(this._segments, this._ackSeq);
+
+  /// Reads the next stored packet with `seq > ackSeq` (with header byte 5 set to
+  /// `stream=1`), or `Ok(null)` at end of take.
+  Result<StoredUploadPacket?> nextPacket() {
+    if (_closed) return const Ok<StoredUploadPacket?>(null);
+    while (true) {
+      if (_raf == null) {
+        if (!_openNextSegment()) {
+          return const Ok<StoredUploadPacket?>(null);
+        }
+      }
+      final raf = _raf!;
+      final remaining = _fileLength - _offset;
+      if (remaining < frameHeaderBytes) {
+        _closeCurrentSegment();
+        continue;
+      }
+      try {
+        raf.setPositionSync(_offset);
+        final headerBytes = raf.readSync(frameHeaderBytes);
+        if (headerBytes.length < frameHeaderBytes) {
+          _closeCurrentSegment();
+          continue;
+        }
+        final decoded = FrameHeader.decode(headerBytes);
+        if (decoded case Err<FrameHeader>()) {
+          _closeCurrentSegment();
+          continue;
+        }
+        final header = (decoded as Ok<FrameHeader>).value;
+        final packetLen = frameHeaderBytes + header.payloadBytes;
+        if (_offset + packetLen > _fileLength) {
+          _closeCurrentSegment();
+          continue;
+        }
+        if (header.seq <= _ackSeq) {
+          _offset += packetLen;
+          continue;
+        }
+        final packet = Uint8List(packetLen);
+        packet.setRange(0, frameHeaderBytes, headerBytes);
+        if (header.payloadBytes > 0) {
+          final payload = raf.readSync(header.payloadBytes);
+          if (payload.length != header.payloadBytes) {
+            return Err(
+              id: 'link.spool.read',
+              message:
+                  'Short payload read for seq ${header.seq}: got ${payload.length} of ${header.payloadBytes} bytes.',
+              fix: 'Check storage health on the phone.',
+            );
+          }
+          packet.setRange(frameHeaderBytes, packetLen, payload);
+        }
+        packet[5] = uploadMediaStream;
+        _offset += packetLen;
+        return Ok<StoredUploadPacket?>((
+          seq: header.seq,
+          packet: packet,
+          kind: header.kind,
+        ));
+      } on Object catch (error) {
+        return Err(
+          id: 'link.spool.read',
+          message: 'Failed reading upload packet at offset $_offset: $error',
+          fix: 'Check storage permissions and health.',
+        );
+      }
+    }
+  }
+
+  /// Closes any open segment file handle.
+  void close() {
+    _closed = true;
+    _closeCurrentSegment();
+  }
+
+  bool _openNextSegment() {
+    while (_segIndex < _segments.length) {
+      final seg = _segments[_segIndex++];
+      if (seg.lastSeq > 0 && seg.lastSeq <= _ackSeq) continue;
+      if (!seg.file.existsSync()) continue;
+      seg.flush();
+      _fileLength = seg.file.lengthSync();
+      if (_fileLength < frameHeaderBytes) continue;
+      _raf = seg.file.openSync(mode: FileMode.read);
+      _offset = 0;
+      return true;
+    }
+    return false;
+  }
+
+  void _closeCurrentSegment() {
+    final raf = _raf;
+    _raf = null;
+    _offset = 0;
+    _fileLength = 0;
+    if (raf != null) {
+      try {
+        raf.closeSync();
+      } on Object {
+        // Best-effort close.
+      }
+    }
+  }
+}
+
 final RegExp _unsafeFolderChars = RegExp(r'[^A-Za-z0-9._-]');
 
 /// Unified persistent on-disk store for live and offline recorded takes.
@@ -203,6 +323,13 @@ final class TakeStore {
     _lowStorageSignaled = false;
     final existing = _takes[name];
     if (existing != null) {
+      if (existing.manifest.complete) {
+        return Err(
+          id: 'phone.store.completed',
+          message: 'Take $name is already complete and cannot be reopened.',
+          fix: 'Start a new take ID instead of reusing a completed take.',
+        );
+      }
       existing.isLive = isLive;
       existing.manifest = existing.manifest.copyWith(
         hello: hello,
@@ -389,11 +516,11 @@ final class TakeStore {
     };
   }
 
-  /// Streams stored packets of [take] with `seq > ackSeq`, rewriting header byte 5 to `stream=1`.
-  Result<List<StoredUploadPacket>> readUploadPackets(
-    String take, {
-    int ackSeq = 0,
-  }) {
+  /// Opens a lazy segment-by-segment [TakeUploadReader] for [take] from `ackSeq + 1`.
+  ///
+  /// Refuses with `phone.upload.pruned` when [ackSeq] falls below
+  /// `manifest.prunedThroughSeq` so headless mid-GOP tails are never streamed.
+  Result<TakeUploadReader> openUploadReader(String take, {int ackSeq = 0}) {
     final stored = _takes[take];
     if (stored == null) {
       return Err(
@@ -402,22 +529,46 @@ final class TakeStore {
         fix: 'Refresh the takes list and pick an available take.',
       );
     }
-    final packets = <StoredUploadPacket>[];
+    if (ackSeq < stored.manifest.prunedThroughSeq) {
+      return Err(
+        id: 'phone.upload.pruned',
+        message:
+            'Take $take was pruned through seq ${stored.manifest.prunedThroughSeq}; cannot upload from seq $ackSeq.',
+        fix:
+            'Resume from seq ${stored.manifest.prunedThroughSeq} or re-record the take.',
+      );
+    }
     for (final seg in stored.segments) {
       seg.flush();
-      if (seg.lastSeq > 0 && seg.lastSeq <= ackSeq) continue;
-      final scanned = scanTakeSegment(seg.file, truncateTornTail: false);
-      if (scanned case final Err<SegmentScanResult> err) return err.retype();
-      for (final entry in (scanned as Ok<SegmentScanResult>).value.entries) {
-        if (entry.seq <= ackSeq) continue;
-        final rawRes = seg.readAt(entry.seq, entry.offset, entry.length);
-        if (rawRes case final Err<Uint8List> err) return err.retype();
-        final bytes = Uint8List.fromList((rawRes as Ok<Uint8List>).value);
-        bytes[5] = uploadMediaStream;
-        packets.add((seq: entry.seq, packet: bytes, kind: entry.kind));
-      }
     }
-    return Ok(packets);
+    return Ok(
+      TakeUploadReader._(List<TakeSegmentFile>.of(stored.segments), ackSeq),
+    );
+  }
+
+  /// Convenience helper reading all remaining upload packets of [take] via [openUploadReader].
+  Result<List<StoredUploadPacket>> readUploadPackets(
+    String take, {
+    int ackSeq = 0,
+  }) {
+    final readerRes = openUploadReader(take, ackSeq: ackSeq);
+    if (readerRes case final Err<TakeUploadReader> err) return err.retype();
+    final reader = (readerRes as Ok<TakeUploadReader>).value;
+    final packets = <StoredUploadPacket>[];
+    try {
+      while (true) {
+        switch (reader.nextPacket()) {
+          case Ok(value: final StoredUploadPacket pkt):
+            packets.add(pkt);
+          case Ok():
+            return Ok(packets);
+          case final Err<StoredUploadPacket?> err:
+            return err.retype();
+        }
+      }
+    } finally {
+      reader.close();
+    }
   }
 
   /// Flushes manifests and closes all open file handles without deleting persistent takes.

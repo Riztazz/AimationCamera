@@ -22,22 +22,32 @@ final class TakeLink {
   final PhoneLinkClient client;
 
   final TakeRecorder _takes;
+  final HelloMessage _hello;
+  final SettingsMessage? Function()? _activeSettings;
   final bool _deferRecord;
   RecordMessage? _deferredRecord;
   late final StreamSubscription<ControlMessage> _sub;
 
-  TakeLink._(this.client, this._takes, this._deferRecord) {
+  TakeLink._(
+    this.client,
+    this._takes,
+    this._hello,
+    this._activeSettings,
+    this._deferRecord,
+  ) {
     _sub = client.incoming.listen(_onMessage);
   }
 
   /// The error that refused the link's last connection attempt, which closed it, or null.
   ErrorMessage? get refusal => client.refusal;
 
-  /// Arms a deferred `record` for [take] once any pending camera configure has finished.
-  void beginTake(String take) {
+  /// Arms a deferred `record` for [take] once any pending camera configure has finished,
+  /// starting the take in [TakeStore] with active camera [settings].
+  void beginTake(String take, {SettingsMessage? settings}) {
     final pending = _deferredRecord;
     if (pending == null || pending.take != take) return;
     _deferredRecord = null;
+    _startStoreTake(take, settings: settings);
     _takes.onMessage(
       pending,
       sendMedia: client.sendMediaFrame,
@@ -59,27 +69,46 @@ final class TakeLink {
     client.sendTakesList();
   }
 
+  void _startStoreTake(String take, {SettingsMessage? settings}) {
+    final resolvedSettings = settings ?? _activeSettings?.call();
+    client.takeStore?.startTake(
+      take,
+      hello: _hello,
+      settings: resolvedSettings,
+      isLive: true,
+    );
+  }
+
   void _onMessage(ControlMessage message) {
     if (_deferRecord) {
       switch (message) {
         case final RecordMessage rec:
           _deferredRecord = rec;
           return;
-        case StopMessage(:final take) when _deferredRecord?.take == take:
+        case final StopMessage stop when _deferredRecord?.take == stop.take:
           final rec = _deferredRecord!;
           _deferredRecord = null;
+          _startStoreTake(rec.take);
           _takes.onMessage(
             rec,
             sendMedia: client.sendMediaFrame,
             sendControl: client.sendControl,
           );
           client.sendControl(CmdAckMessage(replyTo: rec.cmdId, ok: true));
+          _takes.onMessage(
+            stop,
+            sendMedia: client.sendMediaFrame,
+            sendControl: client.sendControl,
+          );
+          client.takeStore?.finishTake(stop.take, complete: true);
+          return;
         case WelcomeMessage():
           _deferredRecord = null;
         case _:
           break;
       }
     } else if (message is RecordMessage) {
+      _startStoreTake(message.take);
       _takes.onMessage(
         message,
         sendMedia: client.sendMediaFrame,
@@ -88,14 +117,34 @@ final class TakeLink {
       client.sendControl(CmdAckMessage(replyTo: message.cmdId, ok: true));
       return;
     }
+
+    if (message is StopMessage) {
+      if (_takes.take != message.take) {
+        client.sendControl(
+          CmdAckMessage(
+            replyTo: message.cmdId,
+            ok: false,
+            id: 'camera.stop.idle',
+            message: 'No active recording named ${message.take}.',
+            fix: 'Start a recording before stopping it.',
+          ),
+        );
+        return;
+      }
+      _takes.onMessage(
+        message,
+        sendMedia: client.sendMediaFrame,
+        sendControl: client.sendControl,
+      );
+      client.takeStore?.finishTake(message.take, complete: true);
+      return;
+    }
+
     _takes.onMessage(
       message,
       sendMedia: client.sendMediaFrame,
       sendControl: client.sendControl,
     );
-    if (message is StopMessage) {
-      client.takeStore?.finishTake(message.take, complete: true);
-    }
   }
 
   /// Connects to [target] with [hello], persisting recorded takes in [storeDir] (or [takeStore]).
@@ -131,13 +180,20 @@ final class TakeLink {
       log: log,
       statusInputs: statusInputs,
       statusInterval: statusInterval,
+      autoStartStoreOnRecord: false,
       onUploadStateChanged: onUploadStateChanged,
       fallbackUploadSettings: fallbackUploadSettings,
       onLowStorageStop: (_) => linkRef?.stopLocalAndSave(),
     );
     return switch (connected) {
       Ok(:final value) => () {
-        final link = TakeLink._(value, takes, deferRecord);
+        final link = TakeLink._(
+          value,
+          takes,
+          hello,
+          fallbackUploadSettings,
+          deferRecord,
+        );
         linkRef = link;
         return Ok(link);
       }(),

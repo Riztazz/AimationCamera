@@ -542,6 +542,98 @@ void main() {
       reason: 'early stop still sends endOfTake',
     );
   });
+
+  test('TakeLink deferRecord creates no orphan take before beginTake, captures SettingsMessage, and replies camera.stop.idle on racing stop', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final storeDir = Directory.systemTemp.createTempSync('phone_link_tl5_');
+    addTearDown(() {
+      if (storeDir.existsSync()) storeDir.deleteSync(recursive: true);
+    });
+    const activeSettings = SettingsMessage(
+      lens: 'back-wide',
+      widthPx: 1920,
+      heightPx: 1080,
+      fps: 60,
+      mbps: 50,
+      keyIntervalS: 1,
+      zoom: 1.0,
+      focus: FocusControl(mode: FocusMode.locked, position: 0.5),
+      shutter: ShutterControl(mode: ShutterMode.auto, nowS: 0.004),
+      iso: IsoControl(mode: IsoMode.auto, now: 320),
+      whiteBalance: WhiteBalanceMode.locked,
+      stabilization: 'off',
+      torch: false,
+      refused: <RefusedSetting>[],
+    );
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final link = (await TakeLink.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      takes: TakeRecorder(),
+      storeDir: storeDir,
+      deferRecord: true,
+      fallbackUploadSettings: () => activeSettings,
+    ) as Ok<TakeLink>).value;
+    addTearDown(link.close);
+
+    final ctrl = await pc.controlSocket;
+    ctrl.add(
+      WelcomeMessage(
+        protocol: linkProtocol,
+        shared: 'a1b2c3d',
+        session: link.client.sessionId,
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
+
+    // Deferred record never confirmed by beginTake must not create an orphan take.
+    ctrl.add(const RecordMessage(cmdId: 1, take: 'take-orphan').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(
+      link.client.takeStore!.manifestFor('take-orphan'),
+      isNull,
+      reason:
+          'deferred record does not create TakeStore entry before beginTake',
+    );
+
+    // Real deferred record started via beginTake captures settings for uploadMeta.
+    ctrl.add(const RecordMessage(cmdId: 2, take: 'take-ok').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    link.beginTake('take-ok');
+    final payload = Uint8List.fromList(<int>[1, 2, 3, 4]);
+    link.sendFrame(
+      testFrameHeader(
+        kind: FrameKind.key,
+        seq: 0,
+        frameIndex: 0,
+        captureTimeNs: 1_000_000,
+        payloadBytes: payload.length,
+        flags: 0,
+      ),
+      payload,
+    );
+    expect(
+      link.client.takeStore!.buildUploadMeta('take-ok'),
+      isA<Ok<UploadMetaMessage>>(),
+      reason: 'TakeLink captures active settings so uploadMeta succeeds',
+    );
+
+    // Local auto-stop finishes the take; a racing StopMessage(cmdId: 3) gets camera.stop.idle.
+    link.stopLocalAndSave();
+    ctrl.add(const StopMessage(cmdId: 3, take: 'take-ok').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    final stopReply = pc.controlMessages.whereType<CmdAckMessage>().singleWhere(
+      (m) => m.replyTo == 3,
+    );
+    expect(stopReply.ok, isFalse);
+    expect(stopReply.id, 'camera.stop.idle');
+  });
 }
 
 final class _FixedClock implements Clock {

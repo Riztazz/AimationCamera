@@ -16,9 +16,9 @@ typedef UploadControlSender = Result<void> Function(ControlMessage message);
 
 /// Resumable `stream=1` upload engine paced by PC `window_bytes` and `ack { stream: 1 }`.
 ///
-/// Handles `uploadStart` (sending `cmdAck(ok: true)` + `uploadMeta` and
-/// streaming stored `.aimf` packets with `stream=1`), `ack(stream=1)` window
-/// advancement, and `uploadAbort` cancellation.
+/// Validates take metadata and pruning bounds in [handleStart], sends
+/// `cmdAck(ok: true)` + `uploadMeta`, and streams stored `.aimf` packets lazily
+/// segment-by-segment inside [_runPump] so memory stays O(1 packet).
 final class UploadEngine {
   final TakeStore _store;
   final HelloMessage Function() _currentHello;
@@ -31,6 +31,7 @@ final class UploadEngine {
   final ListQueue<({int seq, int bytes})> _inFlight =
       ListQueue<({int seq, int bytes})>();
   String? _activeTake;
+  TakeUploadReader? _activeReader;
   int _ackedSeq = 0;
   int _inFlightBytes = 0;
   int _generation = 0;
@@ -57,7 +58,8 @@ final class UploadEngine {
   /// Current bytes sent on `stream=1` awaiting `ack(stream=1)`.
   int get inFlightBytes => _inFlightBytes;
 
-  /// Handles `uploadStart`: validates the take, sends `cmdAck` + `uploadMeta`, and begins streaming.
+  /// Handles `uploadStart`: validates metadata and pruning bounds, sends `cmdAck` + `uploadMeta`,
+  /// and begins lazy segment-by-segment streaming.
   ControlMessage handleStart(UploadStartMessage cmd) {
     if (_activeTake != null) {
       return CmdAckMessage(
@@ -82,8 +84,8 @@ final class UploadEngine {
         fix: err.fix,
       );
     }
-    final packetsRes = _store.readUploadPackets(cmd.take, ackSeq: cmd.ackSeq);
-    if (packetsRes case final Err<List<StoredUploadPacket>> err) {
+    final readerRes = _store.openUploadReader(cmd.take, ackSeq: cmd.ackSeq);
+    if (readerRes case final Err<TakeUploadReader> err) {
       return CmdAckMessage(
         replyTo: cmd.cmdId,
         ok: false,
@@ -93,15 +95,15 @@ final class UploadEngine {
       );
     }
     final meta = (metaRes as Ok<UploadMetaMessage>).value;
-    final packets = (packetsRes as Ok<List<StoredUploadPacket>>).value;
+    final reader = (readerRes as Ok<TakeUploadReader>).value;
     final gen = ++_generation;
     _activeTake = cmd.take;
+    _activeReader = reader;
     _ackedSeq = cmd.ackSeq;
     _inFlight.clear();
     _inFlightBytes = 0;
     _onUploadingChanged?.call(true);
 
-    // Send cmdAck first, then uploadMeta, then start windowed stream=1 pump.
     final ackSent = _sendControl(CmdAckMessage(replyTo: cmd.cmdId, ok: true));
     if (ackSent case final Err<void> err) {
       _finishSession(gen);
@@ -128,9 +130,8 @@ final class UploadEngine {
     }
 
     final windowBytes = cmd.windowBytes > 0 ? cmd.windowBytes : 1;
-    _pumpFuture = _runPump(gen, packets, windowBytes);
+    _pumpFuture = _runPump(gen, reader, windowBytes);
     unawaited(_pumpFuture);
-    // Returning null tells CommandFifo we already sent the terminal cmdAck before uploadMeta.
     return _alreadyRepliedSentinel;
   }
 
@@ -171,6 +172,8 @@ final class UploadEngine {
     final wasUploading = _activeTake != null;
     _generation++;
     _activeTake = null;
+    _activeReader?.close();
+    _activeReader = null;
     _inFlight.clear();
     _inFlightBytes = 0;
     _wakeWindow();
@@ -190,12 +193,18 @@ final class UploadEngine {
 
   Future<void> _runPump(
     int gen,
-    List<StoredUploadPacket> packets,
+    TakeUploadReader reader,
     int windowBytes,
   ) async {
     try {
-      for (final item in packets) {
-        if (gen != _generation) return;
+      while (gen == _generation) {
+        final next = reader.nextPacket();
+        if (next case final Err<StoredUploadPacket?> err) {
+          _onError(err.retype());
+          return;
+        }
+        final item = (next as Ok<StoredUploadPacket?>).value;
+        if (item == null) return;
         final pktLen = item.packet.length;
         while (gen == _generation &&
             _inFlightBytes > 0 &&
@@ -209,11 +218,11 @@ final class UploadEngine {
         if (gen != _generation) return;
         if (sent case final Err<void> err) {
           _onError(err.retype());
-          _finishSession(gen);
           return;
         }
       }
     } finally {
+      reader.close();
       _finishSession(gen);
     }
   }
@@ -236,6 +245,8 @@ final class UploadEngine {
     if (gen != _generation) return;
     final wasUploading = _activeTake != null;
     _activeTake = null;
+    _activeReader?.close();
+    _activeReader = null;
     _inFlight.clear();
     _inFlightBytes = 0;
     _pumpFuture = null;

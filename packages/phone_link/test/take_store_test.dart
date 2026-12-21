@@ -354,4 +354,68 @@ void main() {
     ) as Ok<List<StoredUploadPacket>>).value;
     expect(upload.map((p) => p.seq).toList(), <int>[1, 2, 3]);
   });
+
+  test('TakeStore refuses reopening a complete take and refuses openUploadReader below prunedThroughSeq', () {
+    const gb = 1024 * 1024 * 1024;
+    final store = TakeStore.open(
+      tempDir,
+      policy: const TakeStorePolicy(
+        segmentBytes: 400,
+        pruneThresholdBytes: 2 * gb,
+        stopThresholdBytes: 512 * 1024 * 1024,
+      ),
+      readFreeStorageBytes: () => 1 * gb,
+    );
+    addTearDown(store.close);
+
+    store.startTake(
+      'take-pruned',
+      hello: goldenIphoneHello(),
+      settings: _sampleSettings(),
+      isLive: true,
+    );
+    final payload = Uint8List(200);
+    for (var seq = 1; seq <= 4; seq++) {
+      store.record(
+        testFrameHeader(
+          kind: seq == 1 ? FrameKind.key : FrameKind.delta,
+          seq: seq,
+          frameIndex: seq - 1,
+          captureTimeNs: seq * 16_000_000,
+          payloadBytes: payload.length,
+        ),
+        payload,
+      );
+    }
+    store.ack(2, take: 'take-pruned');
+    expect(store.manifestFor('take-pruned')!.prunedThroughSeq, 2);
+    store.finishTake('take-pruned', complete: true);
+
+    final reopen = store.startTake('take-pruned', isLive: true);
+    expect(reopen, isA<Err<void>>());
+    expect((reopen as Err<void>).id, 'phone.store.completed');
+
+    final badUpload = store.openUploadReader('take-pruned', ackSeq: 0);
+    expect(badUpload, isA<Err<TakeUploadReader>>());
+    expect((badUpload as Err<TakeUploadReader>).id, 'phone.upload.pruned');
+
+    final okUpload = store.openUploadReader('take-pruned', ackSeq: 2);
+    expect(okUpload, isA<Ok<TakeUploadReader>>());
+    final reader = (okUpload as Ok<TakeUploadReader>).value;
+    final seqs = <int>[];
+    try {
+      while (true) {
+        final next = (reader.nextPacket() as Ok<StoredUploadPacket?>).value;
+        if (next == null) break;
+        seqs.add(next.seq);
+        expect(
+          (FrameHeader.decode(next.packet) as Ok<FrameHeader>).value.stream,
+          uploadMediaStream,
+        );
+      }
+    } finally {
+      reader.close();
+    }
+    expect(seqs, <int>[3, 4]);
+  });
 }

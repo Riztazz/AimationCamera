@@ -559,4 +559,178 @@ void main() {
           'RX silence past rxSilenceTimeout tears down sockets and reconnects',
     );
   });
+
+  test('multi-segment lazy upload serializes /media writes, drains queued outbox after upload, keeps completed take on welcome, and refuses ackSeq < prunedThroughSeq', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final storeDir = Directory.systemTemp.createTempSync('phone_link_ser_');
+    addTearDown(() {
+      if (storeDir.existsSync()) storeDir.deleteSync(recursive: true);
+    });
+
+    const gb = 1024 * 1024 * 1024;
+    final store = TakeStore.open(
+      storeDir,
+      policy: const TakeStorePolicy(
+        segmentBytes: 400,
+        pruneThresholdBytes: 2 * gb,
+        stopThresholdBytes: 512 * 1024 * 1024,
+      ),
+      readFreeStorageBytes: () => 1 * gb,
+    );
+    addTearDown(store.close);
+
+    store.startTake(
+      'take-multi',
+      hello: goldenIphoneHello(),
+      settings: _sampleSettings(),
+      lens: 'back-wide',
+      facing: 'back',
+      sensorOrientationDeg: 90,
+      widthPx: 1920,
+      heightPx: 1080,
+      fps: 60,
+      isLive: true,
+    );
+    final payload = Uint8List(204);
+    for (var seq = 1; seq <= 4; seq++) {
+      store.record(
+        testFrameHeader(
+          kind: seq == 1 ? FrameKind.key : FrameKind.delta,
+          seq: seq,
+          frameIndex: seq - 1,
+          captureTimeNs: seq * 16_000_000,
+          payloadBytes: payload.length,
+        ),
+        payload,
+      );
+    }
+    store.ack(2, take: 'take-multi');
+    store.finishTake('take-multi', complete: true);
+    expect(store.manifestFor('take-multi')!.prunedThroughSeq, 2);
+
+    var activeWrites = 0;
+    var maxConcurrentWrites = 0;
+    final writtenPackets = <FrameHeader>[];
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final client = (await PhoneLinkClient.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      takeStore: store,
+      mediaWriterOverride: (batch) async {
+        activeWrites++;
+        if (activeWrites > maxConcurrentWrites) {
+          maxConcurrentWrites = activeWrites;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        for (final pkt in batch) {
+          writtenPackets.add(
+            (FrameHeader.decode(pkt) as Ok<FrameHeader>).value,
+          );
+        }
+        activeWrites--;
+        return const Ok(null);
+      },
+    ) as Ok<PhoneLinkClient>).value;
+    addTearDown(client.close);
+
+    final ctrl = await pc.controlSocket;
+    ctrl.add(
+      WelcomeMessage(
+        protocol: linkProtocol,
+        shared: 'a1b2c3d',
+        session: client.sessionId,
+        ackSeq: 2,
+        take: 'take-multi',
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    final takesLists = pc.controlMessages
+        .whereType<TakesListMessage>()
+        .toList();
+    expect(
+      takesLists.last.takes.map((t) => t.take),
+      contains('take-multi'),
+      reason: 'completed take stays visible in takesList after welcome(take)',
+    );
+
+    ctrl.add(
+      const UploadStartMessage(
+        cmdId: 40,
+        take: 'take-multi',
+        ackSeq: 0,
+        windowBytes: 300,
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final prunedAck = pc.controlMessages.whereType<CmdAckMessage>().singleWhere(
+      (m) => m.replyTo == 40,
+    );
+    expect(prunedAck.ok, isFalse);
+    expect(prunedAck.id, 'phone.upload.pruned');
+    expect(pc.controlMessages.whereType<UploadMetaMessage>(), isEmpty);
+
+    client.sendMediaFrame(
+      testFrameHeader(
+        seq: 100,
+        frameIndex: 100,
+        captureTimeNs: 100_000_000,
+        payloadBytes: 4,
+        flags: 0,
+      ),
+      Uint8List(4),
+    );
+    ctrl.add(
+      const UploadStartMessage(
+        cmdId: 41,
+        take: 'take-multi',
+        ackSeq: 2,
+        windowBytes: 300,
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    store.startTake('take-live-after', isLive: true);
+    client.sendMediaFrame(
+      testFrameHeader(
+        seq: 101,
+        frameIndex: 101,
+        captureTimeNs: 101_000_000,
+        payloadBytes: 4,
+        flags: FrameFlag.recorded,
+      ),
+      Uint8List(4),
+    );
+
+    ctrl.add(
+      const AckMessage(
+        stream: uploadMediaStream,
+        take: 'take-multi',
+        seq: 3,
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 140));
+
+    expect(
+      maxConcurrentWrites,
+      1,
+      reason: 'all /media writes serialize on one chain with zero overlap',
+    );
+    expect(
+      writtenPackets
+          .where((h) => h.stream == uploadMediaStream)
+          .map((h) => h.seq)
+          .toList(),
+      <int>[3, 4],
+    );
+    expect(
+      writtenPackets.any((h) => h.stream == liveMediaStream && h.seq == 101),
+      isTrue,
+      reason: 'packets queued during upload drain once upload finishes',
+    );
+  });
 }

@@ -68,6 +68,7 @@ final class LinkRepository implements LinkClient {
   StreamSubscription<pl.LinkConnectionState>? _stateSub;
   StreamSubscription<pl.Err<Object?>>? _errorSub;
   pl.Err<Object?>? _lastClientError;
+  pl.SettingsMessage? _lastSettings;
   int? _expiresDays;
   String _pcName = 'DESKTOP';
   bool _wasReconnecting = false;
@@ -148,6 +149,7 @@ final class LinkRepository implements LinkClient {
       clock: _clock,
       readFreeStorageBytes: () => _poller.freeStorageBytes,
       log: _log,
+      fallbackUploadSettings: () => _lastSettings,
     );
     switch (connResult) {
       case final Err<pl.TakeLink> err:
@@ -241,8 +243,10 @@ final class LinkRepository implements LinkClient {
       };
 
   @override
-  Future<Result<void>> sendSettings(pl.SettingsMessage settings) async =>
-      _sendControl(settings);
+  Future<Result<void>> sendSettings(pl.SettingsMessage settings) async {
+    _lastSettings = settings;
+    return _sendControl(settings);
+  }
 
   @override
   Future<Result<void>> sendError({
