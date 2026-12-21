@@ -10,9 +10,11 @@ struct EncodedPacket {
   let annexB: Data
 }
 
-/// Where the capture sends what it makes: each encoded packet, and the failure that ends the stream.
+/// Where the capture sends what it makes: each encoded packet, atomic key pairs,
+/// and the failure that ends the stream.
 struct FrameSink {
   let send: (EncodedPacket) -> Void
+  let sendKeyPair: (EncodedPacket?, EncodedPacket) -> Void
   let fail: (PigeonError) -> Void
 }
 
@@ -131,11 +133,16 @@ final class VideoEncoder {
         // A frame the encoder dropped leaves a frameIndex gap.
         guard !infoFlags.contains(.frameDropped), let sb = sampleBuffer else { return }
         let isKey = AnnexB.isKeyFrame(sb)
-        if isKey, let parameterSets = AnnexB.parameterSets(sb) {
-          sink.send(EncodedPacket(kind: 0, meta: meta, annexB: parameterSets))
-        }
         guard let annexB = AnnexB.frame(sb) else { return }
-        sink.send(EncodedPacket(kind: isKey ? 1 : 2, meta: meta, annexB: annexB))
+        let framePacket = EncodedPacket(kind: isKey ? 1 : 2, meta: meta, annexB: annexB)
+        if isKey {
+          let spsPacket = AnnexB.parameterSets(sb).map {
+            EncodedPacket(kind: 0, meta: meta, annexB: $0)
+          }
+          sink.sendKeyPair(spsPacket, framePacket)
+        } else {
+          sink.send(framePacket)
+        }
       }
     )
   }

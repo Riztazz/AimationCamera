@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import Foundation
+import UIKit
 import simd
 
 /// Per-frame facts carried from capture through VideoToolbox to Dart.
@@ -22,19 +23,27 @@ struct FrameMeta {
   let gravity: (Double, Double, Double)
   let rotationRate: (Double, Double, Double)
 
-  /// Reads one frame's facts: its capture time on the host clock, K when the
-  /// sample carries the intrinsic matrix, the device's exposure, ISO, lens
-  /// position and zoom, and the IMU sample nearest the capture time. The
-  /// flag bits are those of the frame header in `shared/phone-link/README.md`.
+  /// Reads one frame's facts: its capture time converted to the host clock via
+  /// `CMSyncConvertTime`, K when the sample carries the intrinsic matrix, the
+  /// device's exposure, ISO, lens position and zoom, and the nearest IMU sample.
+  /// The flag bits are those of the frame header in `shared/phone-link/README.md`.
   static func read(
     sampleBuffer: CMSampleBuffer,
     pixelBuffer: CVPixelBuffer,
     device: AVCaptureDevice?,
     sensors: MotionSensors,
+    synchronizationClock: CMClock?,
     frameIndex: Int64
   ) -> FrameMeta {
     let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-    let captureNs = CMTimeConvertScale(pts, timescale: 1_000_000_000, method: .default).value
+    let hostPts: CMTime
+    if let sourceClock = synchronizationClock {
+      let converted = CMSyncConvertTime(pts, from: sourceClock, to: CMClockGetHostTimeClock())
+      hostPts = converted.isValid ? converted : pts
+    } else {
+      hostPts = pts
+    }
+    let captureNs = CMTimeConvertScale(hostPts, timescale: 1_000_000_000, method: .default).value
 
     var flags: Int64 = 0
     var k = (fx: 0.0, fy: 0.0, cx: 0.0, cy: 0.0)
@@ -70,10 +79,7 @@ struct FrameMeta {
       } ?? 0,
       iso: device.map { Double($0.iso) } ?? 0,
       lensPosition: device.map { Double($0.lensPosition) } ?? 0,
-      fx: k.fx,
-      fy: k.fy,
-      cx: k.cx,
-      cy: k.cy,
+      fx: k.fx, fy: k.fy, cx: k.cx, cy: k.cy,
       zoom: device.map { Double($0.videoZoomFactor) } ?? 1,
       width: Int64(CVPixelBufferGetWidth(pixelBuffer)),
       height: Int64(CVPixelBufferGetHeight(pixelBuffer)),
@@ -81,5 +87,107 @@ struct FrameMeta {
       gravity: imu?.gravity ?? (0, 0, 0),
       rotationRate: imu?.rotationRate ?? (0, 0, 0)
     )
+  }
+}
+
+/// Recording-scoped AF/AWB auto-lock that preserves any manual pre-lock.
+struct RecordingAutoLock {
+  private var lockedFocus = false
+  private var lockedWhiteBalance = false
+
+  mutating func reset() {
+    lockedFocus = false
+    lockedWhiteBalance = false
+  }
+
+  /// Atomically locks any currently-auto focus/WB axes under `lockForConfiguration`.
+  mutating func engage(
+    device: AVCaptureDevice,
+    controls: inout ControlState,
+    log: (String, String) -> Void
+  ) {
+    reset()
+    do {
+      try device.lockForConfiguration()
+      defer { device.unlockForConfiguration() }
+      if device.focusMode != .locked, device.isFocusModeSupported(.locked) {
+        device.focusMode = .locked
+        lockedFocus = true
+        controls.focusMode = "locked"
+      }
+      if device.whiteBalanceMode != .locked, device.isWhiteBalanceModeSupported(.locked) {
+        device.whiteBalanceMode = .locked
+        lockedWhiteBalance = true
+        controls.whiteBalanceMode = "locked"
+      }
+    } catch {
+      log("warn", "camera: autoLock failed: \(error.localizedDescription)")
+    }
+  }
+
+  /// Restores only the axes locked by `engage`, preserving any prior manual lock.
+  mutating func release(
+    device: AVCaptureDevice,
+    controls: inout ControlState,
+    log: (String, String) -> Void
+  ) {
+    let restoreFocus = lockedFocus
+    let restoreWb = lockedWhiteBalance
+    reset()
+    guard restoreFocus || restoreWb else { return }
+    do {
+      try device.lockForConfiguration()
+      defer { device.unlockForConfiguration() }
+      if restoreFocus, device.isFocusModeSupported(.continuousAutoFocus) {
+        device.focusMode = .continuousAutoFocus
+        controls.focusMode = "auto"
+        controls.focusPosition = nil
+      }
+      if restoreWb, device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+        device.whiteBalanceMode = .continuousAutoWhiteBalance
+        controls.whiteBalanceMode = "auto"
+      }
+    } catch {
+      log("warn", "camera: stopRecording unlock failed: \(error.localizedDescription)")
+    }
+  }
+}
+
+/// Registers iOS interruption and foreground observers for an AVCaptureSession.
+enum SessionLifecycle {
+  static func observe(
+    session: AVCaptureSession,
+    queue: DispatchQueue,
+    onInterrupted: @escaping (String) -> Void,
+    onResume: @escaping (String) -> Void
+  ) -> [NSObjectProtocol] {
+    let nc = NotificationCenter.default
+    return [
+      nc.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil) { note in
+        let raw = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
+        let reason = interruptionReasonName(raw)
+        queue.async { onInterrupted(reason) }
+      },
+      nc.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil) { _ in
+        queue.async { onResume("interruptionEnded") }
+      },
+      nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
+        queue.async { onResume("didBecomeActive") }
+      },
+    ]
+  }
+
+  private static func interruptionReasonName(_ raw: Int?) -> String {
+    guard let raw, let reason = AVCaptureSession.InterruptionReason(rawValue: raw) else {
+      return raw.map { "reason \($0)" } ?? "unknown"
+    }
+    switch reason {
+    case .videoDeviceNotAvailableInBackground: return "background"
+    case .audioDeviceInUseByAnotherClient: return "audioInUse"
+    case .videoDeviceInUseByAnotherClient: return "videoInUse"
+    case .videoDeviceNotAvailableWithMultipleForegroundApps: return "multipleApps"
+    case .videoDeviceNotAvailableDueToSystemPressure: return "systemPressure"
+    @unknown default: return "reason \(raw)"
+    }
   }
 }

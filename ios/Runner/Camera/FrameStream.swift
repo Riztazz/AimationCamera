@@ -1,15 +1,13 @@
 import Flutter
 import Foundation
 
-/// The one encoded frame stream to Dart, bounded.
+/// The one encoded frame stream to Dart, bounded with atomic (SPS/PPS, Key) delivery.
 ///
-/// Pigeon drains the stream on the main thread and Dart applies no
-/// backpressure, so the buffer holds at most `capacity` packets. When a
-/// packet does not fit, the stream drops every frame up to the next parameter
-/// sets, since a delta frame decodes only after its key frame, asks the encoder
-/// for a key frame at once through `onDrop`, and counts each dropped frame. A
-/// dropped frame leaves a frameIndex gap on the PC.
-final class FrameStream {
+/// Pigeon drains the stream on the main thread and Dart applies no backpressure,
+/// so the buffer holds at most `capacity` packets. A keyframe and its SPS/PPS
+/// parameter sets are enqueued together or dropped together so an orphan SPS/PPS
+/// is never emitted without its paired keyframe.
+final class FrameStream: @unchecked Sendable {
   /// About two seconds of 60 fps video.
   static let capacity = 120
 
@@ -17,7 +15,10 @@ final class FrameStream {
   var onDrop: (() -> Void)?
 
   private let lock = NSLock()
-  private var continuation: AsyncThrowingStream<EncodedFrame, Error>.Continuation?
+  private var buffer: [EncodedFrame] = []
+  private var waiter: CheckedContinuation<EncodedFrame?, Error>?
+  private var terminalError: PigeonError?
+  private var active = false
   private var skipping = false
   private var dropped = 0
   private var generation = 0
@@ -29,85 +30,149 @@ final class FrameStream {
     return dropped
   }
 
-  /// Opens the stream Dart listens to; a stream open before it finishes.
+  /// Opens the stream Dart listens to; any prior stream finishes.
   func open() -> AsyncThrowingStream<EncodedFrame, Error> {
-    AsyncThrowingStream(EncodedFrame.self, bufferingPolicy: .bufferingOldest(Self.capacity)) {
-      cont in
-      self.lock.lock()
-      let previous = self.continuation
-      self.generation += 1
-      let generation = self.generation
-      self.continuation = cont
-      self.skipping = false
-      self.dropped = 0
-      self.lock.unlock()
-      cont.onTermination = { [weak self] _ in self?.forget(generation) }
-      // Finishing runs the previous stream's onTermination, which takes the lock.
-      previous?.finish()
-    }
+    let gen = resetForOpen()
+    return AsyncThrowingStream(unfolding: { [weak self] in
+      guard let self else { return nil }
+      return try await self.next(generation: gen)
+    })
   }
 
-  /// Sends one packet, or drops it while the stream waits for a key frame.
+  /// Sends one delta packet, or drops it while waiting for a key frame.
   func send(_ packet: EncodedPacket) {
-    lock.lock()
-    defer { lock.unlock() }
-    guard let cont = continuation else { return }
-    if skipping && packet.kind != 0 {
-      dropped += 1
-      return
-    }
-    switch cont.yield(Self.frame(packet)) {
-    case .enqueued:
-      if packet.kind == 0 { skipping = false }
-    case .dropped:
-      skipping = true
-      if packet.kind != 0 { dropped += 1 }
-      onDrop?()
-    case .terminated:
-      continuation = nil
-    @unknown default:
-      break
-    }
+    enqueue([packet], isKey: packet.kind == 1)
+  }
+
+  /// Sends an IDR keyframe paired atomically with its SPS/PPS parameter sets.
+  /// Both are delivered together or both are dropped together.
+  func sendKeyPair(_ parameterSets: EncodedPacket?, _ keyFrame: EncodedPacket) {
+    let batch = parameterSets.map { [$0, keyFrame] } ?? [keyFrame]
+    enqueue(batch, isKey: true)
   }
 
   /// Ends the stream with [error], which Dart receives on its frame stream.
   func fail(_ error: PigeonError) {
     lock.lock()
-    let active = continuation
-    continuation = nil
-    lock.unlock()
-    active?.finish(throwing: error)
+    guard active else {
+      lock.unlock()
+      return
+    }
+    buffer.removeAll()
+    if let pending = waiter {
+      waiter = nil
+      active = false
+      lock.unlock()
+      pending.resume(throwing: error)
+    } else {
+      terminalError = error
+      lock.unlock()
+    }
   }
 
-  private func forget(_ ended: Int) {
+  private func enqueue(_ packets: [EncodedPacket], isKey: Bool) {
     lock.lock()
-    if ended == generation { continuation = nil }
+    guard active else {
+      lock.unlock()
+      return
+    }
+    if skipping && !isKey {
+      dropped += 1
+      lock.unlock()
+      return
+    }
+    let hasWaiter = waiter != nil && buffer.isEmpty
+    let afterCount = hasWaiter ? (packets.count - 1) : (buffer.count + packets.count)
+    guard afterCount <= Self.capacity else {
+      skipping = true
+      dropped += 1
+      let dropHook = onDrop
+      lock.unlock()
+      dropHook?()
+      return
+    }
+    if isKey { skipping = false }
+    let frames = packets.map(Self.frame)
+    if let pending = waiter, buffer.isEmpty {
+      waiter = nil
+      if frames.count > 1 { buffer.append(contentsOf: frames.dropFirst()) }
+      lock.unlock()
+      pending.resume(returning: frames[0])
+      return
+    }
+    buffer.append(contentsOf: frames)
     lock.unlock()
+  }
+
+  private func resetForOpen() -> Int {
+    lock.lock()
+    generation += 1
+    let gen = generation
+    active = true
+    skipping = false
+    dropped = 0
+    terminalError = nil
+    buffer.removeAll()
+    let previous = waiter
+    waiter = nil
+    lock.unlock()
+    previous?.resume(returning: nil)
+    return gen
+  }
+
+  private func next(generation: Int) async throws -> EncodedFrame? {
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { cont in
+        lock.lock()
+        guard active, generation == self.generation, !Task.isCancelled else {
+          lock.unlock()
+          cont.resume(returning: nil)
+          return
+        }
+        if !buffer.isEmpty {
+          let item = buffer.removeFirst()
+          lock.unlock()
+          cont.resume(returning: item)
+          return
+        }
+        if let err = terminalError {
+          terminalError = nil
+          active = false
+          lock.unlock()
+          cont.resume(throwing: err)
+          return
+        }
+        waiter = cont
+        lock.unlock()
+      }
+    } onCancel: {
+      self.cancel(generation: generation)
+    }
+  }
+
+  private func cancel(generation: Int) {
+    lock.lock()
+    guard generation == self.generation else {
+      lock.unlock()
+      return
+    }
+    active = false
+    buffer.removeAll()
+    let pending = waiter
+    waiter = nil
+    lock.unlock()
+    pending?.resume(returning: nil)
   }
 
   private static func frame(_ packet: EncodedPacket) -> EncodedFrame {
     let m = packet.meta
     return EncodedFrame(
-      stream: 0,
-      kind: packet.kind,
-      flags: m.flags,
-      frameIndex: m.frameIndex,
-      captureTimeNs: m.captureTimeNs,
-      exposureNs: m.exposureNs,
-      iso: m.iso,
-      lensPosition: m.lensPosition,
-      fx: m.fx,
-      fy: m.fy,
-      cx: m.cx,
-      cy: m.cy,
-      zoom: m.zoom,
-      width: m.width,
-      height: m.height,
-      gravityX: m.gravity.0,
-      gravityY: m.gravity.1,
-      gravityZ: m.gravity.2,
-      rotationRateX: m.rotationRate.0,
-      rotationRateY: m.rotationRate.1,
+      stream: 0, kind: packet.kind, flags: m.flags, frameIndex: m.frameIndex,
+      captureTimeNs: m.captureTimeNs, exposureNs: m.exposureNs, iso: m.iso,
+      lensPosition: m.lensPosition, fx: m.fx, fy: m.fy, cx: m.cx, cy: m.cy,
+      zoom: m.zoom, width: m.width, height: m.height,
+      gravityX: m.gravity.0, gravityY: m.gravity.1, gravityZ: m.gravity.2,
+      rotationRateX: m.rotationRate.0, rotationRateY: m.rotationRate.1,
       rotationRateZ: m.rotationRate.2,
       bytes: FlutterStandardTypedData(bytes: packet.annexB)
     )
