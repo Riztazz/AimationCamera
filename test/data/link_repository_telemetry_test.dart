@@ -474,14 +474,17 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
 
     expect(
-      linkErrors.any((e) => e.id == 'link.spool.space'),
+      linkErrors.any((e) => e.id == 'link.storage.low'),
       isFalse,
-      reason: 'unread storage never triggers link.spool.space',
+      reason: 'unread storage never triggers link.storage.low',
     );
     expect(
-      spoolDir.listSync().whereType<File>(),
+      spoolDir
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.aimf')),
       isNotEmpty,
-      reason: 'spool file is written when storage read failed',
+      reason: 'take segment file is written when storage read failed',
     );
   });
 

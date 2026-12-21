@@ -5,13 +5,7 @@ import 'messages.dart';
 import 'protocol.dart';
 import 'result.dart';
 
-/// How far past a welcome's `ackSeq` a recorder resumes a take it does not
-/// hold, such as after the app restarted mid-take. The PC's `ackSeq` is the
-/// last seq its take sink wrote, which trails the last seq it accepted by the
-/// sink's queue (at most 256 frames) plus one 250 ms flush window, and it
-/// drops every seq at or below the accepted one, so a resume at `ackSeq + 1` would lose the parameter
-/// sets and key frame that restart the picture. The PC takes a seq gap in a
-/// take without a refusal.
+/// How far past a welcome's `ackSeq` a recorder resumes a take it does not hold.
 const int resumeSeqMargin = 1024;
 
 /// Sends one media message on `/media`.
@@ -25,15 +19,9 @@ typedef ControlSend = Result<void> Function(ControlMessage message);
 
 /// The take rules of one phone link, which the app and the simulator share.
 ///
-/// It numbers every media message, marks frames `recorded` while a take runs,
-/// and answers `record`, `stop` and `welcome`. A take asked by `record` or a
-/// `welcome` starts at the next parameter sets or key frame, or at the next
-/// frame when [startsAtKeyFrame] is false. `stop` sends the end-of-take frame
-/// after the last recorded frame, then `stopped` naming its seq. A take that
-/// sent its end is never resumed by a later `welcome`: that `welcome` gets
-/// `stopped` again, since the first may have been lost in a drop. Every
-/// `welcome` raises the seq to at least its `ackSeq`, so a recorder that
-/// outlives a link never numbers a frame the PC already took.
+/// Numbers every media message, marks frames `recorded` while a take runs, and
+/// answers `record`, `stop` (with matching `replyTo`), local auto-stop
+/// (`stopped` with `replyTo: null`), and `welcome`.
 final class TakeRecorder {
   /// Whether a take waits for a parameter sets or key frame before its first recorded frame.
   final bool startsAtKeyFrame;
@@ -51,6 +39,9 @@ final class TakeRecorder {
   /// The take recording or waiting for its first frame, or null.
   String? get take => _active ?? _armed;
 
+  /// Most recent sequence number assigned by this recorder.
+  int get seq => _seq;
+
   /// Gives [header] the next seq and, while a take records, the `recorded` flag.
   FrameHeader stamp(FrameHeader header) {
     final armed = _armed;
@@ -66,6 +57,23 @@ final class TakeRecorder {
     return stamped;
   }
 
+  /// Stops the active take locally (e.g. `< 512 MB` low-storage auto-stop),
+  /// sending `endOfTake` and unsolicited `stopped(replyTo: null)` if linked.
+  int? stopLocal({required MediaSend sendMedia, ControlSend? sendControl}) {
+    final current = take;
+    if (current == null) return null;
+    sendMedia(_endHeader(), Uint8List(0));
+    final lastSeq = _seq;
+    sendControl?.call(
+      StoppedMessage(replyTo: null, take: current, lastSeq: lastSeq),
+    );
+    _ended = current;
+    _endSeq = lastSeq;
+    _active = null;
+    _armed = null;
+    return lastSeq;
+  }
+
   /// Answers a take message from the PC; every other message is left alone.
   void onMessage(
     ControlMessage message, {
@@ -75,9 +83,9 @@ final class TakeRecorder {
     switch (message) {
       case RecordMessage(:final take):
         _begin(take);
-      case StopMessage(:final take) when take == this.take:
+      case StopMessage(:final cmdId, :final take) when take == this.take:
         sendMedia(_endHeader(), Uint8List(0));
-        sendControl(StoppedMessage(take: take, lastSeq: _seq));
+        sendControl(StoppedMessage(replyTo: cmdId, take: take, lastSeq: _seq));
         _ended = take;
         _endSeq = _seq;
         _active = null;
@@ -95,7 +103,7 @@ final class TakeRecorder {
       _active = null;
       _armed = null;
     } else if (take == _ended) {
-      sendControl(StoppedMessage(take: take, lastSeq: _endSeq));
+      sendControl(StoppedMessage(replyTo: null, take: take, lastSeq: _endSeq));
     } else if (take != this.take) {
       if (ackSeq + resumeSeqMargin > _seq) _seq = ackSeq + resumeSeqMargin;
       _begin(take);

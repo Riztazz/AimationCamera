@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import '../annexb.dart';
+import '../camera_controls.dart';
 import '../clock.dart';
 import '../frame_header.dart';
 import '../link.dart';
@@ -11,54 +12,185 @@ import '../messages.dart';
 import '../result.dart';
 import '../status_meter.dart';
 import '../take_recorder.dart';
+import '../take_store.dart';
 import 'sim_frames.dart';
 import 'sim_settings.dart';
 
-/// Streams a clip over an open link at a fixed rate, as a phone would, and answers `record` and `stop`.
-///
-/// Capture times are `t0 + frameIndex * period` from the clock at start, so a
-/// parameter-sets frame and the key frame after it share one time. When
-/// [dropAfter] and [dropFor] are set, the session simulates a link drop while
-/// continuing to record into the spool, then reconnects.
+/// Period between 100 Hz calibration gyro batches (10 samples every 100 ms).
+const Duration _gyroBatchInterval = Duration(milliseconds: 100);
+const int _gyroSamplesPerBatch = 10;
+const int _gyroStepNs = 10 * 1000 * 1000; // 10 ms = 100 Hz
+
+/// Seeds a complete offline take named [takeId] into [store] from [units] for upload testing.
+Result<void> seedOfflineTake({
+  required TakeStore store,
+  required String takeId,
+  required HelloMessage hello,
+  required SimSettingsState settings,
+  required SimVideo video,
+  required int fps,
+  required int startTimeNs,
+  required List<AnnexBAccessUnit> units,
+  SimImuConfig imu = const SimImuConfig(),
+}) {
+  final started = store.startTake(
+    takeId,
+    hello: hello,
+    settings: settings.snapshot(),
+    lens: settings.activeLens.id,
+    facing: settings.facing,
+    sensorOrientationDeg: settings.sensorOrientationDeg,
+    widthPx: video.widthPx,
+    heightPx: video.heightPx,
+    fps: fps,
+    isLive: false,
+  );
+  if (started case final Err<void> err) return err;
+
+  var seq = 0;
+  var frameIndex = 0;
+  for (final unit in units) {
+    final captureNs = startTimeNs + (frameIndex * 1000000000 / fps).round();
+    final ps = unit.parameterSetsBytes;
+    if (unit.isKeyFrame && ps != null) {
+      final psHeader = simVideoHeader(
+        protocol: hello.protocol,
+        kind: FrameKind.parameterSets,
+        flags: simFrameFlags | FrameFlag.recorded,
+        seq: ++seq,
+        frameIndex: frameIndex,
+        captureTimeNs: captureNs,
+        video: video,
+        payloadBytes: ps.length,
+        gravity: imu.gravity,
+        rotationRateRadPerS: imu.rotationRate,
+      );
+      if (store.record(psHeader, ps) case final Err<bool> err) {
+        return err.retype();
+      }
+    }
+    final kind = unit.isKeyFrame ? FrameKind.key : FrameKind.delta;
+    final header = simVideoHeader(
+      protocol: hello.protocol,
+      kind: kind,
+      flags: simFrameFlags | FrameFlag.recorded,
+      seq: ++seq,
+      frameIndex: frameIndex,
+      captureTimeNs: captureNs,
+      video: video,
+      payloadBytes: unit.bytes.length,
+      gravity: imu.gravity,
+      rotationRateRadPerS: imu.rotationRate,
+    );
+    if (store.record(header, unit.bytes) case final Err<bool> err) {
+      return err.retype();
+    }
+    frameIndex++;
+  }
+  final endHeader = FrameHeader(
+    version: hello.protocol,
+    kind: FrameKind.endOfTake,
+    flags: FrameFlag.recorded,
+    seq: ++seq,
+    frameIndex: frameIndex,
+    captureTimeNs: startTimeNs + (frameIndex * 1000000000 / fps).round(),
+    exposureNs: 0,
+    iso: 0.0,
+    lensPosition: 0.0,
+    fx: 0.0,
+    fy: 0.0,
+    cx: 0.0,
+    cy: 0.0,
+    zoom: 0.0,
+    widthPx: 0,
+    heightPx: 0,
+    gravity: (0.0, 0.0, 0.0),
+    rotationRateRadPerS: (0.0, 0.0, 0.0),
+    payloadBytes: 0,
+  );
+  if (store.record(endHeader, Uint8List(0)) case final Err<bool> err) {
+    return err.retype();
+  }
+  store.ack(seq, take: takeId);
+  return store.finishTake(takeId, complete: true);
+}
+
+/// Protocol v2 simulator session: streams a clip at a fixed rate with IMU vectors,
+/// answers all stateful commands through `CommandFifo`, emits 100 Hz `gyro` during
+/// `calibrate`, supports `autoLock`, persistent [TakeStore], `takesList`, and `stream=1` uploads.
 final class SimSession {
   final PhoneLinkClient _client;
   final HelloMessage _hello;
   final SimVideo _video;
   final int _fps;
+  final Clock _clock;
   final int _t0Ns;
   final Duration? _dropAfter;
   final Duration? _dropFor;
+  final SimImuConfig _imu;
+  final int _freeStorageMb;
   final SimSettingsState _settings;
   final TakeRecorder _takes = TakeRecorder(startsAtKeyFrame: false);
   int _frameIndex = 0;
+  bool _uploading = false;
   Completer<void>? _pacing;
   Timer? _pacingTimer;
   Timer? _dropTimer;
+  Timer? _gyroTimer;
 
-  /// Starts the clip's clock at [clock]'s current time.
+  /// Creates a Protocol v2 simulator session using [clock] and [settings].
   SimSession({
     required this._client,
     required this._hello,
     required this._video,
     required this._fps,
-    required Clock clock,
+    required this._clock,
+    SimSettingsState? settings,
     this._dropAfter,
     this._dropFor,
-  }) : _t0Ns = clock.nowNs(),
-       _settings = SimSettingsState.fromHello(
-         _hello,
-         initialFps: _fps,
-         clipWidthPx: _video.widthPx,
-         clipHeightPx: _video.heightPx,
-         clipFps: _fps,
-       );
+    this._imu = const SimImuConfig(),
+    this._freeStorageMb = 50000,
+  }) : _t0Ns = _clock.nowNs(),
+       _settings =
+           settings ??
+           SimSettingsState.fromHello(
+             _hello,
+             initialFps: _fps,
+             clipWidthPx: _video.widthPx,
+             clipHeightPx: _video.heightPx,
+             clipFps: _fps,
+           );
 
-  /// Sends [units] once, or again and again with [loop], then closes the link.
-  ///
-  /// Returns once the link is closed: after the last frame, or as soon as the
-  /// PC closes it. No timer, socket or subscription of the session stays open.
+  /// Updates whether live camera emission is paused for exclusive `stream=1` upload.
+  void setUploading(bool uploading) {
+    _uploading = uploading;
+  }
+
+  /// Handles one stateful Protocol v2 PC command through the client's serial FIFO.
+  ControlMessage? handleCommand(ControlMessage command) => switch (command) {
+    final ConfigureMessage cfg => _handleConfigure(cfg),
+    final SetMessage set => _settings.applySet(set),
+    final RecordMessage rec => _handleRecord(rec),
+    final StopMessage stop => _handleStop(stop),
+    final CalibrateMessage cal => _handleCalibrate(cal),
+    _ => null,
+  };
+
+  /// Cleanly stops any active recording locally on `< 512 MB` storage low.
+  void handleLowStorageStop(String take) {
+    if (_takes.take != take) return;
+    _takes.stopLocal(
+      sendMedia: _client.sendMediaFrame,
+      sendControl: _client.sendControl,
+    );
+    _settings.setAutoLock(false);
+    _client.takeStore?.finishTake(take, complete: true);
+    _client.sendTakesList();
+  }
+
+  /// Sends [units] once, or repeatedly with [loop], then closes the link.
   Future<void> run(List<AnnexBAccessUnit> units, {required bool loop}) async {
-    final sub = _client.incoming.listen(_onMessage);
+    final sub = _client.incoming.listen(_onStatelessMessage);
     unawaited(_client.done.then((_) => _endWait()));
     _client.startStatus(_statusInputs);
     if (_dropAfter != null && _dropFor != null) {
@@ -73,12 +205,15 @@ final class SimSession {
     var streaming = true;
     while (streaming) {
       for (final unit in units) {
-        if (!_sendUnit(unit)) {
-          streaming = false;
-          break;
+        if (!_uploading) {
+          if (!_sendUnit(unit)) {
+            streaming = false;
+            break;
+          }
         }
-        final waitUs =
-            (_frameIndex * periodUs).round() - pacer.elapsedMicroseconds;
+        final waitUs = _uploading
+            ? periodUs.round()
+            : ((_frameIndex * periodUs).round() - pacer.elapsedMicroseconds);
         await _waitOrClosed(Duration(microseconds: waitUs > 0 ? waitUs : 0));
         if (_client.isClosed) {
           streaming = false;
@@ -87,6 +222,7 @@ final class SimSession {
       }
       streaming = streaming && loop;
     }
+    _stopGyro();
     _dropTimer?.cancel();
     _dropTimer = null;
     if (!_client.isClosed && _client.isReconnecting) {
@@ -101,7 +237,7 @@ final class SimSession {
   int get _captureTimeNs => _t0Ns + (_frameIndex * 1000000000 / _fps).round();
 
   bool _sendUnit(AnnexBAccessUnit unit) {
-    const flags = simFrameFlags;
+    final flags = _settings.frameFlags();
     final parameterSets = unit.parameterSetsBytes;
     if (unit.isKeyFrame && parameterSets != null) {
       if (!_send(FrameKind.parameterSets, flags, parameterSets)) {
@@ -126,35 +262,127 @@ final class SimSession {
       captureTimeNs: _captureTimeNs,
       video: _video,
       payloadBytes: payload.length,
+      gravity: _imu.gravity,
+      rotationRateRadPerS: _imu.rotationRate,
     );
     return _client.sendMediaFrame(_takes.stamp(header), payload) is Ok;
   }
 
-  void _onMessage(ControlMessage message) {
-    switch (message) {
-      case ConfigureMessage():
-        _client.sendControl(_settings.applyConfigure(message));
-      case SetMessage():
-        _client.sendControl(_settings.applySet(message));
-      case _:
-        _takes.onMessage(
-          message,
-          sendMedia: _client.sendMediaFrame,
-          sendControl: _client.sendControl,
-        );
+  void _onStatelessMessage(ControlMessage message) {
+    if (message is WelcomeMessage) {
+      _takes.onMessage(
+        message,
+        sendMedia: _client.sendMediaFrame,
+        sendControl: _client.sendControl,
+      );
     }
   }
 
+  ControlMessage _handleConfigure(ConfigureMessage cfg) {
+    if (_takes.take != null) {
+      return ErrorMessage(
+        replyTo: cfg.cmdId,
+        id: 'camera.configure.recording',
+        message: 'Cannot change camera mode while recording ${_takes.take}.',
+        fix: 'Stop the current take before changing resolution, lens, or fps.',
+      );
+    }
+    return _settings.applyConfigure(cfg);
+  }
+
+  ControlMessage _handleRecord(RecordMessage rec) {
+    if (_takes.take != null && _takes.take != rec.take) {
+      return CmdAckMessage(
+        replyTo: rec.cmdId,
+        ok: false,
+        id: 'camera.record.busy',
+        message: 'A recording is already active on the phone.',
+        fix: 'Stop the current recording before starting a new one.',
+      );
+    }
+    _settings.setAutoLock(rec.autoLock);
+    _client.takeStore?.startTake(
+      rec.take,
+      hello: _hello,
+      settings: _settings.snapshot(),
+      lens: _settings.activeLens.id,
+      facing: _settings.facing,
+      sensorOrientationDeg: _settings.sensorOrientationDeg,
+      widthPx: _video.widthPx,
+      heightPx: _video.heightPx,
+      fps: _fps,
+      isLive: true,
+    );
+    _takes.onMessage(
+      rec,
+      sendMedia: _client.sendMediaFrame,
+      sendControl: _client.sendControl,
+    );
+    return CmdAckMessage(replyTo: rec.cmdId, ok: true);
+  }
+
+  ControlMessage? _handleStop(StopMessage stop) {
+    if (_takes.take != stop.take) {
+      return CmdAckMessage(
+        replyTo: stop.cmdId,
+        ok: false,
+        id: 'camera.stop.idle',
+        message: 'No active recording named ${stop.take}.',
+        fix: 'Start a recording before stopping it.',
+      );
+    }
+    _takes.onMessage(
+      stop,
+      sendMedia: _client.sendMediaFrame,
+      sendControl: _client.sendControl,
+    );
+    _settings.setAutoLock(false);
+    _client.takeStore?.finishTake(stop.take, complete: true);
+    // TakeRecorder already sent StoppedMessage(replyTo: stop.cmdId, ...).
+    return null;
+  }
+
+  ControlMessage _handleCalibrate(CalibrateMessage cal) {
+    if (cal.active) {
+      _startGyro();
+    } else {
+      _stopGyro();
+    }
+    return CmdAckMessage(replyTo: cal.cmdId, ok: true);
+  }
+
+  void _startGyro() {
+    _stopGyro();
+    _emitGyroBatch();
+    _gyroTimer = Timer.periodic(_gyroBatchInterval, (_) => _emitGyroBatch());
+  }
+
+  void _emitGyroBatch() {
+    if (_client.isClosed || !_client.isWelcomed) return;
+    final baseNs = _clock.nowNs();
+    final (rx, ry, rz) = _imu.rotationRate;
+    final samples = List<GyroSample>.generate(
+      _gyroSamplesPerBatch,
+      (i) => GyroSample(tNs: baseNs + i * _gyroStepNs, x: rx, y: ry, z: rz),
+      growable: false,
+    );
+    _client.sendControl(GyroMessage(samples: samples));
+  }
+
+  void _stopGyro() {
+    _gyroTimer?.cancel();
+    _gyroTimer = null;
+  }
+
   StatusInputs _statusInputs() => StatusInputs(
-    fps: _fps.toDouble(),
+    fps: _uploading ? 0.0 : _fps.toDouble(),
     thermal: ThermalState.nominal,
     battery: 1.0,
     charging: true,
-    freeStorageMb: 50000,
+    freeStorageMb: _freeStorageMb,
     expiresDays: _hello.expiresDays,
   );
 
-  /// Waits [wait], or less when the link closes first; the timer never outlives the wait.
   Future<void> _waitOrClosed(Duration wait) {
     final waited = Completer<void>();
     _pacing = waited;

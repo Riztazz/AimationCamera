@@ -18,20 +18,101 @@ void main() {
     if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   });
 
+  test('LivePreviewRing keeps at most 4 unrecorded preview frames and drops oldest when full', () {
+    final ring = LivePreviewRing();
+    expect(ring.capacity, 4);
+    final payload = Uint8List.fromList(<int>[1, 2, 3]);
+    for (var seq = 1; seq <= 10; seq++) {
+      ring.push(seq, payload);
+    }
+    expect(ring.length, 4);
+    expect(ring.droppedCount, 6);
+    final remaining = <int>[];
+    while (ring.isNotEmpty) {
+      remaining.add(ring.removeFirst().seq);
+    }
+    expect(remaining, <int>[
+      7,
+      8,
+      9,
+      10,
+    ], reason: 'bounded 4-frame preview ring drops oldest 6 preview frames');
+  });
+
+  test('MediaOutbox bounds buffered unrecorded preview frames to 4 during drain while keeping all recorded frames', () async {
+    final store = TakeStore.open(tempDir)..startTake('take-ring');
+    addTearDown(store.close);
+    final outbox = MediaOutbox(store: store);
+    final payload = Uint8List.fromList(<int>[9, 8, 7]);
+
+    outbox.onDisconnected();
+    for (var seq = 1; seq <= 3; seq++) {
+      outbox.enqueue(
+        testFrameHeader(
+          seq: seq,
+          frameIndex: seq - 1,
+          captureTimeNs: seq * 1000,
+          payloadBytes: payload.length,
+        ),
+        payload,
+        connected: false,
+      );
+    }
+    // Reconnected, awaiting welcome: 10 unrecorded preview frames arrive.
+    for (var seq = 4; seq <= 13; seq++) {
+      outbox.enqueue(
+        testFrameHeader(
+          seq: seq,
+          frameIndex: seq - 1,
+          captureTimeNs: seq * 1000,
+          payloadBytes: payload.length,
+          flags: 0,
+        ),
+        payload,
+        connected: true,
+      );
+    }
+    expect(outbox.queuedLiveCount, 4);
+    expect(outbox.droppedPreviewCount, 6);
+
+    final drained = <int>[];
+    final res = await outbox.drainOnWelcome(
+      0,
+      writeBatch: (batch) async {
+        for (final pkt in batch) {
+          drained.add((FrameHeader.decode(pkt) as Ok<FrameHeader>).value.seq);
+        }
+        return const Ok(null);
+      },
+      isCancelled: () => false,
+    );
+    expect(res, isA<Ok<void>>());
+    expect(
+      drained,
+      <int>[1, 2, 3, 10, 11, 12, 13],
+      reason: 'all recorded frames 1..3 drain followed by only the 4 newest preview frames 10..13',
+    );
+  });
+
   test('MediaOutbox resends from ackSeq + 1 and merges live unrecorded and recorded frames in strict seq order', () async {
-    final spool = MediaSpool(tempDir)..startTake('take-order');
-    addTearDown(spool.close);
-    final outbox = MediaOutbox(spool: spool);
+    final store = TakeStore.open(tempDir)..startTake('take-order');
+    addTearDown(store.close);
+    final outbox = MediaOutbox(store: store);
     final sentSeqs = <int>[];
-    Result<void> recordWrite(Uint8List packet) {
-      final header = (FrameHeader.decode(packet) as Ok<FrameHeader>).value;
-      sentSeqs.add(header.seq);
-      return const Ok(null);
+
+    void flushLive() {
+      while (outbox.hasPendingPackets) {
+        final batch = outbox.nextBatch();
+        if (batch.isEmpty) break;
+        for (final pkt in batch) {
+          sentSeqs.add((FrameHeader.decode(pkt) as Ok<FrameHeader>).value.seq);
+        }
+      }
     }
 
     final payload = Uint8List.fromList(<int>[9, 8, 7]);
     for (var s = 1; s <= 2; s++) {
-      outbox.send(
+      outbox.enqueue(
         testFrameHeader(
           seq: s,
           frameIndex: s - 1,
@@ -40,13 +121,13 @@ void main() {
         ),
         payload,
         connected: true,
-        writeSocket: recordWrite,
       );
     }
+    flushLive();
     expect(sentSeqs, <int>[1, 2]);
 
     outbox.onDisconnected();
-    outbox.send(
+    outbox.enqueue(
       testFrameHeader(
         seq: 3,
         frameIndex: 2,
@@ -55,9 +136,8 @@ void main() {
       ),
       payload,
       connected: false,
-      writeSocket: recordWrite,
     );
-    outbox.send(
+    outbox.enqueue(
       testFrameHeader(
         seq: 4,
         frameIndex: 3,
@@ -67,9 +147,8 @@ void main() {
       ),
       payload,
       connected: false,
-      writeSocket: recordWrite,
     );
-    outbox.send(
+    outbox.enqueue(
       testFrameHeader(
         seq: 5,
         frameIndex: 4,
@@ -78,10 +157,9 @@ void main() {
       ),
       payload,
       connected: false,
-      writeSocket: recordWrite,
     );
 
-    outbox.send(
+    outbox.enqueue(
       testFrameHeader(
         seq: 6,
         frameIndex: 5,
@@ -91,9 +169,8 @@ void main() {
       ),
       payload,
       connected: true,
-      writeSocket: recordWrite,
     );
-    outbox.send(
+    outbox.enqueue(
       testFrameHeader(
         seq: 7,
         frameIndex: 6,
@@ -104,9 +181,8 @@ void main() {
       ),
       payload,
       connected: true,
-      writeSocket: recordWrite,
     );
-    outbox.send(
+    outbox.enqueue(
       testFrameHeader(
         seq: 8,
         frameIndex: 6,
@@ -116,7 +192,6 @@ void main() {
       ),
       payload,
       connected: true,
-      writeSocket: recordWrite,
     );
     expect(sentSeqs, <int>[1, 2]);
 
@@ -124,7 +199,9 @@ void main() {
       1,
       writeBatch: (batch) async {
         for (final packet in batch) {
-          recordWrite(packet);
+          sentSeqs.add(
+            (FrameHeader.decode(packet) as Ok<FrameHeader>).value.seq,
+          );
         }
         return const Ok(null);
       },
@@ -138,13 +215,13 @@ void main() {
   test('drainOnWelcome never holds more than drainBudgetBytes and keeps seq order when live frames arrive mid-drain', () async {
     const budget = 4096;
     final payload = Uint8List(1024 - frameHeaderBytes);
-    final spool = MediaSpool(tempDir)..startTake('take-drain');
-    addTearDown(spool.close);
-    final outbox = MediaOutbox(spool: spool, drainBudgetBytes: budget);
+    final store = TakeStore.open(tempDir)..startTake('take-drain');
+    addTearDown(store.close);
+    final outbox = MediaOutbox(store: store, drainBudgetBytes: budget);
 
     outbox.onDisconnected();
     for (var seq = 1; seq <= 80; seq++) {
-      outbox.send(
+      outbox.enqueue(
         testFrameHeader(
           seq: seq,
           frameIndex: seq - 1,
@@ -153,7 +230,6 @@ void main() {
         ),
         payload,
         connected: false,
-        writeSocket: (_) => const Ok(null),
       );
     }
 
@@ -175,8 +251,7 @@ void main() {
         if (bytes > peakBatchBytes) peakBatchBytes = bytes;
         if (!injectedLive && batchCount == 3) {
           injectedLive = true;
-          // Live unrecorded and recorded frames arrive mid-drain while flush awaits.
-          outbox.send(
+          outbox.enqueue(
             testFrameHeader(
               seq: 81,
               frameIndex: 80,
@@ -186,9 +261,8 @@ void main() {
             ),
             payload,
             connected: true,
-            writeSocket: (_) => const Ok(null),
           );
-          outbox.send(
+          outbox.enqueue(
             testFrameHeader(
               seq: 82,
               frameIndex: 81,
@@ -197,7 +271,6 @@ void main() {
             ),
             payload,
             connected: true,
-            writeSocket: (_) => const Ok(null),
           );
         }
         await Future<void>.delayed(Duration.zero);
@@ -207,22 +280,9 @@ void main() {
     );
 
     expect(res, isA<Ok<void>>());
-    expect(
-      peakBatchBytes,
-      lessThanOrEqualTo(budget),
-      reason: 'drain never holds more than drainBudgetBytes per flush',
-    );
-    expect(
-      batchCount,
-      greaterThanOrEqualTo(20),
-      reason: '82 x 1 KB packets drain in at least 21 bounded batches of 4 KB',
-    );
-    expect(
-      drainedSeqs,
-      List<int>.generate(82, (i) => i + 1),
-      reason:
-          'all spooled and mid-drain live frames arrive in strict seq order',
-    );
+    expect(peakBatchBytes, lessThanOrEqualTo(budget));
+    expect(batchCount, greaterThanOrEqualTo(20));
+    expect(drainedSeqs, List<int>.generate(82, (i) => i + 1));
     expect(outbox.isBuffering, isFalse);
   });
 }

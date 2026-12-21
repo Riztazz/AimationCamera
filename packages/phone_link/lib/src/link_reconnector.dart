@@ -5,25 +5,19 @@ import 'link_sockets.dart';
 import 'link_target.dart';
 import 'result.dart';
 
-/// Runs the bounded retry loop that reopens pinned sockets after a drop.
-///
-/// Each [start] bumps the internal generation so a superseded attempt or a
-/// [cancel] call destroys any late-opening sockets instead of leaking them.
+/// Runs the bounded retry loop that reopens pinned sockets with a fresh session ID after a drop.
 final class LinkReconnector {
   final LinkTarget _target;
+  final Duration? _pingInterval;
   int _generation = 0;
   Timer? _timer;
   Completer<void>? _wake;
   bool _cancelled = false;
 
-  /// Creates a reconnector targeting [_target].
-  LinkReconnector(this._target);
+  /// Creates a reconnector targeting [_target] with WebSocket [_pingInterval].
+  LinkReconnector(this._target, {this._pingInterval = defaultPingInterval});
 
-  /// Starts retrying [openPinnedSockets] after [initialPause], once every [ReconnectConfig.retryEvery] up to [ReconnectConfig.retryFor].
-  ///
-  /// Invokes [onAttemptOpened] when sockets open; returning `true` ends the
-  /// loop, while returning `false` destroys the sockets and keeps retrying.
-  /// Invokes [onTimeout] when [ReconnectConfig.retryFor] elapses without success.
+  /// Starts retrying [openPinnedSockets] with a fresh 128-bit `session` ID on each attempt.
   void start({
     required ReconnectConfig config,
     required bool Function(LinkSockets sockets) onAttemptOpened,
@@ -66,7 +60,11 @@ final class LinkReconnector {
     }
     final elapsed = Stopwatch()..start();
     while (!_cancelled && gen == _generation) {
-      final opened = await openPinnedSockets(_target);
+      final opened = await openPinnedSockets(
+        _target,
+        sessionId: generateSessionId(),
+        pingInterval: _pingInterval,
+      );
       if (_cancelled || gen != _generation) {
         if (opened case Ok(:final value)) destroySockets(value);
         return;

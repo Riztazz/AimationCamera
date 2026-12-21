@@ -17,6 +17,8 @@ final class FakeCameraBackend implements CameraBackend {
   final Duration frameInterval;
   final StreamController<Result<EncodedFrame>> _frames =
       StreamController<Result<EncodedFrame>>.broadcast();
+  final StreamController<CalibrationGyroBatch> _calibrationGyro =
+      StreamController<CalibrationGyroBatch>.broadcast();
   final StreamController<String> _logs = StreamController<String>.broadcast();
   final Stopwatch _watch = Stopwatch()..start();
 
@@ -141,6 +143,29 @@ final class FakeCameraBackend implements CameraBackend {
     return Ok<CapabilityReport>(CapabilityReport.fromHelloJson(hello));
   }
 
+  /// Whether synthetic streaming is paused for exclusive upload mode.
+  bool streamingPaused = false;
+
+  /// Whether synthetic 100 Hz calibration gyro is currently enabled.
+  bool calibrationGyroEnabled = false;
+
+  /// Paths passed to [excludeFromBackup].
+  final List<String> excludedBackupPaths = <String>[];
+
+  /// Most recent `autoLock` passed to [startRecording], or null.
+  bool? lastAutoLock;
+
+  @override
+  Future<Result<List<LensInfo>>> listLenses() async =>
+      Ok<List<LensInfo>>(<LensInfo>[
+        LensInfo(
+          id: 'back-wide',
+          label: 'Wide 1x',
+          position: 'back',
+          sensorOrientationDeg: 90,
+        ),
+      ]);
+
   @override
   Future<Result<pl.SettingsMessage>> configure(CameraConfig config) async {
     configureCalls++;
@@ -176,7 +201,44 @@ final class FakeCameraBackend implements CameraBackend {
   }
 
   @override
+  Future<Result<void>> startRecording({required bool autoLock}) async {
+    calls.add('startRecording');
+    lastAutoLock = autoLock;
+    return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> stopRecording() async {
+    calls.add('stopRecording');
+    return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> setStreamingPaused(bool paused) async {
+    calls.add('setStreamingPaused');
+    streamingPaused = paused;
+    return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> setCalibrationGyro(bool enabled) async {
+    calls.add('setCalibrationGyro');
+    calibrationGyroEnabled = enabled;
+    return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> excludeFromBackup(String path) async {
+    calls.add('excludeFromBackup');
+    excludedBackupPaths.add(path);
+    return const Ok<void>(null);
+  }
+
+  @override
   Stream<Result<EncodedFrame>> get frames => _frames.stream;
+
+  @override
+  Stream<CalibrationGyroBatch> get calibrationGyro => _calibrationGyro.stream;
 
   @override
   Stream<String> get logs => _logs.stream;
@@ -226,6 +288,7 @@ final class FakeCameraBackend implements CameraBackend {
   Future<void> dispose() async {
     _timer?.cancel();
     await _frames.close();
+    await _calibrationGyro.close();
     await _logs.close();
   }
 

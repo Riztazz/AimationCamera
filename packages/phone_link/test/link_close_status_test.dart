@@ -79,7 +79,7 @@ void main() {
     final client = (await PhoneLinkClient.connect(
       target: target,
       hello: goldenIphoneHello(),
-      spoolDir: spoolDir,
+      storeDir: spoolDir,
       statusInputs: () => const StatusInputs(
         fps: 60.0,
         thermal: ThermalState.nominal,
@@ -134,7 +134,7 @@ void main() {
     expect(s.freeStorageMb, 32000);
   });
 
-  test('close deletes an owned spoolDir spool, while a caller-passed spool stays open and reusable on a second connect', () async {
+  test('close persists unsaved takes in storeDir and keeps caller-passed TakeStore open and reusable', () async {
     final pc = await FakePc.start(certDir);
     addTearDown(pc.close);
     final target = (parseLinkAddress(
@@ -150,7 +150,7 @@ void main() {
     final ownedClient = (await PhoneLinkClient.connect(
       target: target,
       hello: goldenIphoneHello(),
-      spoolDir: ownedDir,
+      storeDir: ownedDir,
     ) as Ok<PhoneLinkClient>).value;
     ownedClient.sendMediaFrame(
       testFrameHeader(
@@ -161,25 +161,27 @@ void main() {
       ),
       payload,
     );
-    expect(ownedDir.listSync().whereType<File>(), isNotEmpty);
     await ownedClient.close();
     expect(
-      ownedDir.listSync().whereType<File>(),
-      isEmpty,
-      reason: 'close deletes a spool built from spoolDir',
+      ownedDir
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.aimf')),
+      isNotEmpty,
+      reason: 'persistent TakeStore keeps unsaved takes on disk across close',
     );
 
     final callerDir = Directory.systemTemp.createTempSync('phone_link_ext_');
     addTearDown(() {
       if (callerDir.existsSync()) callerDir.deleteSync(recursive: true);
     });
-    final callerSpool = MediaSpool(callerDir)..startTake('take-ext');
-    addTearDown(() => callerSpool.close(deleteFiles: true));
+    final callerStore = TakeStore.open(callerDir)..startTake('take-ext');
+    addTearDown(callerStore.close);
 
     final first = (await PhoneLinkClient.connect(
       target: target,
       hello: goldenIphoneHello(),
-      spool: callerSpool,
+      takeStore: callerStore,
     ) as Ok<PhoneLinkClient>).value;
     first.sendMediaFrame(
       testFrameHeader(
@@ -192,15 +194,15 @@ void main() {
     );
     await first.close();
     expect(
-      callerSpool.filesForTake('take-ext'),
+      callerStore.filesForTake('take-ext'),
       isNotEmpty,
-      reason: 'close does not close or delete a caller-owned spool',
+      reason: 'close does not close or delete a caller-owned TakeStore',
     );
 
     final second = (await PhoneLinkClient.connect(
       target: target,
       hello: goldenIphoneHello(),
-      spool: callerSpool,
+      takeStore: callerStore,
     ) as Ok<PhoneLinkClient>).value;
     addTearDown(second.close);
     final errors = <Err<Object?>>[];
@@ -223,9 +225,9 @@ void main() {
     expect(
       errors,
       isEmpty,
-      reason: 'reusing a caller-owned spool across connects emits no link.spool.closed error',
+      reason: 'reusing a caller-owned TakeStore across connects emits no link.spool.closed error',
     );
-    expect(callerSpool.containsSeq(2), isTrue);
+    expect(callerStore.containsSeq(2), isTrue);
     expect(pc.mediaHeaders.any((h) => h.seq == 2), isTrue);
   });
 

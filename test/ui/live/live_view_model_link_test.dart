@@ -658,6 +658,9 @@ final class _GatedSetCamera implements CameraBackend {
   Future<pl.Result<CapabilityReport>> scan() => _inner.scan();
 
   @override
+  Future<pl.Result<List<LensInfo>>> listLenses() => _inner.listLenses();
+
+  @override
   Future<pl.Result<pl.SettingsMessage>> configure(CameraConfig config) =>
       _inner.configure(config);
 
@@ -702,7 +705,29 @@ final class _GatedSetCamera implements CameraBackend {
   Future<pl.Result<void>> stop() => _inner.stop();
 
   @override
+  Future<pl.Result<void>> startRecording({required bool autoLock}) =>
+      _inner.startRecording(autoLock: autoLock);
+
+  @override
+  Future<pl.Result<void>> stopRecording() => _inner.stopRecording();
+
+  @override
+  Future<pl.Result<void>> setStreamingPaused(bool paused) =>
+      _inner.setStreamingPaused(paused);
+
+  @override
+  Future<pl.Result<void>> setCalibrationGyro(bool enabled) =>
+      _inner.setCalibrationGyro(enabled);
+
+  @override
+  Future<pl.Result<void>> excludeFromBackup(String path) =>
+      _inner.excludeFromBackup(path);
+
+  @override
   Stream<pl.Result<EncodedFrame>> get frames => _inner.frames;
+
+  @override
+  Stream<CalibrationGyroBatch> get calibrationGyro => _inner.calibrationGyro;
 
   @override
   Stream<String> get logs => _inner.logs;

@@ -1,7 +1,19 @@
+import 'dart:math';
+
 import 'protocol.dart';
 import 'result.dart';
 
 final RegExp _hex64 = RegExp(r'^[0-9a-f]{64}$');
+
+/// Generates a fresh 128-bit lowercase hex session ID (32 hex chars) per connection attempt.
+String generateSessionId([Random? random]) {
+  final rng = random ?? Random.secure();
+  final buf = StringBuffer();
+  for (var i = 0; i < 16; i++) {
+    buf.write(rng.nextInt(256).toRadixString(16).padLeft(2, '0'));
+  }
+  return buf.toString();
+}
 
 /// Parsed QR pairing target for the native phone link.
 final class LinkTarget {
@@ -25,12 +37,21 @@ final class LinkTarget {
   /// Media WebSocket URI (`wss://<host>:<wsPort>/media?key=<key>`).
   Uri get mediaUri => _socketUri('/media');
 
-  Uri _socketUri(String path) => Uri(
+  /// Protocol v2 control WebSocket URI (`wss://<host>:<wsPort>/control?key=<key>&session=<sessionId>`).
+  Uri controlUriFor(String sessionId) => _socketUri('/control', sessionId);
+
+  /// Protocol v2 media WebSocket URI (`wss://<host>:<wsPort>/media?key=<key>&session=<sessionId>`).
+  Uri mediaUriFor(String sessionId) => _socketUri('/media', sessionId);
+
+  Uri _socketUri(String path, [String? sessionId]) => Uri(
     scheme: 'wss',
     host: host,
     port: wsPort,
     path: path,
-    queryParameters: <String, String>{'key': key},
+    queryParameters: <String, String>{
+      'key': key,
+      if (sessionId != null && sessionId.isNotEmpty) 'session': sessionId,
+    },
   );
 }
 
@@ -40,7 +61,7 @@ Err<LinkTarget> _badUrl(String message) => Err(
   fix: 'Scan the QR code in AImation again.',
 );
 
-/// Parses a pairing QR URL (`https://<ip>:47613/?key=<k>&fp=<64hex>&v=1`).
+/// Parses a pairing QR URL (`https://<ip>:47613/?key=<k>&fp=<64hex>&v=2`).
 Result<LinkTarget> parseLinkAddress(
   String qrUrl, {
   int wsPort = nativeLinkPort,

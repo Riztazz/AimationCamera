@@ -1,8 +1,10 @@
-/// Command line of the phone simulator.
+/// Command line of the Protocol v2 phone simulator.
 const String simUsage =
     'Usage: dart run bin/sim.dart --link "<qr url>" --clip <file.h264> '
     '--report <hello.json> [--fps 60] [--protocol N] [--shared <pin>] '
-    '[--loop] [--port N] [--drop-after <s> --drop-for <s>]';
+    '[--loop] [--port N] [--drop-after <s> --drop-for <s>] '
+    '[--gravity x,y,z] [--panning <rad_per_s>] '
+    '[--seed-offline-take <takeId>] [--store-dir <path>] [--free-mb N]';
 
 /// Parsed command line of the phone simulator.
 final class SimArgs {
@@ -16,6 +18,11 @@ final class SimArgs {
   final int? port;
   final Duration? dropAfter;
   final Duration? dropFor;
+  final (double, double, double) gravity;
+  final double panningRadPerS;
+  final String? seedOfflineTake;
+  final String? storeDir;
+  final int freeStorageMb;
 
   const SimArgs({
     required this.link,
@@ -28,6 +35,11 @@ final class SimArgs {
     this.port,
     this.dropAfter,
     this.dropFor,
+    this.gravity = (0.0, -1.0, 0.0),
+    this.panningRadPerS = 0.0,
+    this.seedOfflineTake,
+    this.storeDir,
+    this.freeStorageMb = 50000,
   });
 }
 
@@ -68,6 +80,27 @@ SimArgs? parseSimArgs(List<String> args) {
   if (rawDropAfter != null && (dropAfter == null || dropFor == null)) {
     return null;
   }
+  final gravity = values['--gravity'] == null
+      ? (0.0, -1.0, 0.0)
+      : _parseVec3(values['--gravity']!);
+  if (gravity == null) return null;
+
+  final panning = values['--panning'] == null
+      ? 0.0
+      : double.tryParse(values['--panning']!);
+  if (panning == null || !panning.isFinite) return null;
+
+  final freeMb = values['--free-mb'] == null
+      ? 50000
+      : int.tryParse(values['--free-mb']!);
+  if (freeMb == null || freeMb < 0) return null;
+
+  final seedTake = values['--seed-offline-take'];
+  if (seedTake != null && seedTake.isEmpty) return null;
+
+  final storeDir = values['--store-dir'];
+  if (storeDir != null && storeDir.isEmpty) return null;
+
   return SimArgs(
     link: link,
     clipPath: clip,
@@ -79,6 +112,11 @@ SimArgs? parseSimArgs(List<String> args) {
     port: _optionalInt(values['--port']),
     dropAfter: dropAfter,
     dropFor: dropFor,
+    gravity: gravity,
+    panningRadPerS: panning,
+    seedOfflineTake: seedTake,
+    storeDir: storeDir,
+    freeStorageMb: freeMb,
   );
 }
 
@@ -92,6 +130,11 @@ const Set<String> _valueFlags = <String>{
   '--port',
   '--drop-after',
   '--drop-for',
+  '--gravity',
+  '--panning',
+  '--seed-offline-take',
+  '--store-dir',
+  '--free-mb',
 };
 
 int? _optionalInt(String? text) => text == null ? null : int.tryParse(text);
@@ -102,4 +145,15 @@ Duration? _positiveSeconds(String text) {
     return null;
   }
   return Duration(microseconds: (seconds * 1e6).round());
+}
+
+(double, double, double)? _parseVec3(String text) {
+  final parts = text.split(',');
+  if (parts.length != 3) return null;
+  final x = double.tryParse(parts[0].trim());
+  final y = double.tryParse(parts[1].trim());
+  final z = double.tryParse(parts[2].trim());
+  if (x == null || y == null || z == null) return null;
+  if (!x.isFinite || !y.isFinite || !z.isFinite) return null;
+  return (x, y, z);
 }

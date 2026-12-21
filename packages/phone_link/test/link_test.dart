@@ -40,6 +40,14 @@ void main() {
       'wss://127.0.0.1:47614/control?key=abc',
     );
     expect(target.mediaUri.toString(), 'wss://127.0.0.1:47614/media?key=abc');
+    expect(
+      target.controlUriFor('0123456789abcdef0123456789abcdef').toString(),
+      'wss://127.0.0.1:47614/control?key=abc&session=0123456789abcdef0123456789abcdef',
+    );
+    expect(
+      target.mediaUriFor('0123456789abcdef0123456789abcdef').toString(),
+      'wss://127.0.0.1:47614/media?key=abc&session=0123456789abcdef0123456789abcdef',
+    );
 
     expect(
       (parseLinkAddress(
@@ -152,9 +160,14 @@ void main() {
                 goldenFile('hello-iphone.json').readAsStringSync(),
               ) as Ok<ControlMessage>).value
               as HelloMessage;
+      final storeDir = Directory.systemTemp.createTempSync('phone_link_cl_');
+      addTearDown(() {
+        if (storeDir.existsSync()) storeDir.deleteSync(recursive: true);
+      });
       final client = (await PhoneLinkClient.connect(
         target: target,
         hello: hello,
+        storeDir: storeDir,
       ) as Ok<PhoneLinkClient>).value;
 
       const frames = 300;
@@ -163,7 +176,7 @@ void main() {
         final header = FrameHeader(
           version: linkProtocol,
           kind: FrameKind.delta,
-          flags: 0,
+          flags: FrameFlag.recorded,
           seq: i + 1,
           frameIndex: i,
           captureTimeNs: i,

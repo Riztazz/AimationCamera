@@ -25,6 +25,21 @@ class ProbeFrame {
   final Uint8List payload;
 }
 
+/// Native camera lens summary including physical sensor mounting orientation.
+class LensInfo {
+  LensInfo({
+    required this.id,
+    required this.label,
+    required this.position,
+    required this.sensorOrientationDeg,
+  });
+
+  final String id;
+  final String label;
+  final String position;
+  final int sensorOrientationDeg;
+}
+
 /// Camera stream configuration sent from Dart to native code.
 class CameraConfig {
   CameraConfig({
@@ -122,6 +137,28 @@ class EncodedFrame {
   final Uint8List bytes;
 }
 
+/// One 100 Hz gyroscope sample emitted during IMU calibration.
+class CalibrationGyroSample {
+  CalibrationGyroSample({
+    required this.timestampNs,
+    required this.x,
+    required this.y,
+    required this.z,
+  });
+
+  final int timestampNs;
+  final double x;
+  final double y;
+  final double z;
+}
+
+/// Batch of 100 Hz gyroscope samples sent over the calibration gyro stream.
+class CalibrationGyroBatch {
+  CalibrationGyroBatch({required this.samples});
+
+  final List<CalibrationGyroSample> samples;
+}
+
 /// Live device telemetry read from native platform APIs.
 class DeviceStatus {
   DeviceStatus({
@@ -165,6 +202,10 @@ abstract class CameraApi {
   @async
   String scan();
 
+  /// Lists discovered camera lenses with their physical sensor mounting orientation.
+  @async
+  List<LensInfo> listLenses();
+
   /// Applies lens, resolution, frame rate, and encoder settings; returns settings JSON.
   @async
   String configure(CameraConfig config);
@@ -180,6 +221,26 @@ abstract class CameraApi {
   /// Stops camera capture and encoding.
   @async
   void stop();
+
+  /// Marks recording start and optionally engages AE/AF/AWB [autoLock].
+  @async
+  void startRecording(bool autoLock);
+
+  /// Marks recording stop and releases any recording-scoped autoLock.
+  @async
+  void stopRecording();
+
+  /// Pauses or resumes live camera encoding for exclusive offline upload mode.
+  @async
+  void setStreamingPaused(bool paused);
+
+  /// Enables or disables 100 Hz gyroscope calibration sampling.
+  @async
+  void setCalibrationGyro(bool enabled);
+
+  /// Marks [path] as excluded from iCloud/platform backup (for persistent TakeStore root).
+  @async
+  void excludeFromBackup(String path);
 
   /// Makes the encoder's next frame a key frame, so a take starts at once.
   void requestKeyFrame();
@@ -199,6 +260,9 @@ abstract class CameraApi {
 
   /// Streams encoded H.264 frames with per-frame metadata.
   Stream<EncodedFrame> frames();
+
+  /// Streams batched 100 Hz gyroscope samples while calibration is active.
+  Stream<CalibrationGyroBatch> calibrationGyro();
 
   /// Streams native camera lifecycle log lines (`warn:...` or `info:...`) for PhoneLog.
   Stream<String> logs();

@@ -306,4 +306,162 @@ void main() {
           'synced t1_ns and frame captureTime_ns must come from the same clock',
     );
   });
+
+  test('bin/sim.dart v2 supports --gravity, --panning, --seed-offline-take, autoLock, 100 Hz calibrate gyro, takesList, and stream=1 upload', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+
+    final proc = await Process.start(Platform.resolvedExecutable, <String>[
+      'run',
+      'bin/sim.dart',
+      '--link',
+      pc.qrUrl,
+      '--port',
+      '${pc.server.port}',
+      '--clip',
+      'test/fixtures/clip_360p30.h264',
+      '--report',
+      '../../shared/phone-link/hello-iphone.json',
+      '--fps',
+      '120',
+      '--gravity',
+      '0.05,-0.99,0.1',
+      '--panning',
+      '0.35',
+      '--seed-offline-take',
+      'take-seeded-1',
+      '--loop',
+    ]);
+    final errBuf = StringBuffer();
+    unawaited(proc.stdout.drain<void>());
+    unawaited(proc.stderr.transform(utf8.decoder).forEach(errBuf.write));
+
+    final ctrl = await pc.controlSocket.timeout(const Duration(seconds: 5));
+    // Wait for hello, then send welcome -> sim should emit takesList with take-seeded-1!
+    final welcomeDeadline = DateTime.now().add(const Duration(seconds: 3));
+    while (pc.controlMessages.whereType<HelloMessage>().isEmpty &&
+        DateTime.now().isBefore(welcomeDeadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    ctrl.add(
+      WelcomeMessage(
+        protocol: linkProtocol,
+        shared: 'a1b2c3d',
+        session: pc.controlSessions.first!,
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
+
+    // Verify takesList arrives containing take-seeded-1.
+    final listDeadline = DateTime.now().add(const Duration(seconds: 3));
+    while (pc.controlMessages.whereType<TakesListMessage>().isEmpty &&
+        DateTime.now().isBefore(listDeadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    final takesList = pc.controlMessages.whereType<TakesListMessage>().first;
+    expect(takesList.takes.map((t) => t.take), contains('take-seeded-1'));
+
+    // Verify --gravity and --panning IMU vectors on live frames.
+    final liveDeadline = DateTime.now().add(const Duration(seconds: 3));
+    while (pc.mediaHeaders.isEmpty && DateTime.now().isBefore(liveDeadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(pc.mediaHeaders.first.gravity.$1, closeTo(0.05, 1e-4));
+    expect(pc.mediaHeaders.first.gravity.$2, closeTo(-0.99, 1e-4));
+    expect(pc.mediaHeaders.first.gravity.$3, closeTo(0.1, 1e-4));
+    expect(pc.mediaHeaders.first.rotationRateRadPerS.$2, closeTo(0.35, 1e-4));
+
+    // Test calibrate -> 100 Hz gyro batches + cmdAck(replyTo: 5).
+    ctrl.add(const CalibrateMessage(cmdId: 5, active: true).toJsonString());
+    final gyroDeadline = DateTime.now().add(const Duration(seconds: 3));
+    while (pc.controlMessages.whereType<GyroMessage>().isEmpty &&
+        DateTime.now().isBefore(gyroDeadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    ctrl.add(const CalibrateMessage(cmdId: 6, active: false).toJsonString());
+    final gyro = pc.controlMessages.whereType<GyroMessage>().first;
+    expect(gyro.samples.length, 10);
+    expect(gyro.samples.first.y, closeTo(0.35, 1e-4));
+
+    // Test record with autoLock=true -> cmdAck(replyTo: 7) + locked frame flags + stop(replyTo: 8).
+    ctrl.add(
+      const RecordMessage(
+        cmdId: 7,
+        take: 'take-sim-lock',
+        autoLock: true,
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    ctrl.add(const StopMessage(cmdId: 8, take: 'take-sim-lock').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    // Test stream=1 upload of take-seeded-1 + saved(cmdId: 10).
+    ctrl.add(
+      const UploadStartMessage(
+        cmdId: 9,
+        take: 'take-seeded-1',
+        ackSeq: 0,
+        windowBytes: 4 * 1024 * 1024,
+      ).toJsonString(),
+    );
+    final uploadDeadline = DateTime.now().add(const Duration(seconds: 3));
+    while (!pc.mediaHeaders.any(
+          (h) => h.stream == uploadMediaStream && h.kind == FrameKind.endOfTake,
+        ) &&
+        DateTime.now().isBefore(uploadDeadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    ctrl.add(
+      const SavedMessage(cmdId: 10, take: 'take-seeded-1').toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    await pc.closeClients();
+    expect(
+      await proc.exitCode.timeout(const Duration(seconds: 5)),
+      0,
+      reason: 'sim stderr: $errBuf',
+    );
+
+    final acks = pc.controlMessages.whereType<CmdAckMessage>().toList();
+    expect(acks.any((a) => a.replyTo == 5 && a.ok), isTrue);
+    expect(acks.any((a) => a.replyTo == 6 && a.ok), isTrue);
+    expect(acks.any((a) => a.replyTo == 7 && a.ok), isTrue);
+    expect(acks.any((a) => a.replyTo == 9 && a.ok), isTrue);
+    expect(acks.any((a) => a.replyTo == 10 && a.ok), isTrue);
+
+    final stopped = pc.controlMessages.whereType<StoppedMessage>().single;
+    expect(stopped.replyTo, 8);
+    expect(stopped.take, 'take-sim-lock');
+
+    final lockedRecorded = pc.mediaHeaders.where(
+      (h) =>
+          h.stream == liveMediaStream &&
+          (h.flags & FrameFlag.recorded) != 0 &&
+          h.kind != FrameKind.endOfTake,
+    );
+    expect(lockedRecorded, isNotEmpty);
+    expect(
+      lockedRecorded.every(
+        (h) =>
+            (h.flags & FrameFlag.exposureLocked) != 0 &&
+            (h.flags & FrameFlag.focusLocked) != 0 &&
+            (h.flags & FrameFlag.whiteBalanceLocked) != 0,
+      ),
+      isTrue,
+      reason: 'autoLock sets AE/AF/AWB lock bits on recorded frames',
+    );
+
+    expect(
+      pc.controlMessages.whereType<UploadMetaMessage>().any(
+        (m) => m.take == 'take-seeded-1',
+      ),
+      isTrue,
+    );
+    expect(
+      pc.mediaHeaders.where((h) => h.stream == uploadMediaStream).length,
+      greaterThanOrEqualTo(60),
+    );
+  });
 }

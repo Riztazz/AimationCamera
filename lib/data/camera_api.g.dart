@@ -363,6 +363,66 @@ class ProbeFrame {
   }
 }
 
+/// Native camera lens summary including physical sensor mounting orientation.
+class LensInfo {
+  LensInfo({
+    required this.id,
+    required this.label,
+    required this.position,
+    required this.sensorOrientationDeg,
+  });
+
+  String id;
+
+  String label;
+
+  String position;
+
+  int sensorOrientationDeg;
+
+  List<Object?> _toList() {
+    return <Object?>[id, label, position, sensorOrientationDeg];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static LensInfo decode(Object result) {
+    result as List<Object?>;
+    return LensInfo(
+      id: result[0]! as String,
+      label: result[1]! as String,
+      position: result[2]! as String,
+      sensorOrientationDeg: result[3]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! LensInfo || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) &&
+        _deepEquals(label, other.label) &&
+        _deepEquals(position, other.position) &&
+        _deepEquals(sensorOrientationDeg, other.sensorOrientationDeg);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'LensInfo(id: $id, label: $label, position: $position, sensorOrientationDeg: $sensorOrientationDeg)';
+  }
+}
+
 /// Camera stream configuration sent from Dart to native code.
 class CameraConfig {
   CameraConfig({
@@ -707,6 +767,109 @@ class EncodedFrame {
   }
 }
 
+/// One 100 Hz gyroscope sample emitted during IMU calibration.
+class CalibrationGyroSample {
+  CalibrationGyroSample({
+    required this.timestampNs,
+    required this.x,
+    required this.y,
+    required this.z,
+  });
+
+  int timestampNs;
+
+  double x;
+
+  double y;
+
+  double z;
+
+  List<Object?> _toList() {
+    return <Object?>[timestampNs, x, y, z];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static CalibrationGyroSample decode(Object result) {
+    result as List<Object?>;
+    return CalibrationGyroSample(
+      timestampNs: result[0]! as int,
+      x: result[1]! as double,
+      y: result[2]! as double,
+      z: result[3]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! CalibrationGyroSample || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(timestampNs, other.timestampNs) &&
+        _deepEquals(x, other.x) &&
+        _deepEquals(y, other.y) &&
+        _deepEquals(z, other.z);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'CalibrationGyroSample(timestampNs: $timestampNs, x: $x, y: $y, z: $z)';
+  }
+}
+
+/// Batch of 100 Hz gyroscope samples sent over the calibration gyro stream.
+class CalibrationGyroBatch {
+  CalibrationGyroBatch({required this.samples});
+
+  List<CalibrationGyroSample> samples;
+
+  List<Object?> _toList() {
+    return <Object?>[samples];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static CalibrationGyroBatch decode(Object result) {
+    result as List<Object?>;
+    return CalibrationGyroBatch(
+      samples: (result[0]! as List<Object?>).cast<CalibrationGyroSample>(),
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! CalibrationGyroBatch || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(samples, other.samples);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'CalibrationGyroBatch(samples: $samples)';
+  }
+}
+
 /// Live device telemetry read from native platform APIs.
 class DeviceStatus {
   DeviceStatus({
@@ -777,17 +940,26 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is ProbeFrame) {
       buffer.putUint8(129);
       writeValue(buffer, value.encode());
-    } else if (value is CameraConfig) {
+    } else if (value is LensInfo) {
       buffer.putUint8(130);
       writeValue(buffer, value.encode());
-    } else if (value is CameraControls) {
+    } else if (value is CameraConfig) {
       buffer.putUint8(131);
       writeValue(buffer, value.encode());
-    } else if (value is EncodedFrame) {
+    } else if (value is CameraControls) {
       buffer.putUint8(132);
       writeValue(buffer, value.encode());
-    } else if (value is DeviceStatus) {
+    } else if (value is EncodedFrame) {
       buffer.putUint8(133);
+      writeValue(buffer, value.encode());
+    } else if (value is CalibrationGyroSample) {
+      buffer.putUint8(134);
+      writeValue(buffer, value.encode());
+    } else if (value is CalibrationGyroBatch) {
+      buffer.putUint8(135);
+      writeValue(buffer, value.encode());
+    } else if (value is DeviceStatus) {
+      buffer.putUint8(136);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -800,12 +972,18 @@ class _PigeonCodec extends StandardMessageCodec {
       case 129:
         return ProbeFrame.decode(readValue(buffer)!);
       case 130:
-        return CameraConfig.decode(readValue(buffer)!);
+        return LensInfo.decode(readValue(buffer)!);
       case 131:
-        return CameraControls.decode(readValue(buffer)!);
+        return CameraConfig.decode(readValue(buffer)!);
       case 132:
-        return EncodedFrame.decode(readValue(buffer)!);
+        return CameraControls.decode(readValue(buffer)!);
       case 133:
+        return EncodedFrame.decode(readValue(buffer)!);
+      case 134:
+        return CalibrationGyroSample.decode(readValue(buffer)!);
+      case 135:
+        return CalibrationGyroBatch.decode(readValue(buffer)!);
+      case 136:
         return DeviceStatus.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -962,6 +1140,25 @@ class CameraApi {
     return pigeonVar_replyValue! as String;
   }
 
+  /// Lists discovered camera lenses with their physical sensor mounting orientation.
+  Future<List<LensInfo>> listLenses() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.listLenses$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>).cast<LensInfo>();
+  }
+
   /// Applies lens, resolution, frame rate, and encoder settings; returns settings JSON.
   Future<String> configure(CameraConfig config) async {
     final pigeonVar_channelName =
@@ -1032,6 +1229,104 @@ class CameraApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Marks recording start and optionally engages AE/AF/AWB [autoLock].
+  Future<void> startRecording(bool autoLock) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.startRecording$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[autoLock],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Marks recording stop and releases any recording-scoped autoLock.
+  Future<void> stopRecording() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.stopRecording$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Pauses or resumes live camera encoding for exclusive offline upload mode.
+  Future<void> setStreamingPaused(bool paused) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.setStreamingPaused$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[paused],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Enables or disables 100 Hz gyroscope calibration sampling.
+  Future<void> setCalibrationGyro(bool enabled) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.setCalibrationGyro$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[enabled],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Marks [path] as excluded from iCloud/platform backup (for persistent TakeStore root).
+  Future<void> excludeFromBackup(String path) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.excludeFromBackup$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[path],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
       pigeonVar_replyList,
@@ -1145,6 +1440,20 @@ class CameraApi {
       arguments: const <Object?>[],
       decodeEvent: (Object? pigeonVar_event) =>
           pigeonVar_event! as EncodedFrame,
+    );
+  }
+
+  /// Streams batched 100 Hz gyroscope samples while calibration is active.
+  Stream<CalibrationGyroBatch> calibrationGyro() {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.calibrationGyro$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<CalibrationGyroBatch>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) =>
+          pigeonVar_event! as CalibrationGyroBatch,
     );
   }
 

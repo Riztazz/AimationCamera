@@ -33,6 +33,16 @@ void main() {
       '5',
       '--drop-for',
       '10.5',
+      '--gravity',
+      '0.1,-0.98,0.15',
+      '--panning',
+      '0.45',
+      '--seed-offline-take',
+      'take-offline-1',
+      '--store-dir',
+      '/tmp/takes',
+      '--free-mb',
+      '1024',
       '--loop',
     ])!;
     expect(full.link, 'https://127.0.0.1:47613/?key=k');
@@ -44,6 +54,11 @@ void main() {
     expect(full.port, 9000);
     expect(full.dropAfter, const Duration(seconds: 5));
     expect(full.dropFor, const Duration(milliseconds: 10500));
+    expect(full.gravity, (0.1, -0.98, 0.15));
+    expect(full.panningRadPerS, 0.45);
+    expect(full.seedOfflineTake, 'take-offline-1');
+    expect(full.storeDir, '/tmp/takes');
+    expect(full.freeStorageMb, 1024);
     expect(full.loop, isTrue);
   });
 
@@ -83,5 +98,12 @@ void main() {
       ]),
       isNull,
     );
+    expect(
+      parseSimArgs(<String>[...required, '--gravity', '0,-1']),
+      isNull,
+      reason: '--gravity requires x,y,z',
+    );
+    expect(parseSimArgs(<String>[...required, '--panning', 'nan']), isNull);
+    expect(parseSimArgs(<String>[...required, '--free-mb', '-5']), isNull);
   });
 }

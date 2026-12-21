@@ -392,6 +392,9 @@ final class _ManualFrameCamera implements CameraBackend {
   Future<Result<CapabilityReport>> scan() => _inner.scan();
 
   @override
+  Future<Result<List<LensInfo>>> listLenses() => _inner.listLenses();
+
+  @override
   Future<Result<SettingsMessage>> configure(CameraConfig config) =>
       _inner.configure(config);
 
@@ -404,6 +407,28 @@ final class _ManualFrameCamera implements CameraBackend {
 
   @override
   Future<Result<void>> stop() => _inner.stop();
+
+  @override
+  Future<Result<void>> startRecording({required bool autoLock}) =>
+      _inner.startRecording(autoLock: autoLock);
+
+  @override
+  Future<Result<void>> stopRecording() => _inner.stopRecording();
+
+  @override
+  Future<Result<void>> setStreamingPaused(bool paused) =>
+      _inner.setStreamingPaused(paused);
+
+  @override
+  Future<Result<void>> setCalibrationGyro(bool enabled) =>
+      _inner.setCalibrationGyro(enabled);
+
+  @override
+  Future<Result<void>> excludeFromBackup(String path) =>
+      _inner.excludeFromBackup(path);
+
+  @override
+  Stream<CalibrationGyroBatch> get calibrationGyro => _inner.calibrationGyro;
 
   @override
   Stream<String> get logs => _inner.logs;

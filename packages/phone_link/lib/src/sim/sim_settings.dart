@@ -1,6 +1,7 @@
 import '../camera_controls.dart';
 import '../capabilities.dart';
 import '../capability_queries.dart';
+import '../frame_header_types.dart';
 import '../message_types.dart';
 import '../messages.dart';
 import 'sim_settings_rules.dart';
@@ -24,6 +25,7 @@ final class SimSettingsState {
   WhiteBalanceMode _whiteBalance;
   String _stabilization;
   bool _torch;
+  bool _autoLocked = false;
 
   SimSettingsState._(
     this._hello,
@@ -46,9 +48,6 @@ final class SimSettingsState {
   );
 
   /// Creates the initial simulator settings from [hello]'s first lens and mode.
-  ///
-  /// When [clipWidthPx], [clipHeightPx], or [clipFps] are provided, settings
-  /// start at the clip's values and `configure` refuses values that differ.
   factory SimSettingsState.fromHello(
     HelloMessage hello, {
     int initialFps = 60,
@@ -90,7 +89,45 @@ final class SimSettingsState {
     );
   }
 
-  /// Applies [message] against the hello report and clip facts, returning the resulting settings.
+  /// Active lens capability metadata.
+  Lens get activeLens => _lens;
+
+  /// Active lens sensor orientation (`90` back, `270` front, or lens value).
+  int get sensorOrientationDeg => _lens.sensorOrientationDeg;
+
+  /// Active lens facing (`back` or `front`).
+  String get facing => _lens.position;
+
+  /// Whether `record.autoLock` is currently active.
+  bool get isAutoLocked => _autoLocked;
+
+  /// Snapshot of current settings as an unsolicited [SettingsMessage] (`replyTo: null`).
+  SettingsMessage snapshot({int? replyTo}) =>
+      _buildMessage(const <RefusedSetting>[], replyTo: replyTo);
+
+  /// Computes AIMF frame header lock + sensor validity flags reflecting current controls and `autoLock`.
+  int frameFlags() {
+    var flags = FrameFlag.intrinsicsValid | FrameFlag.imuValid;
+    if (_autoLocked ||
+        _shutter.mode == ShutterMode.fixed ||
+        _iso.mode == IsoMode.fixed) {
+      flags |= FrameFlag.exposureLocked;
+    }
+    if (_autoLocked || _focus.mode != FocusMode.auto) {
+      flags |= FrameFlag.focusLocked;
+    }
+    if (_autoLocked || _whiteBalance == WhiteBalanceMode.locked) {
+      flags |= FrameFlag.whiteBalanceLocked;
+    }
+    return flags;
+  }
+
+  /// Engages or releases `record.autoLock` AE/AF/AWB lock state.
+  void setAutoLock(bool locked) {
+    _autoLocked = locked;
+  }
+
+  /// Applies [message] against the hello report and clip facts, returning settings with `replyTo: message.cmdId`.
   SettingsMessage applyConfigure(ConfigureMessage message) {
     final refused = <RefusedSetting>[];
     final askedLens = _hello.lenses
@@ -103,7 +140,7 @@ final class SimSettingsState {
           message.lens,
           'No lens with id ${message.lens} in this device report.',
         ),
-      ]);
+      ], replyTo: message.cmdId);
     }
     final lensChanged = askedLens.id != _lens.id;
     _lens = askedLens;
@@ -139,7 +176,7 @@ final class SimSettingsState {
     } else {
       _keyIntervalS = message.keyIntervalS;
     }
-    return _buildMessage(refused);
+    return _buildMessage(refused, replyTo: message.cmdId);
   }
 
   void _fitControlsToLens(Lens lens) {
@@ -260,7 +297,7 @@ final class SimSettingsState {
     }
   }
 
-  /// Applies [message] against the active lens and returns the resulting settings.
+  /// Applies [message] against the active lens and returns settings with `replyTo: message.cmdId`.
   SettingsMessage applySet(SetMessage message) {
     final refused = <RefusedSetting>[];
     if (message.zoom case final double zoom) {
@@ -301,11 +338,12 @@ final class SimSettingsState {
         _torch = torch;
       }
     }
-    return _buildMessage(refused);
+    return _buildMessage(refused, replyTo: message.cmdId);
   }
 
-  SettingsMessage _buildMessage(List<RefusedSetting> refused) =>
+  SettingsMessage _buildMessage(List<RefusedSetting> refused, {int? replyTo}) =>
       SettingsMessage(
+        replyTo: replyTo,
         lens: _lens.id,
         widthPx: _widthPx,
         heightPx: _heightPx,

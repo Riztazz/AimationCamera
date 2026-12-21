@@ -2,109 +2,126 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import 'frame_header.dart';
-import 'link_config.dart';
+import 'live_preview_ring.dart';
 import 'result.dart';
-import 'spool.dart';
-
-/// Writes one encoded binary media packet (`96-byte header + payload`) to the active socket.
-typedef MediaPacketWriter = Result<void> Function(Uint8List packet);
+import 'take_store.dart';
 
 /// Writes and flushes one bounded batch of encoded binary media packets with backpressure.
 typedef AsyncMediaBatchWriter = Future<Result<void>> Function(
   List<Uint8List> batch,
 );
 
-/// Coordinates spooling, backpressured resend from `ackSeq + 1`, and live queuing behind the spool.
-///
-/// While connected and live, messages go straight to the socket after spooling
-/// recorded ones. A spool failure reports through `onSpoolError` without
-/// blocking live delivery. After a drop, recorded messages spool to disk and
-/// unrecorded preview messages are dropped. On `welcome`, [drainOnWelcome]
-/// reads at most [drainBudgetBytes] at a time using O(log n) next-key lookup
-/// and awaits each batch flush before reading more, preserving strict `seq`
-/// order for live frames that arrive mid-drain.
+/// Coordinates persistent [TakeStore] recording, backpressured resend from `ackSeq + 1`,
+/// and a bounded 4-frame [LivePreviewRing] for unrecorded preview frames.
 final class MediaOutbox {
-  /// Optional disk spool for recorded messages.
-  final MediaSpool? spool;
+  /// Optional persistent disk store for recorded messages.
+  final TakeStore? store;
 
   /// Maximum bytes read from disk and held in flight per socket flush during drain.
   final int drainBudgetBytes;
 
-  final ListQueue<({int seq, Uint8List packet})> _liveQueue =
+  /// Bounded ring buffer for unrecorded preview packets (default 4 frames).
+  final LivePreviewRing previewRing;
+
+  /// Fallback FIFO for recorded packets when no [store] is attached.
+  final ListQueue<({int seq, Uint8List packet})> _unspooledRecorded =
       ListQueue<({int seq, Uint8List packet})>();
+
+  /// Bounded in-memory cache for just-encoded live recorded packets so live
+  /// sending avoids an immediate disk seek+read after writing to [store].
+  final Map<int, Uint8List> _liveRecordedCache = <int, Uint8List>{};
+  int _liveRecordedCacheBytes = 0;
+
   bool _buffering = false;
   int _lastSentSeq = 0;
 
-  /// Creates an outbox backed by [spool], if any.
-  MediaOutbox({this.spool, this.drainBudgetBytes = defaultDrainBudgetBytes});
+  /// Creates an outbox backed by [store] and a bounded [LivePreviewRing].
+  MediaOutbox({
+    this.store,
+    this.drainBudgetBytes = defaultDrainBudgetBytes,
+    int livePreviewCapacity = defaultLivePreviewCapacity,
+  }) : previewRing = LivePreviewRing(capacity: livePreviewCapacity);
 
   /// Whether live sends are currently queued behind a pending reconnect `welcome` or spool drain.
   bool get isBuffering => _buffering;
 
-  /// Number of unrecorded live packets currently queued behind the spool.
-  int get queuedLiveCount => _liveQueue.length;
+  /// Number of unrecorded preview packets currently held in [previewRing].
+  int get queuedLiveCount => previewRing.length;
 
-  /// Records [header] + [payload] in [spool] when recorded, and sends or queues it according to state.
+  /// Total older preview packets evicted because [previewRing] was full.
+  int get droppedPreviewCount => previewRing.droppedCount;
+
+  /// Whether any recorded or preview packets are waiting to be flushed to `/media`.
+  bool get hasPendingPackets =>
+      previewRing.isNotEmpty ||
+      _unspooledRecorded.isNotEmpty ||
+      (store?.firstSeqAfter(_lastSentSeq) != null);
+
+  /// Records [header] + [payload] into [store] when recorded, and queues it for async `/media` write.
   ///
-  /// Spool errors are reported via [onSpoolError] and never fail live sending.
-  /// Returns `Err` only when [writeSocket] itself fails.
-  Result<void> send(
+  /// When [connected] is false, unrecorded preview frames are dropped immediately
+  /// while recorded frames remain safely persisted in [store].
+  /// Spool/store errors are reported via [onStoreError] without blocking live delivery.
+  void enqueue(
     FrameHeader header,
     Uint8List payload, {
     required bool connected,
-    required MediaPacketWriter writeSocket,
-    void Function(Err<Object?> err)? onSpoolError,
+    void Function(Err<Object?> err)? onStoreError,
   }) {
-    var spooled = false;
-    final activeSpool = spool;
-    if (activeSpool != null) {
-      switch (activeSpool.record(header, payload)) {
+    var stored = false;
+    final activeStore = store;
+    if (activeStore != null) {
+      switch (activeStore.record(header, payload)) {
         case Ok(:final value):
-          spooled = value;
+          stored = value;
         case final Err<bool> err:
-          onSpoolError?.call(err.retype());
+          onStoreError?.call(err.retype());
       }
     }
     if (!connected) {
-      return const Ok(null);
+      return;
     }
-    if (_buffering) {
-      if (!spooled) {
-        _liveQueue.addLast((
-          seq: header.seq,
-          packet: encodeMediaPacket(header, payload),
-        ));
+    if (stored) {
+      if (!_buffering) {
+        final packet = encodeMediaPacket(header, payload);
+        if (_liveRecordedCacheBytes + packet.length <= drainBudgetBytes) {
+          _liveRecordedCache[header.seq] = packet;
+          _liveRecordedCacheBytes += packet.length;
+        }
       }
-      return const Ok(null);
+      return;
     }
     final packet = encodeMediaPacket(header, payload);
-    final sent = writeSocket(packet);
-    if (sent is Ok<void>) {
-      _lastSentSeq = header.seq;
+    if ((header.flags & FrameFlag.recorded) != 0) {
+      _unspooledRecorded.addLast((seq: header.seq, packet: packet));
+    } else {
+      previewRing.push(header.seq, packet);
     }
-    return sent;
   }
 
   /// Drops queued unrecorded preview frames and holds sends until the next `welcome` drain finishes.
   void onDisconnected() {
-    _liveQueue.clear();
+    previewRing.clear();
+    _unspooledRecorded.clear();
+    _liveRecordedCache.clear();
+    _liveRecordedCacheBytes = 0;
     _buffering = true;
   }
 
-  /// Applies [ackSeq] to [spool] and drains spooled + live packets in ascending `seq` order with backpressure.
+  /// Applies [ackSeq] to [store] and drains stored + preview packets in ascending `seq` order with backpressure.
   Future<Result<void>> drainOnWelcome(
     int ackSeq, {
     required AsyncMediaBatchWriter writeBatch,
     required bool Function() isCancelled,
-    void Function(Err<Object?> err)? onSpoolError,
+    void Function(Err<Object?> err)? onStoreError,
   }) async {
-    spool?.ack(ackSeq);
+    store?.ack(ackSeq);
     if (!_buffering) {
       return const Ok(null);
     }
     _lastSentSeq = ackSeq;
     while (!isCancelled()) {
-      final batch = _nextBatch(onSpoolError);
+      final batch = nextBatch(onStoreError: onStoreError);
       if (batch.isEmpty) {
         _buffering = false;
         return const Ok(null);
@@ -117,45 +134,69 @@ final class MediaOutbox {
     return const Ok(null);
   }
 
-  List<Uint8List> _nextBatch(void Function(Err<Object?> err)? onSpoolError) {
+  /// Pulls the next bounded batch (up to [drainBudgetBytes]) in strict ascending `seq` order.
+  List<Uint8List> nextBatch({void Function(Err<Object?> err)? onStoreError}) {
     final batch = <Uint8List>[];
     var batchBytes = 0;
     final budget = drainBudgetBytes > 0 ? drainBudgetBytes : 1;
     while (true) {
-      while (_liveQueue.isNotEmpty && _liveQueue.first.seq <= _lastSentSeq) {
-        _liveQueue.removeFirst();
+      previewRing.dropThrough(_lastSentSeq);
+      while (_unspooledRecorded.isNotEmpty &&
+          _unspooledRecorded.first.seq <= _lastSentSeq) {
+        _unspooledRecorded.removeFirst();
       }
-      final nextSpoolSeq = spool?.firstSeqAfter(_lastSentSeq);
-      final nextLiveSeq = _liveQueue.isEmpty ? null : _liveQueue.first.seq;
-      if (nextSpoolSeq == null && nextLiveSeq == null) {
-        break;
-      }
-      final useSpool =
-          nextSpoolSeq != null &&
-          (nextLiveSeq == null || nextSpoolSeq <= nextLiveSeq);
-      final nextLength = useSpool
-          ? (spool!.packetLength(nextSpoolSeq) ?? 0)
-          : _liveQueue.first.packet.length;
+      final nextStoreSeq = store?.firstSeqAfter(_lastSentSeq);
+      final nextRecSeq = _unspooledRecorded.isEmpty
+          ? null
+          : _unspooledRecorded.first.seq;
+      final nextPreviewSeq = previewRing.first?.seq;
+
+      final candidate = _minSeq(nextStoreSeq, nextRecSeq, nextPreviewSeq);
+      if (candidate == null) break;
+
+      final fromStore = nextStoreSeq != null && nextStoreSeq == candidate;
+      final fromRec =
+          !fromStore && nextRecSeq != null && nextRecSeq == candidate;
+      final nextLength = fromStore
+          ? (store!.packetLength(nextStoreSeq) ?? 0)
+          : fromRec
+          ? _unspooledRecorded.first.packet.length
+          : previewRing.first!.packet.length;
       if (batch.isNotEmpty && batchBytes + nextLength > budget) {
         break;
       }
-      if (useSpool) {
-        if (nextLiveSeq == nextSpoolSeq) {
-          _liveQueue.removeFirst();
+
+      if (fromStore) {
+        if (nextPreviewSeq == nextStoreSeq) previewRing.removeFirst();
+        if (nextRecSeq == nextStoreSeq) _unspooledRecorded.removeFirst();
+        final cached = _liveRecordedCache.remove(nextStoreSeq);
+        if (cached != null) {
+          _liveRecordedCacheBytes = (_liveRecordedCacheBytes - cached.length)
+              .clamp(0, _liveRecordedCacheBytes);
+          _lastSentSeq = nextStoreSeq;
+          batch.add(cached);
+          batchBytes += cached.length;
+        } else {
+          final read = store!.readPacket(nextStoreSeq);
+          _lastSentSeq = nextStoreSeq;
+          switch (read) {
+            case Ok(value: final Uint8List packet):
+              batch.add(packet);
+              batchBytes += packet.length;
+            case Ok():
+              break;
+            case final Err<Uint8List?> err:
+              onStoreError?.call(err.retype());
+          }
         }
-        final read = spool!.readPacket(nextSpoolSeq);
-        _lastSentSeq = nextSpoolSeq;
-        switch (read) {
-          case Ok(value: final Uint8List packet):
-            batch.add(packet);
-            batchBytes += packet.length;
-          case Ok():
-            break;
-          case final Err<Uint8List?> err:
-            onSpoolError?.call(err.retype());
-        }
+      } else if (fromRec) {
+        final item = _unspooledRecorded.removeFirst();
+        if (nextPreviewSeq == item.seq) previewRing.removeFirst();
+        _lastSentSeq = item.seq;
+        batch.add(item.packet);
+        batchBytes += item.packet.length;
       } else {
-        final item = _liveQueue.removeFirst();
+        final item = previewRing.removeFirst();
         _lastSentSeq = item.seq;
         batch.add(item.packet);
         batchBytes += item.packet.length;
@@ -166,4 +207,12 @@ final class MediaOutbox {
     }
     return batch;
   }
+}
+
+int? _minSeq(int? a, int? b, int? c) {
+  int? best;
+  if (a != null) best = a;
+  if (b != null && (best == null || b < best)) best = b;
+  if (c != null && (best == null || c < best)) best = c;
+  return best;
 }

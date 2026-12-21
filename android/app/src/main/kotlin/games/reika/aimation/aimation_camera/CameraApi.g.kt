@@ -455,6 +455,59 @@ data class ProbeFrame (
 }
 
 /**
+ * Native camera lens summary including physical sensor mounting orientation.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class LensInfo (
+  val id: String,
+  val label: String,
+  val position: String,
+  val sensorOrientationDeg: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): LensInfo {
+      val id = pigeonVar_list[0] as String
+      val label = pigeonVar_list[1] as String
+      val position = pigeonVar_list[2] as String
+      val sensorOrientationDeg = pigeonVar_list[3] as Long
+      return LensInfo(id, label, position, sensorOrientationDeg)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      id,
+      label,
+      position,
+      sensorOrientationDeg,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as LensInfo
+    return CameraApiPigeonUtils.deepEquals(this.id, other.id) && CameraApiPigeonUtils.deepEquals(this.label, other.label) && CameraApiPigeonUtils.deepEquals(this.position, other.position) && CameraApiPigeonUtils.deepEquals(this.sensorOrientationDeg, other.sensorOrientationDeg)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.id)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.label)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.position)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.sensorOrientationDeg)
+    return result
+  }
+  override fun toString(): String {
+    return "LensInfo(id=$id, label=$label, position=$position, sensorOrientationDeg=$sensorOrientationDeg)"
+  }
+}
+
+/**
  * Camera stream configuration sent from Dart to native code.
  *
  * Generated class from Pigeon that represents data sent in messages.
@@ -718,6 +771,100 @@ data class EncodedFrame (
 }
 
 /**
+ * One 100 Hz gyroscope sample emitted during IMU calibration.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class CalibrationGyroSample (
+  val timestampNs: Long,
+  val x: Double,
+  val y: Double,
+  val z: Double
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): CalibrationGyroSample {
+      val timestampNs = pigeonVar_list[0] as Long
+      val x = pigeonVar_list[1] as Double
+      val y = pigeonVar_list[2] as Double
+      val z = pigeonVar_list[3] as Double
+      return CalibrationGyroSample(timestampNs, x, y, z)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      timestampNs,
+      x,
+      y,
+      z,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as CalibrationGyroSample
+    return CameraApiPigeonUtils.deepEquals(this.timestampNs, other.timestampNs) && CameraApiPigeonUtils.deepEquals(this.x, other.x) && CameraApiPigeonUtils.deepEquals(this.y, other.y) && CameraApiPigeonUtils.deepEquals(this.z, other.z)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.timestampNs)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.x)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.y)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.z)
+    return result
+  }
+  override fun toString(): String {
+    return "CalibrationGyroSample(timestampNs=$timestampNs, x=$x, y=$y, z=$z)"
+  }
+}
+
+/**
+ * Batch of 100 Hz gyroscope samples sent over the calibration gyro stream.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class CalibrationGyroBatch (
+  val samples: List<CalibrationGyroSample>
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): CalibrationGyroBatch {
+      val samples = pigeonVar_list[0] as List<CalibrationGyroSample>
+      return CalibrationGyroBatch(samples)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      samples,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as CalibrationGyroBatch
+    return CameraApiPigeonUtils.deepEquals(this.samples, other.samples)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.samples)
+    return result
+  }
+  override fun toString(): String {
+    return "CalibrationGyroBatch(samples=$samples)"
+  }
+}
+
+/**
  * Live device telemetry read from native platform APIs.
  *
  * Generated class from Pigeon that represents data sent in messages.
@@ -779,20 +926,35 @@ private open class CameraApiPigeonCodec : StandardMessageCodec() {
       }
       130.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          CameraConfig.fromList(it)
+          LensInfo.fromList(it)
         }
       }
       131.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          CameraControls.fromList(it)
+          CameraConfig.fromList(it)
         }
       }
       132.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          EncodedFrame.fromList(it)
+          CameraControls.fromList(it)
         }
       }
       133.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          EncodedFrame.fromList(it)
+        }
+      }
+      134.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          CalibrationGyroSample.fromList(it)
+        }
+      }
+      135.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          CalibrationGyroBatch.fromList(it)
+        }
+      }
+      136.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
           DeviceStatus.fromList(it)
         }
@@ -806,20 +968,32 @@ private open class CameraApiPigeonCodec : StandardMessageCodec() {
         stream.write(129)
         writeValue(stream, value.toList())
       }
-      is CameraConfig -> {
+      is LensInfo -> {
         stream.write(130)
         writeValue(stream, value.toList())
       }
-      is CameraControls -> {
+      is CameraConfig -> {
         stream.write(131)
         writeValue(stream, value.toList())
       }
-      is EncodedFrame -> {
+      is CameraControls -> {
         stream.write(132)
         writeValue(stream, value.toList())
       }
-      is DeviceStatus -> {
+      is EncodedFrame -> {
         stream.write(133)
+        writeValue(stream, value.toList())
+      }
+      is CalibrationGyroSample -> {
+        stream.write(134)
+        writeValue(stream, value.toList())
+      }
+      is CalibrationGyroBatch -> {
+        stream.write(135)
+        writeValue(stream, value.toList())
+      }
+      is DeviceStatus -> {
+        stream.write(136)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -947,6 +1121,8 @@ interface ProbeHostApi {
 interface CameraApi {
   /** Scans device cameras, encoders, and sensors; returns capability JSON. */
   suspend fun scan(): String
+  /** Lists discovered camera lenses with their physical sensor mounting orientation. */
+  suspend fun listLenses(): List<LensInfo>
   /** Applies lens, resolution, frame rate, and encoder settings; returns settings JSON. */
   suspend fun configure(config: CameraConfig): String
   /** Applies live exposure, focus, white balance, zoom, or torch; returns settings JSON. */
@@ -955,6 +1131,16 @@ interface CameraApi {
   suspend fun start()
   /** Stops camera capture and encoding. */
   suspend fun stop()
+  /** Marks recording start and optionally engages AE/AF/AWB [autoLock]. */
+  suspend fun startRecording(autoLock: Boolean)
+  /** Marks recording stop and releases any recording-scoped autoLock. */
+  suspend fun stopRecording()
+  /** Pauses or resumes live camera encoding for exclusive offline upload mode. */
+  suspend fun setStreamingPaused(paused: Boolean)
+  /** Enables or disables 100 Hz gyroscope calibration sampling. */
+  suspend fun setCalibrationGyro(enabled: Boolean)
+  /** Marks [path] as excluded from iCloud/platform backup (for persistent TakeStore root). */
+  suspend fun excludeFromBackup(path: String)
   /** Makes the encoder's next frame a key frame, so a take starts at once. */
   fun requestKeyFrame()
   /** Returns the native steady clock in nanoseconds. */
@@ -967,6 +1153,8 @@ interface CameraApi {
   fun expiresDays(): Long?
   /** Streams encoded H.264 frames with per-frame metadata. */
   fun frames(): Flow<EncodedFrame>
+  /** Streams batched 100 Hz gyroscope samples while calibration is active. */
+  fun calibrationGyro(): Flow<CalibrationGyroBatch>
   /** Streams native camera lifecycle log lines (`warn:...` or `info:...`) for PhoneLog. */
   fun logs(): Flow<String>
 
@@ -988,6 +1176,23 @@ interface CameraApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 listOf(api.scan())
+              } catch (exception: Throwable) {
+                CameraApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aimation_camera.CameraApi.listLenses$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.listLenses())
               } catch (exception: Throwable) {
                 CameraApiPigeonUtils.wrapError(exception)
               }
@@ -1061,6 +1266,104 @@ interface CameraApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 api.stop()
+                listOf(null)
+              } catch (exception: Throwable) {
+                CameraApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aimation_camera.CameraApi.startRecording$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val autoLockArg = args[0] as Boolean
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.startRecording(autoLockArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                CameraApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aimation_camera.CameraApi.stopRecording$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.stopRecording()
+                listOf(null)
+              } catch (exception: Throwable) {
+                CameraApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aimation_camera.CameraApi.setStreamingPaused$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val pausedArg = args[0] as Boolean
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.setStreamingPaused(pausedArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                CameraApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aimation_camera.CameraApi.setCalibrationGyro$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val enabledArg = args[0] as Boolean
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.setCalibrationGyro(enabledArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                CameraApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aimation_camera.CameraApi.excludeFromBackup$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val pathArg = args[0] as String
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.excludeFromBackup(pathArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 CameraApiPigeonUtils.wrapError(exception)
@@ -1156,6 +1459,14 @@ interface CameraApi {
         codec,
         if (api == null) null else { _ ->
           api.frames()
+        },
+      )
+      streamRegistry.setUpFlowChannel(
+        binaryMessenger,
+        "dev.flutter.pigeon.aimation_camera.CameraApi.calibrationGyro$separatedMessageChannelSuffix",
+        codec,
+        if (api == null) null else { _ ->
+          api.calibrationGyro()
         },
       )
       streamRegistry.setUpFlowChannel(

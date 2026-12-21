@@ -5,10 +5,12 @@ import 'package:phone_link/src/sim/shared_pin.dart';
 import 'package:phone_link/src/sim/sim_args.dart';
 import 'package:phone_link/src/sim/sim_frames.dart';
 import 'package:phone_link/src/sim/sim_session.dart';
+import 'package:phone_link/src/sim/sim_settings.dart';
 
-/// CLI phone simulator that streams an H.264 Annex B clip over the native phone link.
+/// CLI Protocol v2 phone simulator streaming an H.264 Annex B clip over `/control` and `/media`.
 ///
-/// It ends by itself once the link is closed, by the last frame or by the PC.
+/// Supports persistent [TakeStore], `--gravity`, `--panning`, `--seed-offline-take`,
+/// 100 Hz `gyro` during `calibrate`, `autoLock`, `takesList`, and `stream=1` uploads.
 Future<void> main(List<String> args) async {
   final parsed = parseSimArgs(args);
   if (parsed == null) {
@@ -38,7 +40,7 @@ Future<Result<void>> _run(SimArgs args) async {
   if (pin case final Err<String> err) return err.retype();
   final pinText = (pin as Ok<String>).value;
   stdout.writeln('shared pin: $pinText');
-  final report = (hello as Ok<HelloMessage>).value;
+  final report = _normalizeLensOrientations((hello as Ok<HelloMessage>).value);
   final sent = report.copyWith(
     protocol: args.protocol ?? report.protocol,
     shared: pinText,
@@ -47,35 +49,131 @@ Future<Result<void>> _run(SimArgs args) async {
   final units = splitAnnexB(await File(args.clipPath).readAsBytes());
   if (units case final Err<List<AnnexBAccessUnit>> err) return err.retype();
   final clip = (units as Ok<List<AnnexBAccessUnit>>).value;
-  final video = _videoOf(clip, args.clipPath);
-  if (video case final Err<SimVideo> err) return err.retype();
+  final videoRes = _videoOf(clip, args.clipPath);
+  if (videoRes case final Err<SimVideo> err) return err.retype();
+  final video = (videoRes as Ok<SimVideo>).value;
 
-  final spoolDir = Directory.systemTemp.createTempSync('phone_link_sim_spool_');
+  final ownedTempStore = args.storeDir == null;
+  final storeDir = ownedTempStore
+      ? Directory.systemTemp.createTempSync('phone_link_sim_store_')
+      : Directory(args.storeDir!);
+
+  final clock = StopwatchClock();
+  final imu = SimImuConfig(
+    gravity: args.gravity,
+    panningRadPerS: args.panningRadPerS,
+  );
+  final settings = SimSettingsState.fromHello(
+    sent,
+    initialFps: args.fps,
+    clipWidthPx: video.widthPx,
+    clipHeightPx: video.heightPx,
+    clipFps: args.fps,
+  );
+
+  PhoneLinkClient? clientRef;
+  SimSession? sessionRef;
+  final store = TakeStore.open(
+    storeDir,
+    readFreeStorageBytes: () => args.freeStorageMb * 1024 * 1024,
+    onLowStorageStop: (take) => sessionRef?.handleLowStorageStop(take),
+    onTakesChanged: () => clientRef?.sendTakesList(),
+  );
+
   try {
-    final clock = StopwatchClock();
+    if (args.seedOfflineTake case final String takeId) {
+      final seeded = seedOfflineTake(
+        store: store,
+        takeId: takeId,
+        hello: sent,
+        settings: settings,
+        video: video,
+        fps: args.fps,
+        startTimeNs: clock.nowNs(),
+        units: clip,
+        imu: imu,
+      );
+      if (seeded case final Err<void> err) return err;
+    }
+
     final connected = await PhoneLinkClient.connect(
       target: (target as Ok<LinkTarget>).value,
       hello: sent,
       clock: clock,
-      spoolDir: spoolDir,
+      takeStore: store,
       reconnect: args.dropAfter != null ? const ReconnectConfig() : null,
+      onCommand: (cmd) => sessionRef?.handleCommand(cmd),
+      fallbackUploadSettings: () => settings.snapshot(),
+      onUploadStateChanged: (uploading) => sessionRef?.setUploading(uploading),
+      onLowStorageStop: (take) => sessionRef?.handleLowStorageStop(take),
     );
     if (connected case final Err<PhoneLinkClient> err) return err.retype();
-    await SimSession(
-      client: (connected as Ok<PhoneLinkClient>).value,
+    final client = (connected as Ok<PhoneLinkClient>).value;
+    clientRef = client;
+    final session = SimSession(
+      client: client,
       hello: sent,
-      video: (video as Ok<SimVideo>).value,
+      video: video,
       fps: args.fps,
       clock: clock,
+      settings: settings,
       dropAfter: args.dropAfter,
       dropFor: args.dropFor,
-    ).run(clip, loop: args.loop);
+      imu: imu,
+      freeStorageMb: args.freeStorageMb,
+    );
+    sessionRef = session;
+    await session.run(clip, loop: args.loop);
     return const Ok(null);
   } finally {
-    if (spoolDir.existsSync()) {
-      spoolDir.deleteSync(recursive: true);
+    store.close();
+    if (ownedTempStore && storeDir.existsSync()) {
+      storeDir.deleteSync(recursive: true);
     }
   }
+}
+
+HelloMessage _normalizeLensOrientations(HelloMessage hello) {
+  final fixed = hello.lenses
+      .map(
+        (l) => Lens(
+          id: l.id,
+          label: l.label,
+          position: l.position,
+          sensorOrientationDeg:
+              l.sensorOrientationDeg == 0 ||
+                  l.sensorOrientationDeg == 90 ||
+                  l.sensorOrientationDeg == 180 ||
+                  l.sensorOrientationDeg == 270
+              ? l.sensorOrientationDeg
+              : (l.position == 'front' ? 270 : 90),
+          focal35Mm: l.focal35Mm,
+          modes: l.modes,
+          shutterNs: l.shutterNs,
+          iso: l.iso,
+          focusModes: l.focusModes,
+          whiteBalanceModes: l.whiteBalanceModes,
+          stabilizationOff: l.stabilizationOff,
+          intrinsics: l.intrinsics,
+          distortion: l.distortion,
+          torch: l.torch,
+        ),
+      )
+      .toList(growable: false);
+  return HelloMessage(
+    app: hello.app,
+    protocol: hello.protocol,
+    shared: hello.shared,
+    phoneId: hello.phoneId,
+    device: hello.device,
+    clock: hello.clock,
+    expiresDays: hello.expiresDays,
+    lenses: fixed,
+    encoders: hello.encoders,
+    notUsedYet: hello.notUsedYet,
+    imu: hello.imu,
+    status: hello.status,
+  );
 }
 
 Future<Result<HelloMessage>> _readHello(String path) async {

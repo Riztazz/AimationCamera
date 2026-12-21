@@ -44,7 +44,7 @@ void main() {
     final client = (await PhoneLinkClient.connect(
       target: target,
       hello: goldenIphoneHello(),
-      spoolDir: spoolDir,
+      storeDir: spoolDir,
       reconnect: const ReconnectConfig(
         retryEvery: Duration(milliseconds: 50),
         retryFor: Duration(seconds: 5),

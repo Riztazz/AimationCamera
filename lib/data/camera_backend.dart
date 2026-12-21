@@ -21,6 +21,9 @@ abstract interface class CameraBackend {
   /// Scans lenses, encoders, and sensors on this device.
   Future<Result<CapabilityReport>> scan();
 
+  /// Lists discovered camera lenses with physical sensor mounting orientation.
+  Future<Result<List<LensInfo>>> listLenses();
+
   /// Applies lens, resolution, frame rate, and encoder settings.
   Future<Result<SettingsMessage>> configure(CameraConfig config);
 
@@ -33,8 +36,26 @@ abstract interface class CameraBackend {
   /// Stops capture and encoded frame streaming.
   Future<Result<void>> stop();
 
+  /// Marks recording start and optionally engages AE/AF/AWB [autoLock].
+  Future<Result<void>> startRecording({required bool autoLock});
+
+  /// Marks recording stop and releases any recording-scoped autoLock.
+  Future<Result<void>> stopRecording();
+
+  /// Pauses or resumes live camera encoding for exclusive offline upload mode.
+  Future<Result<void>> setStreamingPaused(bool paused);
+
+  /// Enables or disables 100 Hz gyroscope calibration sampling.
+  Future<Result<void>> setCalibrationGyro(bool enabled);
+
+  /// Excludes [path] from platform cloud backup (e.g. iOS iCloud).
+  Future<Result<void>> excludeFromBackup(String path);
+
   /// Stream of encoded H.264 frames with per-frame metadata, or errors.
   Stream<Result<EncodedFrame>> get frames;
+
+  /// Stream of batched 100 Hz calibration gyroscope samples.
+  Stream<CalibrationGyroBatch> get calibrationGyro;
 
   /// Stream of native camera lifecycle log lines (`warn:...` or `info:...`).
   Stream<String> get logs;
@@ -82,6 +103,13 @@ final class PigeonCameraBackend implements CameraBackend {
   }
 
   @override
+  Future<Result<List<LensInfo>>> listLenses() => _guard(
+    id: 'camera.lenses',
+    fix: 'Grant camera permission and retry.',
+    call: _api.listLenses,
+  );
+
+  @override
   Future<Result<SettingsMessage>> configure(CameraConfig config) async =>
       _settings(
         'camera.configure',
@@ -118,6 +146,41 @@ final class PigeonCameraBackend implements CameraBackend {
   );
 
   @override
+  Future<Result<void>> startRecording({required bool autoLock}) => _guard(
+    id: 'camera.record.start',
+    fix: 'Check camera state and retry recording.',
+    call: () => _api.startRecording(autoLock),
+  );
+
+  @override
+  Future<Result<void>> stopRecording() => _guard(
+    id: 'camera.record.stop',
+    fix: 'Check camera state and retry.',
+    call: _api.stopRecording,
+  );
+
+  @override
+  Future<Result<void>> setStreamingPaused(bool paused) => _guard(
+    id: 'camera.pause',
+    fix: 'Restart the capture session.',
+    call: () => _api.setStreamingPaused(paused),
+  );
+
+  @override
+  Future<Result<void>> setCalibrationGyro(bool enabled) => _guard(
+    id: 'camera.gyro',
+    fix: 'Check motion sensor permissions on the phone.',
+    call: () => _api.setCalibrationGyro(enabled),
+  );
+
+  @override
+  Future<Result<void>> excludeFromBackup(String path) => _guard(
+    id: 'camera.storage.backup',
+    fix: 'Check local app storage permissions.',
+    call: () => _api.excludeFromBackup(path),
+  );
+
+  @override
   Stream<Result<EncodedFrame>> get frames => _api.frames().transform(
     StreamTransformer<EncodedFrame, Result<EncodedFrame>>.fromHandlers(
       handleData: (frame, sink) => sink.add(Ok<EncodedFrame>(frame)),
@@ -130,6 +193,10 @@ final class PigeonCameraBackend implements CameraBackend {
       ),
     ),
   );
+
+  @override
+  Stream<CalibrationGyroBatch> get calibrationGyro =>
+      _api.calibrationGyro().handleError((Object _) {});
 
   @override
   Stream<String> get logs => _api.logs().handleError((Object _) {});

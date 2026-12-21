@@ -6,27 +6,32 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import 'link_config.dart';
 import 'link_target.dart';
 import 'result.dart';
 
 const String _wsGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-/// The two open TLS WebSockets of one link, their underlying raw sockets, and their [HttpClient].
+/// The two open TLS WebSockets of one link, their underlying raw sockets, session ID, and [HttpClient].
 typedef LinkSockets = ({
   HttpClient httpClient,
   WebSocket control,
   WebSocket media,
   Socket rawControl,
   Socket rawMedia,
+  String sessionId,
 });
 
-/// Opens `/control` then `/media` to [target], trusting only the certificate whose SHA-256 of DER equals the QR fingerprint.
+/// Opens `/control?key=<k>&session=<sid>` then `/media?key=<k>&session=<sid>` to [target],
+/// trusting only the certificate whose SHA-256 of DER equals the QR fingerprint.
 ///
-/// The [HttpClient] carries no system roots, so every certificate reaches the
-/// pin check. Each upgraded socket is detached so [closeSocketsBounded] and
-/// [destroySockets] can hard-destroy a stalled connection without waiting for
-/// the OS TCP timeout.
-Future<Result<LinkSockets>> openPinnedSockets(LinkTarget target) async {
+/// Sets `WebSocket.pingInterval` to [pingInterval] (default 2 s) on both sockets.
+Future<Result<LinkSockets>> openPinnedSockets(
+  LinkTarget target, {
+  String? sessionId,
+  Duration? pingInterval = defaultPingInterval,
+}) async {
+  final sid = sessionId ?? generateSessionId();
   var certRejected = false;
   final httpClient =
       HttpClient(context: SecurityContext(withTrustedRoots: false))
@@ -43,8 +48,16 @@ Future<Result<LinkSockets>> openPinnedSockets(LinkTarget target) async {
   ({WebSocket ws, Socket raw})? control;
   ({WebSocket ws, Socket raw})? media;
   try {
-    control = await _upgradeSocket(httpClient, target.controlUri);
-    media = await _upgradeSocket(httpClient, target.mediaUri);
+    control = await _upgradeSocket(
+      httpClient,
+      target.controlUriFor(sid),
+      pingInterval: pingInterval,
+    );
+    media = await _upgradeSocket(
+      httpClient,
+      target.mediaUriFor(sid),
+      pingInterval: pingInterval,
+    );
   } on Object catch (error) {
     control?.raw.destroy();
     media?.raw.destroy();
@@ -69,15 +82,11 @@ Future<Result<LinkSockets>> openPinnedSockets(LinkTarget target) async {
     media: media.ws,
     rawControl: control.raw,
     rawMedia: media.raw,
+    sessionId: sid,
   ));
 }
 
 /// Closes `/media` first and then `/control` within [timeout], then hard-destroys stalled sockets.
-///
-/// On a healthy link every frame queued before the call flushes and the PC
-/// answers both closes before this future completes. When the PC stops reading
-/// or vanishes without closing, the deadline fires and tears down the raw TCP
-/// sockets so shutdown never blocks on OS timeouts.
 Future<void> closeSocketsBounded(
   LinkSockets sockets, {
   required Future<void> mediaEnded,
@@ -174,8 +183,9 @@ Future<void> _closeOne(
 
 Future<({WebSocket ws, Socket raw})> _upgradeSocket(
   HttpClient client,
-  Uri wsUri,
-) async {
+  Uri wsUri, {
+  required Duration? pingInterval,
+}) async {
   final rng = Random.secure();
   final nonce = Uint8List.fromList(
     List<int>.generate(16, (_) => rng.nextInt(256)),
@@ -208,6 +218,7 @@ Future<({WebSocket ws, Socket raw})> _upgradeSocket(
     );
   }
   final raw = await res.detachSocket();
-  final ws = WebSocket.fromUpgradedSocket(raw, serverSide: false);
+  final ws = WebSocket.fromUpgradedSocket(raw, serverSide: false)
+    ..pingInterval = pingInterval;
   return (ws: ws, raw: raw);
 }

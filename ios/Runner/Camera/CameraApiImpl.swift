@@ -177,8 +177,33 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     return max(Int64(0), Int64(floor(seconds / 86400.0)))
   }
 
+  func listLenses() async throws -> [LensInfo] {
+    []
+  }
+
+  func startRecording(autoLock: Bool) async throws {}
+
+  func stopRecording() async throws {}
+
+  func setStreamingPaused(paused: Bool) async throws {}
+
+  func setCalibrationGyro(enabled: Bool) async throws {}
+
+  func excludeFromBackup(path: String) async throws {
+    var url = URL(fileURLWithPath: path)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try url.setResourceValues(values)
+  }
+
   func frames() -> AsyncThrowingStream<EncodedFrame, Error> {
     frameStream.open()
+  }
+
+  func calibrationGyro() -> AsyncThrowingStream<CalibrationGyroBatch, Error> {
+    AsyncThrowingStream { continuation in
+      continuation.finish()
+    }
   }
 
   func logs() -> AsyncThrowingStream<String, Error> {

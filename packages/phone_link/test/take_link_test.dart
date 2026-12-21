@@ -40,7 +40,7 @@ void main() {
       target: target,
       hello: goldenIphoneHello(),
       takes: TakeRecorder(),
-      spoolDir: spoolDir,
+      storeDir: spoolDir,
       reconnect: const ReconnectConfig(
         retryEvery: Duration(milliseconds: 50),
         retryFor: Duration(seconds: 5),
@@ -156,7 +156,7 @@ void main() {
       target: target,
       hello: goldenIphoneHello(),
       takes: TakeRecorder(),
-      spoolDir: spoolDir,
+      storeDir: spoolDir,
       reconnect: const ReconnectConfig(
         retryEvery: Duration(milliseconds: 50),
         retryFor: Duration(seconds: 5),
@@ -223,7 +223,7 @@ void main() {
       target: target,
       hello: goldenIphoneHello(),
       takes: TakeRecorder(),
-      spoolDir: spoolDir,
+      storeDir: spoolDir,
       reconnect: const ReconnectConfig(
         retryEvery: Duration(milliseconds: 50),
         retryFor: Duration(seconds: 5),
@@ -279,7 +279,7 @@ void main() {
       target: target,
       hello: goldenIphoneHello(),
       takes: TakeRecorder(),
-      spoolDir: spoolDir,
+      storeDir: spoolDir,
       clock: clock,
       log: phoneLog,
     ) as Ok<TakeLink>).value;
@@ -327,7 +327,7 @@ void main() {
       target: target,
       hello: goldenIphoneHello(),
       takes: TakeRecorder(),
-      spoolDir: spoolDir,
+      storeDir: spoolDir,
       reconnect: const ReconnectConfig(
         retryEvery: Duration(milliseconds: 50),
         retryFor: Duration(seconds: 5),
@@ -440,7 +440,7 @@ void main() {
       target: target,
       hello: goldenIphoneHello(),
       takes: TakeRecorder(),
-      spoolDir: spoolDir,
+      storeDir: spoolDir,
       deferRecord: true,
     ) as Ok<TakeLink>).value;
     addTearDown(link.close);
@@ -511,7 +511,7 @@ void main() {
       target: target,
       hello: goldenIphoneHello(),
       takes: TakeRecorder(),
-      spoolDir: spoolDir,
+      storeDir: spoolDir,
       deferRecord: true,
     ) as Ok<TakeLink>).value;
     addTearDown(link.close);

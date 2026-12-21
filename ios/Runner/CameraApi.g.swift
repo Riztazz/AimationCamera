@@ -524,6 +524,58 @@ struct ProbeFrame: Hashable, CustomStringConvertible {
   }
 }
 
+/// Native camera lens summary including physical sensor mounting orientation.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct LensInfo: Hashable, CustomStringConvertible {
+  var id: String
+  var label: String
+  var position: String
+  var sensorOrientationDeg: Int64
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> LensInfo? {
+    let id = pigeonVar_list[0] as! String
+    let label = pigeonVar_list[1] as! String
+    let position = pigeonVar_list[2] as! String
+    let sensorOrientationDeg = pigeonVar_list[3] as! Int64
+
+    return LensInfo(
+      id: id,
+      label: label,
+      position: position,
+      sensorOrientationDeg: sensorOrientationDeg
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      id,
+      label,
+      position,
+      sensorOrientationDeg,
+    ]
+  }
+  static func == (lhs: LensInfo, rhs: LensInfo) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return CameraApiPigeonInternal.deepEquals(lhs.id, rhs.id) && CameraApiPigeonInternal.deepEquals(lhs.label, rhs.label) && CameraApiPigeonInternal.deepEquals(lhs.position, rhs.position) && CameraApiPigeonInternal.deepEquals(lhs.sensorOrientationDeg, rhs.sensorOrientationDeg)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("LensInfo")
+    CameraApiPigeonInternal.deepHash(value: id, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: label, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: position, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: sensorOrientationDeg, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "LensInfo(id: \(String(describing: id)), label: \(String(describing: label)), position: \(String(describing: position)), sensorOrientationDeg: \(String(describing: sensorOrientationDeg)))"
+  }
+}
+
 /// Camera stream configuration sent from Dart to native code.
 ///
 /// Generated class from Pigeon that represents data sent in messages.
@@ -810,6 +862,95 @@ struct EncodedFrame: Hashable, CustomStringConvertible {
   }
 }
 
+/// One 100 Hz gyroscope sample emitted during IMU calibration.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct CalibrationGyroSample: Hashable, CustomStringConvertible {
+  var timestampNs: Int64
+  var x: Double
+  var y: Double
+  var z: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> CalibrationGyroSample? {
+    let timestampNs = pigeonVar_list[0] as! Int64
+    let x = pigeonVar_list[1] as! Double
+    let y = pigeonVar_list[2] as! Double
+    let z = pigeonVar_list[3] as! Double
+
+    return CalibrationGyroSample(
+      timestampNs: timestampNs,
+      x: x,
+      y: y,
+      z: z
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      timestampNs,
+      x,
+      y,
+      z,
+    ]
+  }
+  static func == (lhs: CalibrationGyroSample, rhs: CalibrationGyroSample) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return CameraApiPigeonInternal.deepEquals(lhs.timestampNs, rhs.timestampNs) && CameraApiPigeonInternal.deepEquals(lhs.x, rhs.x) && CameraApiPigeonInternal.deepEquals(lhs.y, rhs.y) && CameraApiPigeonInternal.deepEquals(lhs.z, rhs.z)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("CalibrationGyroSample")
+    CameraApiPigeonInternal.deepHash(value: timestampNs, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: x, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: y, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: z, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "CalibrationGyroSample(timestampNs: \(String(describing: timestampNs)), x: \(String(describing: x)), y: \(String(describing: y)), z: \(String(describing: z)))"
+  }
+}
+
+/// Batch of 100 Hz gyroscope samples sent over the calibration gyro stream.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct CalibrationGyroBatch: Hashable, CustomStringConvertible {
+  var samples: [CalibrationGyroSample]
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> CalibrationGyroBatch? {
+    let samples = pigeonVar_list[0] as! [CalibrationGyroSample]
+
+    return CalibrationGyroBatch(
+      samples: samples
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      samples
+    ]
+  }
+  static func == (lhs: CalibrationGyroBatch, rhs: CalibrationGyroBatch) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return CameraApiPigeonInternal.deepEquals(lhs.samples, rhs.samples)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("CalibrationGyroBatch")
+    CameraApiPigeonInternal.deepHash(value: samples, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "CalibrationGyroBatch(samples: \(String(describing: samples)))"
+  }
+}
+
 /// Live device telemetry read from native platform APIs.
 ///
 /// Generated class from Pigeon that represents data sent in messages.
@@ -868,12 +1009,18 @@ private class CameraApiPigeonCodecReader: FlutterStandardReader {
     case 129:
       return ProbeFrame.fromList(self.readValue() as! [Any?])
     case 130:
-      return CameraConfig.fromList(self.readValue() as! [Any?])
+      return LensInfo.fromList(self.readValue() as! [Any?])
     case 131:
-      return CameraControls.fromList(self.readValue() as! [Any?])
+      return CameraConfig.fromList(self.readValue() as! [Any?])
     case 132:
-      return EncodedFrame.fromList(self.readValue() as! [Any?])
+      return CameraControls.fromList(self.readValue() as! [Any?])
     case 133:
+      return EncodedFrame.fromList(self.readValue() as! [Any?])
+    case 134:
+      return CalibrationGyroSample.fromList(self.readValue() as! [Any?])
+    case 135:
+      return CalibrationGyroBatch.fromList(self.readValue() as! [Any?])
+    case 136:
       return DeviceStatus.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
@@ -886,17 +1033,26 @@ private class CameraApiPigeonCodecWriter: FlutterStandardWriter {
     if let value = value as? ProbeFrame {
       super.writeByte(129)
       super.writeValue(value.toList())
-    } else if let value = value as? CameraConfig {
+    } else if let value = value as? LensInfo {
       super.writeByte(130)
       super.writeValue(value.toList())
-    } else if let value = value as? CameraControls {
+    } else if let value = value as? CameraConfig {
       super.writeByte(131)
       super.writeValue(value.toList())
-    } else if let value = value as? EncodedFrame {
+    } else if let value = value as? CameraControls {
       super.writeByte(132)
       super.writeValue(value.toList())
-    } else if let value = value as? DeviceStatus {
+    } else if let value = value as? EncodedFrame {
       super.writeByte(133)
+      super.writeValue(value.toList())
+    } else if let value = value as? CalibrationGyroSample {
+      super.writeByte(134)
+      super.writeValue(value.toList())
+    } else if let value = value as? CalibrationGyroBatch {
+      super.writeByte(135)
+      super.writeValue(value.toList())
+    } else if let value = value as? DeviceStatus {
+      super.writeByte(136)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -1027,6 +1183,8 @@ class ProbeHostApiSetup {
 protocol CameraApi {
   /// Scans device cameras, encoders, and sensors; returns capability JSON.
   func scan() async throws -> String
+  /// Lists discovered camera lenses with their physical sensor mounting orientation.
+  func listLenses() async throws -> [LensInfo]
   /// Applies lens, resolution, frame rate, and encoder settings; returns settings JSON.
   func configure(config: CameraConfig) async throws -> String
   /// Applies live exposure, focus, white balance, zoom, or torch; returns settings JSON.
@@ -1035,6 +1193,16 @@ protocol CameraApi {
   func start() async throws
   /// Stops camera capture and encoding.
   func stop() async throws
+  /// Marks recording start and optionally engages AE/AF/AWB [autoLock].
+  func startRecording(autoLock: Bool) async throws
+  /// Marks recording stop and releases any recording-scoped autoLock.
+  func stopRecording() async throws
+  /// Pauses or resumes live camera encoding for exclusive offline upload mode.
+  func setStreamingPaused(paused: Bool) async throws
+  /// Enables or disables 100 Hz gyroscope calibration sampling.
+  func setCalibrationGyro(enabled: Bool) async throws
+  /// Marks [path] as excluded from iCloud/platform backup (for persistent TakeStore root).
+  func excludeFromBackup(path: String) async throws
   /// Makes the encoder's next frame a key frame, so a take starts at once.
   func requestKeyFrame() throws
   /// Returns the native steady clock in nanoseconds.
@@ -1047,6 +1215,8 @@ protocol CameraApi {
   func expiresDays() throws -> Int64?
   /// Streams encoded H.264 frames with per-frame metadata.
   func frames() -> AsyncThrowingStream<EncodedFrame, Error>
+  /// Streams batched 100 Hz gyroscope samples while calibration is active.
+  func calibrationGyro() -> AsyncThrowingStream<CalibrationGyroBatch, Error>
   /// Streams native camera lifecycle log lines (`warn:...` or `info:...`) for PhoneLog.
   func logs() -> AsyncThrowingStream<String, Error>
 }
@@ -1073,6 +1243,22 @@ class CameraApiSetup {
       }
     } else {
       scanChannel.setMessageHandler(nil)
+    }
+    /// Lists discovered camera lenses with their physical sensor mounting orientation.
+    let listLensesChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.listLenses\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      listLensesChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.listLenses()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      listLensesChannel.setMessageHandler(nil)
     }
     /// Applies lens, resolution, frame rate, and encoder settings; returns settings JSON.
     let configureChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.configure\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
@@ -1141,6 +1327,94 @@ class CameraApiSetup {
       }
     } else {
       stopChannel.setMessageHandler(nil)
+    }
+    /// Marks recording start and optionally engages AE/AF/AWB [autoLock].
+    let startRecordingChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.startRecording\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startRecordingChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let autoLockArg = args[0] as! Bool
+        Task { @MainActor in
+          do {
+            try await api.startRecording(autoLock: autoLockArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startRecordingChannel.setMessageHandler(nil)
+    }
+    /// Marks recording stop and releases any recording-scoped autoLock.
+    let stopRecordingChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.stopRecording\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      stopRecordingChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.stopRecording()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      stopRecordingChannel.setMessageHandler(nil)
+    }
+    /// Pauses or resumes live camera encoding for exclusive offline upload mode.
+    let setStreamingPausedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.setStreamingPaused\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      setStreamingPausedChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pausedArg = args[0] as! Bool
+        Task { @MainActor in
+          do {
+            try await api.setStreamingPaused(paused: pausedArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      setStreamingPausedChannel.setMessageHandler(nil)
+    }
+    /// Enables or disables 100 Hz gyroscope calibration sampling.
+    let setCalibrationGyroChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.setCalibrationGyro\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      setCalibrationGyroChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let enabledArg = args[0] as! Bool
+        Task { @MainActor in
+          do {
+            try await api.setCalibrationGyro(enabled: enabledArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      setCalibrationGyroChannel.setMessageHandler(nil)
+    }
+    /// Marks [path] as excluded from iCloud/platform backup (for persistent TakeStore root).
+    let excludeFromBackupChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.excludeFromBackup\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      excludeFromBackupChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pathArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            try await api.excludeFromBackup(path: pathArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      excludeFromBackupChannel.setMessageHandler(nil)
     }
     /// Makes the encoder's next frame a key frame, so a take starts at once.
     let requestKeyFrameChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.requestKeyFrame\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
@@ -1222,6 +1496,17 @@ class CameraApiSetup {
       onListen: api.map { api in
         { (_: [Any?]) in
           return api.frames()
+        }
+      }
+    )
+    /// Streams batched 100 Hz gyroscope samples while calibration is active.
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.aimation_camera.CameraApi.calibrationGyro\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.calibrationGyro()
         }
       }
     )

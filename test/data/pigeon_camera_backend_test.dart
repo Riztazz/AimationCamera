@@ -29,6 +29,10 @@ final class _GoldenCameraApi extends CameraApi {
   CameraControls? lastControls;
   int startCalls = 0;
   int stopCalls = 0;
+  bool? lastAutoLock;
+  bool? lastPaused;
+  bool? lastGyroEnabled;
+  String? lastExcludedPath;
 
   @override
   Future<String> scan() async {
@@ -36,6 +40,16 @@ final class _GoldenCameraApi extends CameraApi {
     if (error != null) throw error;
     return _golden('hello-iphone.json');
   }
+
+  @override
+  Future<List<LensInfo>> listLenses() async => <LensInfo>[
+    LensInfo(
+      id: 'back-wide',
+      label: 'Wide 1x',
+      position: 'back',
+      sensorOrientationDeg: 90,
+    ),
+  ];
 
   @override
   Future<String> configure(CameraConfig config) async {
@@ -54,6 +68,22 @@ final class _GoldenCameraApi extends CameraApi {
 
   @override
   Future<void> stop() async => stopCalls++;
+
+  @override
+  Future<void> startRecording(bool autoLock) async => lastAutoLock = autoLock;
+
+  @override
+  Future<void> stopRecording() async {}
+
+  @override
+  Future<void> setStreamingPaused(bool paused) async => lastPaused = paused;
+
+  @override
+  Future<void> setCalibrationGyro(bool enabled) async =>
+      lastGyroEnabled = enabled;
+
+  @override
+  Future<void> excludeFromBackup(String path) async => lastExcludedPath = path;
 
   @override
   Future<int> hostTimeNs() async => 1234567890;
@@ -75,6 +105,10 @@ final class _GoldenCameraApi extends CameraApi {
   @override
   Stream<EncodedFrame> frames() =>
       frameStream ?? const Stream<EncodedFrame>.empty();
+
+  @override
+  Stream<CalibrationGyroBatch> calibrationGyro() =>
+      const Stream<CalibrationGyroBatch>.empty();
 
   @override
   Stream<String> logs() => const Stream<String>.empty();
@@ -129,6 +163,25 @@ void main() {
       await backend.stop();
       expect(api.startCalls, 1);
       expect(api.stopCalls, 1);
+
+      final lensesRes = await backend.listLenses();
+      expect(lensesRes, isA<Ok<List<LensInfo>>>());
+      expect(
+        (lensesRes as Ok<List<LensInfo>>).value.single.sensorOrientationDeg,
+        90,
+      );
+      expect(await backend.startRecording(autoLock: true), isA<Ok<void>>());
+      expect(api.lastAutoLock, isTrue);
+      expect(await backend.stopRecording(), isA<Ok<void>>());
+      expect(await backend.setStreamingPaused(true), isA<Ok<void>>());
+      expect(api.lastPaused, isTrue);
+      expect(await backend.setCalibrationGyro(true), isA<Ok<void>>());
+      expect(api.lastGyroEnabled, isTrue);
+      expect(
+        await backend.excludeFromBackup('/app/support/takes'),
+        isA<Ok<void>>(),
+      );
+      expect(api.lastExcludedPath, '/app/support/takes');
     },
   );
 

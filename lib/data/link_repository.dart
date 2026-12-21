@@ -143,7 +143,7 @@ final class LinkRepository implements LinkClient {
       target: (targetResult as Ok<pl.LinkTarget>).value,
       hello: parsedHello,
       takes: _takes,
-      spoolDir: spoolDir,
+      storeDir: spoolDir,
       deferRecord: true,
       clock: _clock,
       readFreeStorageBytes: () => _poller.freeStorageBytes,

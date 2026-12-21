@@ -1,4 +1,5 @@
 import '../frame_header.dart';
+import '../protocol.dart';
 
 /// Picture size of the simulated camera, with the fixed pinhole the simulator stamps on each frame.
 final class SimVideo {
@@ -11,7 +12,25 @@ final class SimVideo {
   double get focalPx => 0.75 * widthPx;
 }
 
-/// Flags of a simulated video frame: every control locked, intrinsics and IMU valid. [TakeRecorder] adds `recorded`.
+/// Default IMU profile for simulated frames and 100 Hz calibration gyro batches.
+final class SimImuConfig {
+  /// Unit gravity vector `(x, y, z)` in phone frame (default `(0, -1, 0)`).
+  final (double, double, double) gravity;
+
+  /// Simulated angular velocity around the phone Y axis in rad/s (default `0.0`).
+  final double panningRadPerS;
+
+  /// Creates an IMU simulation profile.
+  const SimImuConfig({
+    this.gravity = (0.0, -1.0, 0.0),
+    this.panningRadPerS = 0.0,
+  });
+
+  /// Angular velocity vector `(x, y, z)` in rad/s.
+  (double, double, double) get rotationRate => (0.0, panningRadPerS, 0.0);
+}
+
+/// Flags of a simulated video frame when all controls are locked, intrinsics and IMU valid.
 const int simFrameFlags =
     FrameFlag.exposureLocked |
     FrameFlag.focusLocked |
@@ -19,9 +38,10 @@ const int simFrameFlags =
     FrameFlag.intrinsicsValid |
     FrameFlag.imuValid;
 
-/// Header of one simulated parameter-sets, key or delta frame: 4 ms exposure, ISO 320, gravity (0, -1, 0).
+/// Header of one simulated parameter-sets, key, or delta frame with Protocol v2 IMU vectors.
 FrameHeader simVideoHeader({
   required int protocol,
+  int stream = liveMediaStream,
   required FrameKind kind,
   required int flags,
   required int seq,
@@ -29,8 +49,11 @@ FrameHeader simVideoHeader({
   required int captureTimeNs,
   required SimVideo video,
   required int payloadBytes,
+  (double, double, double) gravity = (0.0, -1.0, 0.0),
+  (double, double, double) rotationRateRadPerS = (0.0, 0.0, 0.0),
 }) => FrameHeader(
   version: protocol,
+  stream: stream,
   kind: kind,
   flags: flags,
   seq: seq,
@@ -46,7 +69,7 @@ FrameHeader simVideoHeader({
   zoom: 1.0,
   widthPx: video.widthPx,
   heightPx: video.heightPx,
-  gravity: (0.0, -1.0, 0.0),
-  rotationRateRadPerS: (0.0, 0.0, 0.0),
+  gravity: gravity,
+  rotationRateRadPerS: rotationRateRadPerS,
   payloadBytes: payloadBytes,
 );

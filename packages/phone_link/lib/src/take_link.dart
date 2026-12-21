@@ -13,100 +13,134 @@ import 'protocol.dart';
 import 'result.dart';
 import 'status_meter.dart';
 import 'take_recorder.dart';
+import 'take_store.dart';
 
 /// The phone app's link to AImation: a [PhoneLinkClient] that reconnects,
-/// spools recorded frames, and runs one [TakeRecorder] over every frame.
-///
-/// A short drop keeps the one client, so the spool drains on reconnect and
-/// the seq continues. The caller owns [takes] for as long as it pairs, so a
-/// new link after a long drop continues its seq and its ended take.
+/// stores recorded frames in [TakeStore], and runs one [TakeRecorder] over every frame.
 final class TakeLink {
   /// The underlying link, for its events and control messages.
   final PhoneLinkClient client;
 
   final TakeRecorder _takes;
   final bool _deferRecord;
-  String? _deferredTake;
+  RecordMessage? _deferredRecord;
   late final StreamSubscription<ControlMessage> _sub;
 
   TakeLink._(this.client, this._takes, this._deferRecord) {
     _sub = client.incoming.listen(_onMessage);
   }
 
-  /// The error that refused the link's last connection attempt, which closed
-  /// it, or null.
+  /// The error that refused the link's last connection attempt, which closed it, or null.
   ErrorMessage? get refusal => client.refusal;
 
-  /// Arms a deferred `record` for [take] once any pending camera configure has
-  /// finished, so the take keeps one mode from its first frame.
+  /// Arms a deferred `record` for [take] once any pending camera configure has finished.
   void beginTake(String take) {
-    if (_deferredTake != take) return;
-    _deferredTake = null;
+    final pending = _deferredRecord;
+    if (pending == null || pending.take != take) return;
+    _deferredRecord = null;
     _takes.onMessage(
-      RecordMessage(take: take),
+      pending,
       sendMedia: client.sendMediaFrame,
       sendControl: client.sendControl,
     );
+    client.sendControl(CmdAckMessage(replyTo: pending.cmdId, ok: true));
+  }
+
+  /// Cleanly stops any active recording locally (e.g. on `< 512 MB` storage low)
+  /// and sends unsolicited `stopped(replyTo: null)` when linked.
+  void stopLocalAndSave() {
+    final active = _takes.take;
+    if (active == null) return;
+    _takes.stopLocal(
+      sendMedia: client.sendMediaFrame,
+      sendControl: client.sendControl,
+    );
+    client.takeStore?.finishTake(active, complete: true);
+    client.sendTakesList();
   }
 
   void _onMessage(ControlMessage message) {
     if (_deferRecord) {
       switch (message) {
-        case RecordMessage(:final take):
-          _deferredTake = take;
+        case final RecordMessage rec:
+          _deferredRecord = rec;
           return;
-        case StopMessage(:final take) when _deferredTake == take:
-          _deferredTake = null;
+        case StopMessage(:final take) when _deferredRecord?.take == take:
+          final rec = _deferredRecord!;
+          _deferredRecord = null;
           _takes.onMessage(
-            RecordMessage(take: take),
+            rec,
             sendMedia: client.sendMediaFrame,
             sendControl: client.sendControl,
           );
+          client.sendControl(CmdAckMessage(replyTo: rec.cmdId, ok: true));
         case WelcomeMessage():
-          _deferredTake = null;
+          _deferredRecord = null;
         case _:
           break;
       }
+    } else if (message is RecordMessage) {
+      _takes.onMessage(
+        message,
+        sendMedia: client.sendMediaFrame,
+        sendControl: client.sendControl,
+      );
+      client.sendControl(CmdAckMessage(replyTo: message.cmdId, ok: true));
+      return;
     }
     _takes.onMessage(
       message,
       sendMedia: client.sendMediaFrame,
       sendControl: client.sendControl,
     );
+    if (message is StopMessage) {
+      client.takeStore?.finishTake(message.take, complete: true);
+    }
   }
 
-  /// Connects to [target] with [hello], spooling recorded frames in [spoolDir]
-  /// and reconnecting as [reconnect] says after a drop of a link the PC
-  /// welcomed. A link that ends before its welcome closes.
-  ///
-  /// When [deferRecord] is true, `record` waits for [beginTake] so the caller
-  /// can finish an in-flight camera configure before the first recorded frame.
+  /// Connects to [target] with [hello], persisting recorded takes in [storeDir] (or [takeStore]).
   static Future<Result<TakeLink>> connect({
     required LinkTarget target,
     required HelloMessage hello,
     required TakeRecorder takes,
-    required Directory spoolDir,
+    TakeStore? takeStore,
+    Directory? storeDir,
+    TakeStorePolicy storePolicy = const TakeStorePolicy(),
     bool deferRecord = false,
     ReconnectConfig reconnect = const ReconnectConfig(),
+    LivenessConfig liveness = const LivenessConfig(),
     Clock? clock,
     int? Function()? readFreeStorageBytes,
     PhoneLog? log,
     StatusInputs Function()? statusInputs,
     Duration statusInterval = statusEvery,
+    void Function(bool uploading)? onUploadStateChanged,
+    SettingsMessage? Function()? fallbackUploadSettings,
   }) async {
+    TakeLink? linkRef;
     final connected = await PhoneLinkClient.connect(
       target: target,
       hello: hello,
       clock: clock,
-      spoolDir: spoolDir,
+      takeStore: takeStore,
+      storeDir: storeDir,
+      storePolicy: storePolicy,
       readFreeStorageBytes: readFreeStorageBytes,
       reconnect: reconnect,
+      liveness: liveness,
       log: log,
       statusInputs: statusInputs,
       statusInterval: statusInterval,
+      onUploadStateChanged: onUploadStateChanged,
+      fallbackUploadSettings: fallbackUploadSettings,
+      onLowStorageStop: (_) => linkRef?.stopLocalAndSave(),
     );
     return switch (connected) {
-      Ok(:final value) => Ok(TakeLink._(value, takes, deferRecord)),
+      Ok(:final value) => () {
+        final link = TakeLink._(value, takes, deferRecord);
+        linkRef = link;
+        return Ok(link);
+      }(),
       final Err<PhoneLinkClient> err => err.retype(),
     };
   }

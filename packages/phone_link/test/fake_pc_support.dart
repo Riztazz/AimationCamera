@@ -13,6 +13,8 @@ final class FakePc {
   final String key;
   final List<ControlMessage> controlMessages = <ControlMessage>[];
   final List<FrameHeader> mediaHeaders = <FrameHeader>[];
+  final List<String?> controlSessions = <String?>[];
+  final List<String?> mediaSessions = <String?>[];
   final Completer<WebSocket> _controlReady = Completer<WebSocket>();
   final Completer<void> _mediaDone = Completer<void>();
   final StreamController<WebSocket> _controlConnections =
@@ -131,8 +133,10 @@ final class FakePc {
         await Future<void>.delayed(connectDelay);
       }
       final ws = await WebSocketTransformer.upgrade(req);
+      final sid = req.uri.queryParameters['session'];
       if (req.uri.path == '/control') {
         controlConnections++;
+        controlSessions.add(sid);
         _controlSocket = ws;
         if (!_controlReady.isCompleted) _controlReady.complete(ws);
         if (!_controlConnections.isClosed) _controlConnections.add(ws);
@@ -148,6 +152,7 @@ final class FakePc {
         if (_stalled) _controlSub?.pause();
       } else if (req.uri.path == '/media') {
         mediaConnections++;
+        mediaSessions.add(sid);
         _mediaSocket = ws;
         _mediaSub = ws.listen(
           (raw) {
