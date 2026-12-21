@@ -62,9 +62,13 @@ void main() {
         reason: 'the golden hello parses through the native mapping',
       );
       final hello = (result as Ok<CapabilityReport>).value.rawHello;
-      final shared = (jsonDecode(golden) as Map<String, Object?>)['shared'];
+      final goldenMap = jsonDecode(golden) as Map<String, Object?>;
       expect(
-        jsonEncode(<String, Object?>{...hello, 'shared': shared}),
+        jsonEncode(<String, Object?>{
+          ...hello,
+          'app': goldenMap['app'],
+          'shared': goldenMap['shared'],
+        }),
         golden,
         reason:
             'key order and number spelling come back exactly as the golden '
@@ -83,6 +87,19 @@ void main() {
         reason: 'Dart owns the protocol',
       );
     });
+
+    test(
+      'appVersion falls back to 0.0.0-dev when APP_VERSION is not defined',
+      () {
+        expect(
+          appVersion,
+          '0.0.0-dev',
+          reason:
+              'local and test builds report a non-release fallback version '
+              'when APP_VERSION is omitted',
+        );
+      },
+    );
 
     test('a native hello without lenses refuses with camera.scan.shape', () {
       final text = _withoutField(_golden('hello-iphone.json'), 'lenses');

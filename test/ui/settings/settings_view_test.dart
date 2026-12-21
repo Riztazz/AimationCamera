@@ -1,4 +1,5 @@
 import 'package:aimation_camera/data/camera_backend.dart';
+import 'package:aimation_camera/data/camera_models.dart';
 import 'package:aimation_camera/data/link_repository.dart';
 import 'package:aimation_camera/data/pairing_store.dart';
 import 'package:aimation_camera/ui/settings/settings_view.dart';
@@ -56,9 +57,12 @@ void main() {
       findsOneWidget,
       reason: 'SET FROM AIMATION description matches Design 451',
     );
-    await tester.scrollUntilVisible(find.text('app 0.1.0  protocol 1'), 100);
+    await tester.scrollUntilVisible(
+      find.text('app $appVersion  protocol $protocolVersion'),
+      100,
+    );
     expect(
-      find.text('app 0.1.0  protocol 1'),
+      find.text('app $appVersion  protocol $protocolVersion'),
       findsOneWidget,
       reason: 'footer shows app version and protocol version',
     );

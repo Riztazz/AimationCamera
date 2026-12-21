@@ -3,7 +3,13 @@ import 'package:phone_link/phone_link.dart' show Err, Ok, Result;
 export 'link_events.dart';
 
 /// Current app semantic version sent in `hello` and shown in Settings.
-const appVersion = '0.1.0';
+///
+/// Release builds pass `--dart-define=APP_VERSION=<version>` from `pubspec.yaml`.
+/// Local and test builds without that define report `0.0.0-dev`.
+const appVersion = String.fromEnvironment(
+  'APP_VERSION',
+  defaultValue: '0.0.0-dev',
+);
 
 /// Phone-link wire protocol version matching `shared/phone-link/PROTOCOL`.
 const protocolVersion = 1;
