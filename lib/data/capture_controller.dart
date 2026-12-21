@@ -173,8 +173,23 @@ final class CaptureController {
   /// Pauses or resumes live camera streaming for exclusive `stream=1` upload.
   Future<Result<void>> setStreamingPaused(bool paused) async {
     if (_streamingPaused == paused) return const Ok<void>(null);
-    _streamingPaused = paused;
-    return _camera.setStreamingPaused(paused);
+    final res = await _camera.setStreamingPaused(paused);
+    if (res is Ok<void>) {
+      _streamingPaused = paused;
+    }
+    return res;
+  }
+
+  /// Serializes a [setStreamingPaused] call through this controller's camera queue.
+  Future<Result<void>> setStreamingPausedQueued(bool paused) {
+    final completer = Completer<Result<void>>();
+    unawaited(
+      enqueue(() async {
+        final res = await setStreamingPaused(paused);
+        if (!completer.isCompleted) completer.complete(res);
+      }),
+    );
+    return completer.future;
   }
 
   /// Handles Protocol v2 `calibrate`: toggles 100 Hz gyro sampling and forwards
@@ -290,6 +305,7 @@ final class CaptureController {
     if (takeId == null) return null;
     _activeOfflineTake = null;
     _offlineRecorder.stopLocal(sendMedia: _writeOfflinePacket);
+    _takeStore.store.ack(_offlineRecorder.seq, take: takeId);
     _takeStore.store.finishTake(takeId, complete: true);
     await _camera.stopRecording();
     return takeId;
@@ -355,6 +371,7 @@ final class CaptureController {
         payloadBytes: 0,
       );
       _takeStore.store.record(endHeader, Uint8List(0));
+      _takeStore.store.ack(_fallbackSeq, take: take);
       _takeStore.store.finishTake(take, complete: true);
     } else {
       _link.stopLocalAndSave();
@@ -372,8 +389,7 @@ final class CaptureController {
     _disconnectedFallbackTake = null;
     _activeOfflineTake = null;
     if (_streamingPaused) {
-      _streamingPaused = false;
-      await _camera.setStreamingPaused(false);
+      await setStreamingPaused(false);
     }
     await _camera.stop();
   }

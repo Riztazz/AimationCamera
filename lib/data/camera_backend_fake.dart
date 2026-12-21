@@ -44,6 +44,12 @@ final class FakeCameraBackend implements CameraBackend {
   /// Optional failure returned by [setCalibrationGyro] in tests.
   Result<void>? calibrationGyroError;
 
+  /// Optional failure returned by [setStreamingPaused] in tests.
+  Result<void>? streamingPausedError;
+
+  /// Count of [setStreamingPaused] calls received.
+  int setStreamingPausedCalls = 0;
+
   /// Optional gate awaited by [configure] before returning.
   Completer<void>? configureGate;
 
@@ -238,6 +244,8 @@ final class FakeCameraBackend implements CameraBackend {
   @override
   Future<Result<void>> setStreamingPaused(bool paused) async {
     calls.add('setStreamingPaused');
+    setStreamingPausedCalls++;
+    if (streamingPausedError case final err?) return err;
     streamingPaused = paused;
     return const Ok<void>(null);
   }

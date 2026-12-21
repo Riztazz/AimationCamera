@@ -4,12 +4,14 @@ import 'dart:io';
 import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/camera_backend.dart';
 import 'package:aimation_camera/data/camera_models.dart';
+import 'package:aimation_camera/data/capture_controller.dart';
 import 'package:aimation_camera/data/link_repository.dart';
 import 'package:aimation_camera/data/pairing_store.dart';
 import 'package:aimation_camera/data/take_store_repository.dart';
 import 'package:aimation_camera/ui/live/live_sections.dart';
 import 'package:aimation_camera/ui/live/live_view.dart';
 import 'package:aimation_camera/ui/live/live_view_model.dart';
+import 'package:aimation_camera/ui/takes/takes_view_model.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -276,6 +278,132 @@ void main() {
       expect(camera.streamingPaused, isFalse);
       expect(vm.state.isUploading, isFalse);
       expect(vm.state.canDisconnect, isTrue);
+    });
+
+    test('shared CaptureController serializes setStreamingPaused across LiveViewModel and TakesViewModel with no duplicate native calls', () async {
+      final dir = Directory.systemTemp.createTempSync('aimcam_shared_cap_');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final takeStore = TakeStoreRepository.open(takesDir: dir);
+      addTearDown(takeStore.close);
+      final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+      addTearDown(camera.dispose);
+      final link = FakeLinkClient();
+      addTearDown(link.dispose);
+      final capture = CaptureController(
+        camera: camera,
+        link: link,
+        takeStore: takeStore,
+      );
+      addTearDown(capture.dispose);
+      final liveVm = LiveViewModel(
+        camera: camera,
+        link: link,
+        store: MemoryPairingStore(),
+        takeStore: takeStore,
+        capture: capture,
+      );
+      addTearDown(liveVm.dispose);
+      final takesVm = TakesViewModel(
+        takeStore: takeStore,
+        link: link,
+        capture: capture,
+      );
+      addTearDown(takesVm.dispose);
+
+      await liveVm.start();
+      camera.calls.clear();
+      camera.setStreamingPausedCalls = 0;
+
+      // Hold an in-flight configure to verify upload pause waits behind it.
+      final gate = Completer<void>();
+      camera.configureGate = gate;
+      link.emit(
+        LinkConfigure(
+          CameraConfig(
+            lens: 'back-wide',
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            mbps: 24,
+            keyIntervalS: 1,
+          ),
+          cmdId: 10,
+        ),
+      );
+      link.emit(
+        const LinkUploadStarted(take: 'take-s', ackSeq: 0, totalSeq: 10),
+      );
+      await _settle();
+      expect(
+        camera.setStreamingPausedCalls,
+        0,
+        reason: 'setStreamingPaused waits behind in-flight configure',
+      );
+
+      gate.complete();
+      await _settle();
+      expect(
+        camera.setStreamingPausedCalls,
+        1,
+        reason:
+            'shared CaptureController deduplicates pause across Live and Takes',
+      );
+      expect(camera.streamingPaused, isTrue);
+
+      link.emit(const LinkUploadEnded(take: 'take-s', completed: true));
+      await _settle();
+      expect(
+        camera.setStreamingPausedCalls,
+        2,
+        reason: 'resume runs exactly once across Live and Takes',
+      );
+      expect(camera.streamingPaused, isFalse);
+    });
+
+    test('CaptureController keeps _streamingPaused true when setStreamingPaused(false) fails so retry succeeds', () async {
+      final dir = Directory.systemTemp.createTempSync('aimcam_retry_pause_');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final takeStore = TakeStoreRepository.open(takesDir: dir);
+      addTearDown(takeStore.close);
+      final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+      addTearDown(camera.dispose);
+      final link = FakeLinkClient();
+      addTearDown(link.dispose);
+      final capture = CaptureController(
+        camera: camera,
+        link: link,
+        takeStore: takeStore,
+      );
+      addTearDown(capture.dispose);
+
+      expect(await capture.setStreamingPaused(true), isA<pl.Ok<void>>());
+      expect(capture.isStreamingPaused, isTrue);
+      expect(camera.streamingPaused, isTrue);
+
+      camera.streamingPausedError = const pl.Err<void>(
+        id: 'camera.pause',
+        message: 'Encoder reopen failed.',
+        fix: 'Retry resume.',
+      );
+      expect(await capture.setStreamingPaused(false), isA<pl.Err<void>>());
+      expect(
+        capture.isStreamingPaused,
+        isTrue,
+        reason: 'failed resume keeps _streamingPaused true',
+      );
+      expect(camera.streamingPaused, isTrue);
+
+      // Retry after clearing error must call native setStreamingPaused(false).
+      camera.streamingPausedError = null;
+      final callsBeforeRetry = camera.setStreamingPausedCalls;
+      expect(await capture.setStreamingPaused(false), isA<pl.Ok<void>>());
+      expect(camera.setStreamingPausedCalls, callsBeforeRetry + 1);
+      expect(capture.isStreamingPaused, isFalse);
+      expect(camera.streamingPaused, isFalse);
     });
   });
 

@@ -6,6 +6,7 @@ import 'package:phone_link/phone_link.dart' show Err;
 
 import '../../data/camera_backend.dart';
 import '../../data/camera_models.dart';
+import '../../data/capture_controller.dart';
 import '../../data/link_client.dart';
 import '../../data/take_store_repository.dart';
 
@@ -79,12 +80,25 @@ final class TakesState {
 
 /// ViewModel for the Saved Takes library and 1-click LAN upload flow.
 final class TakesViewModel extends ChangeNotifier {
-  /// Creates a takes ViewModel backed by [takeStore], [link], and [camera].
+  /// Creates a takes ViewModel backed by [_takeStore], [_link], and a shared
+  /// [capture] controller (or builds one from [camera] in isolated tests).
   TakesViewModel({
     required this._takeStore,
     required this._link,
-    required this._camera,
-  }) {
+    CaptureController? capture,
+    CameraBackend? camera,
+  }) : assert(
+         capture != null || camera != null,
+         'Either capture or camera must be provided.',
+       ),
+       _ownsCapture = capture == null,
+       _capture =
+           capture ??
+           CaptureController(
+             camera: camera!,
+             link: _link,
+             takeStore: _takeStore,
+           ) {
     _state = TakesState(
       takes: _takeStore.listTakes(),
       isLinked: _link.isConnected,
@@ -98,12 +112,12 @@ final class TakesViewModel extends ChangeNotifier {
 
   final TakeStoreRepository _takeStore;
   final LinkClient _link;
-  final CameraBackend _camera;
+  final bool _ownsCapture;
+  final CaptureController _capture;
 
   late TakesState _state;
   StreamSubscription<void>? _storeSub;
   StreamSubscription<LinkEvent>? _linkSub;
-  bool _pausedCamera = false;
   bool _disposed = false;
 
   /// Current immutable screen state.
@@ -264,15 +278,11 @@ final class TakesViewModel extends ChangeNotifier {
   }
 
   Future<void> _pauseCamera() async {
-    if (_pausedCamera) return;
-    _pausedCamera = true;
-    await _camera.setStreamingPaused(true);
+    await _capture.setStreamingPausedQueued(true);
   }
 
   Future<void> _resumeCamera() async {
-    if (!_pausedCamera) return;
-    _pausedCamera = false;
-    await _camera.setStreamingPaused(false);
+    await _capture.setStreamingPausedQueued(false);
   }
 
   void _setState(TakesState next) {
@@ -286,9 +296,11 @@ final class TakesViewModel extends ChangeNotifier {
     _disposed = true;
     unawaited(_storeSub?.cancel());
     unawaited(_linkSub?.cancel());
-    if (_pausedCamera) {
-      _pausedCamera = false;
-      unawaited(_camera.setStreamingPaused(false));
+    if (_ownsCapture) {
+      if (_capture.isStreamingPaused) {
+        unawaited(_capture.setStreamingPausedQueued(false));
+      }
+      _capture.dispose();
     }
     super.dispose();
   }

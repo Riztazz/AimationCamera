@@ -80,6 +80,9 @@ final class TakeLink {
     client.sendTakesList();
   }
 
+  /// Aborts any active `stream=1` upload locally, returning the aborted take ID or null.
+  String? abortLocalUpload() => client.abortLocalUpload();
+
   Result<void> _startStoreTake(String take, {SettingsMessage? settings}) {
     final store = client.takeStore;
     if (store == null) return const Ok<void>(null);

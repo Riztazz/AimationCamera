@@ -39,20 +39,24 @@ final class LiveViewModel extends ChangeNotifier {
     required this._link,
     required this._store,
     TakeStoreRepository? takeStore,
+    CaptureController? capture,
     DateTime Function()? nowUtc,
     this.telemetryInterval = _defaultTelemetryInterval,
   }) : _ownsTakeStore = takeStore == null,
+       _ownsCapture = capture == null,
        _takeStore =
            takeStore ??
            TakeStoreRepository.open(
              takesDir: Directory.systemTemp.createTempSync('aimcam_live_'),
            ) {
-    _capture = CaptureController(
-      camera: _camera,
-      link: _link,
-      takeStore: _takeStore,
-      nowUtc: nowUtc,
-    );
+    _capture =
+        capture ??
+        CaptureController(
+          camera: _camera,
+          link: _link,
+          takeStore: _takeStore,
+          nowUtc: nowUtc,
+        );
   }
 
   /// Coalescing interval for high-rate frame telemetry (default 250 ms = 4 Hz).
@@ -62,6 +66,7 @@ final class LiveViewModel extends ChangeNotifier {
   final LinkClient _link;
   final PairingStore _store;
   final bool _ownsTakeStore;
+  final bool _ownsCapture;
   final TakeStoreRepository _takeStore;
   late final CaptureController _capture;
 
@@ -796,7 +801,9 @@ final class LiveViewModel extends ChangeNotifier {
     _cancelAllTimers();
     _stopLink();
     _stopLowStorage();
-    _capture.dispose();
+    if (_ownsCapture) {
+      _capture.dispose();
+    }
     if (_ownsTakeStore) {
       final dir = _takeStore.rootDir;
       _takeStore.close();

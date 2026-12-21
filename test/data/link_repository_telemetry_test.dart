@@ -7,6 +7,7 @@ import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/camera_backend.dart';
 import 'package:aimation_camera/data/camera_models.dart';
 import 'package:aimation_camera/data/link_repository.dart';
+import 'package:aimation_camera/data/take_store_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phone_link/phone_link.dart' as pl;
 import 'package:phone_link/phone_link.dart' show Ok;
@@ -26,6 +27,7 @@ final class _LoopbackPc {
       StreamController<WebSocket>.broadcast();
   final Completer<WebSocket> _controlReady = Completer<WebSocket>();
   final List<WebSocket> _sockets = <WebSocket>[];
+  final List<pl.FrameHeader> mediaHeaders = <pl.FrameHeader>[];
 
   Stream<pl.ControlMessage> get incoming => _incoming.stream;
   Stream<WebSocket> get controlSockets => _controlSockets.stream;
@@ -98,7 +100,13 @@ final class _LoopbackPc {
           }
         });
       } else {
-        ws.listen((_) {});
+        ws.listen((raw) {
+          if (raw is! List<int>) return;
+          final bytes = raw is Uint8List ? raw : Uint8List.fromList(raw);
+          if (pl.FrameHeader.decode(bytes) case Ok(:final value)) {
+            mediaHeaders.add(value);
+          }
+        });
       }
     }
   }
@@ -626,5 +634,189 @@ void main() {
       reason: 'reconnect transmits the latest hello opt-outs',
     );
     expect(reconnectedHello.imu.gyroHz, 0);
+  });
+
+  test('sendUploadAbort cancels local UploadEngine, notifies PC with valid error, and resumes live preview frames', () async {
+    final pc = await _LoopbackPc.start(certDir);
+    addTearDown(pc.close);
+    final storeDir = Directory.systemTemp.createTempSync('aimcam_abort_up_');
+    addTearDown(() {
+      if (storeDir.existsSync()) storeDir.deleteSync(recursive: true);
+    });
+    final takeStore = TakeStoreRepository.open(takesDir: storeDir);
+    addTearDown(takeStore.close);
+
+    final camera = FakeCameraBackend();
+    addTearDown(camera.dispose);
+    final scan = (await camera.scan() as Ok<CapabilityReport>).value;
+    final helloMap = scan.toFilteredHello(const PhoneSendPrefs());
+    final helloMsg =
+        (pl.ControlMessage.parse(
+              jsonEncode(helloMap),
+            ) as Ok<pl.ControlMessage>).value
+            as pl.HelloMessage;
+    final settingsMsg = (await camera.configure(
+      CameraConfig(
+        lens: 'back-wide',
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        mbps: 24,
+        keyIntervalS: 1,
+      ),
+    ) as Ok<pl.SettingsMessage>).value;
+
+    // Seed a multi-packet take that stalls on a small upload window so
+    // UploadEngine stays active until sendUploadAbort cancels it.
+    takeStore.store.startTake(
+      'take-abort-local',
+      hello: helloMsg,
+      settings: settingsMsg,
+      lens: 'back-wide',
+      facing: 'back',
+      sensorOrientationDeg: 90,
+      widthPx: 1920,
+      heightPx: 1080,
+      fps: 60,
+      isLive: false,
+    );
+    for (var i = 1; i <= 4; i++) {
+      takeStore.store.record(
+        pl.FrameHeader(
+          kind: i == 1 ? pl.FrameKind.key : pl.FrameKind.delta,
+          flags: pl.FrameFlag.recorded,
+          seq: i,
+          frameIndex: i - 1,
+          captureTimeNs: i * 16666667,
+          exposureNs: 4000000,
+          iso: 320.0,
+          lensPosition: 0.5,
+          fx: 1400.0,
+          fy: 1400.0,
+          cx: 960.0,
+          cy: 540.0,
+          zoom: 1.0,
+          widthPx: 1920,
+          heightPx: 1080,
+          gravity: (0.0, -1.0, 0.0),
+          rotationRateRadPerS: (0.0, 0.0, 0.0),
+          payloadBytes: 1024,
+        ),
+        Uint8List(1024),
+      );
+    }
+    takeStore.store.ack(4, take: 'take-abort-local');
+    takeStore.store.finishTake('take-abort-local', complete: true);
+
+    final received = <pl.ControlMessage>[];
+    final uploadStarted = Completer<void>();
+    final uploadEnded = Completer<LinkUploadEnded>();
+    final abortErrCompleter = Completer<pl.ErrorMessage>();
+    final pcSub = pc.incoming.listen((msg) {
+      received.add(msg);
+      if (msg is pl.ErrorMessage &&
+          msg.id == 'phone.upload.aborted' &&
+          !abortErrCompleter.isCompleted) {
+        abortErrCompleter.complete(msg);
+      }
+    });
+    addTearDown(pcSub.cancel);
+
+    final repo = LinkRepository(takeStore: takeStore, wsPort: pc.server.port);
+    addTearDown(repo.dispose);
+    final evSub = repo.events.listen((ev) {
+      if (ev is LinkUploadStarted && !uploadStarted.isCompleted) {
+        uploadStarted.complete();
+      }
+      if (ev is LinkUploadEnded && !uploadEnded.isCompleted) {
+        uploadEnded.complete(ev);
+      }
+    });
+    addTearDown(evSub.cancel);
+
+    final pairing =
+        (PairingRecord.parseQrUrl(pc.qrUrl) as Ok<PairingRecord>).value;
+    expect(await repo.connect(pairing, helloMap), isA<Ok<void>>());
+    final ctrl = await pc.controlSocket.timeout(const Duration(seconds: 3));
+    ctrl.add(
+      jsonEncode(<String, Object?>{
+        'type': 'welcome',
+        'protocol': pl.linkProtocol,
+        'shared': 'a1b2c3d',
+        'session': '0123456789abcdef0123456789abcdef',
+        'ackSeq': 0,
+        'take': null,
+        'savedTakes': <String>[],
+      }),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    // Small window (500 bytes) stalls pump after packet 1 until acked or aborted.
+    ctrl.add(
+      const pl.UploadStartMessage(
+        cmdId: 3,
+        take: 'take-abort-local',
+        ackSeq: 0,
+        windowBytes: 500,
+      ).toJsonString(),
+    );
+    await uploadStarted.future.timeout(const Duration(seconds: 3));
+    expect(repo.isUploading, isTrue);
+
+    await repo.sendUploadAbort('take-abort-local');
+    final ended = await uploadEnded.future.timeout(const Duration(seconds: 3));
+    expect(ended.aborted, isTrue);
+    expect(
+      repo.isUploading,
+      isFalse,
+      reason: 'local abort immediately clears UploadEngine isUploading state',
+    );
+    final abortErr = await abortErrCompleter.future.timeout(
+      const Duration(seconds: 3),
+    );
+    expect(abortErr.replyTo, isNull);
+    expect(
+      received.whereType<pl.UploadAbortMessage>(),
+      isEmpty,
+      reason: 'phone does not transmit invalid cmdId: 0 uploadAbort',
+    );
+
+    // Resumed unrecorded preview frames flow over /media (stream=0) immediately.
+    await repo.sendFrame(
+      EncodedFrame(
+        stream: 0,
+        kind: 1,
+        flags: 0x36,
+        frameIndex: 77,
+        captureTimeNs: 900000000,
+        exposureNs: 4000000,
+        iso: 320,
+        lensPosition: 0.5,
+        fx: 1400,
+        fy: 1400,
+        cx: 960,
+        cy: 540,
+        zoom: 1.0,
+        width: 1920,
+        height: 1080,
+        gravityX: 0,
+        gravityY: -1,
+        gravityZ: 0,
+        rotationRateX: 0,
+        rotationRateY: 0,
+        rotationRateZ: 0,
+        bytes: Uint8List.fromList(const <int>[0, 0, 0, 1, 0x65]),
+      ),
+    );
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while (!pc.mediaHeaders.any((h) => h.stream == 0 && h.frameIndex == 77) &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+    }
+    expect(
+      pc.mediaHeaders.any((h) => h.stream == 0 && h.frameIndex == 77),
+      isTrue,
+      reason: 'resumed live preview frame reaches PC after local upload abort',
+    );
   });
 }

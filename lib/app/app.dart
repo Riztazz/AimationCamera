@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/camera_backend.dart';
+import '../data/capture_controller.dart';
 import '../data/link_client.dart';
 import '../data/link_repository.dart';
 import '../data/pairing_store.dart';
@@ -66,6 +67,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
   late final CameraBackend _camera;
   late final TakeStoreRepository _takeStore;
   late final LinkClient _link;
+  late final CaptureController _capture;
   late final PairingStore _store;
   late final bool _ownsCamera;
   late final bool _ownsTakeStore;
@@ -105,6 +107,11 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
                 readDeviceStatus: _camera.deviceStatus,
                 readHostTimeNs: _camera.hostTimeNs,
               ));
+    _capture = CaptureController(
+      camera: _camera,
+      link: _link,
+      takeStore: _takeStore,
+    );
     _store = widget.pairingStore ?? SharedPrefsPairingStore();
     final probeGateway =
         widget.probeGateway ??
@@ -123,11 +130,12 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
       link: _link,
       store: _store,
       takeStore: _takeStore,
+      capture: _capture,
     );
     _takesVm = TakesViewModel(
       takeStore: _takeStore,
       link: _link,
-      camera: _camera,
+      capture: _capture,
     );
     _settingsVm = SettingsViewModel(
       camera: _camera,
@@ -156,6 +164,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
     _takesVm.dispose();
     _settingsVm.dispose();
     _probeVm.dispose();
+    _capture.dispose();
     if (_ownsLink) {
       switch (_link) {
         case final LinkRepository repo:

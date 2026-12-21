@@ -391,11 +391,19 @@ final class LinkRepository implements LinkClient {
 
   @override
   Future<Result<void>> sendUploadAbort(String take) async {
-    final res = _sendControl(pl.UploadAbortMessage(cmdId: 0, take: take));
-    if (_uploadingTake == take) {
+    _uploadAborted = true;
+    final abortedTake = _client?.abortLocalUpload();
+    if (abortedTake == null && _uploadingTake == take) {
       _finishActiveUpload(aborted: true);
     }
-    return res;
+    return _sendControl(
+      pl.ErrorMessage(
+        replyTo: null,
+        id: 'phone.upload.aborted',
+        message: 'Upload of $take cancelled on phone.',
+        fix: 'Restart upload from AImation or Saved Takes.',
+      ),
+    );
   }
 
   @override

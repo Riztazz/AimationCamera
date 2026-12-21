@@ -298,6 +298,16 @@ final class PhoneLinkClient {
   Result<void> requestUpload(String take) =>
       sendControl(UploadRequestMessage(take: take));
 
+  /// Aborts any active `stream=1` upload locally, stopping the upload pump and
+  /// resuming live preview frames immediately. Returns the aborted take ID, or null.
+  String? abortLocalUpload() {
+    final engine = _uploadEngine;
+    if (engine == null || !engine.isUploading) return null;
+    final take = engine.activeTake;
+    engine.cancel();
+    return take;
+  }
+
   /// Sends one binary media message on `/media`.
   ///
   /// Recorded frames persist into [TakeStore]; unrecorded preview frames use
