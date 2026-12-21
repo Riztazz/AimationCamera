@@ -32,11 +32,7 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     aimTexture.register(with: registry)
   }
 
-  /// The scan opens one capture session per back lens to learn whether it
-  /// delivers intrinsics. It runs once, at the app's start, before any stream,
-  /// and later calls answer its kept report, so a scan never takes the camera
-  /// from a live stream. A scan before the camera permission probes nothing,
-  /// so it is not kept.
+  /// Scans physical lenses once after camera permission is granted and caches the report.
   func scan() async throws -> String {
     let (systemVersion, model, name) = await MainActor.run {
       (UIDevice.current.systemVersion, UIDevice.current.model, UIDevice.current.name)
@@ -53,6 +49,14 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
           self.scanReport = report
         }
         cont.resume(returning: report)
+      }
+    }
+  }
+
+  func listLenses() async throws -> [LensInfo] {
+    await withCheckedContinuation { cont in
+      scanQueue.async {
+        cont.resume(returning: CapabilityScan.listLenses())
       }
     }
   }
@@ -82,7 +86,11 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   }
 
   func start() async throws {
-    let sink = FrameSink(send: frameStream.send, fail: frameStream.fail)
+    let sink = FrameSink(
+      send: frameStream.send,
+      sendKeyPair: frameStream.sendKeyPair,
+      fail: frameStream.fail
+    )
     try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
       queue.async {
         cont.resume(with: Result { try self.capture.start(sink: sink) })
@@ -101,6 +109,43 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
         cont.resume()
       }
     }
+  }
+
+  func startRecording(autoLock: Bool) async throws {
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+      queue.async {
+        self.capture.startRecording(autoLock: autoLock)
+        cont.resume()
+      }
+    }
+  }
+
+  func stopRecording() async throws {
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+      queue.async {
+        self.capture.stopRecording()
+        cont.resume()
+      }
+    }
+  }
+
+  func setStreamingPaused(paused: Bool) async throws {
+    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+      queue.async {
+        cont.resume(with: Result { try self.capture.setStreamingPaused(paused) })
+      }
+    }
+  }
+
+  func setCalibrationGyro(enabled: Bool) async throws {
+    sensors.setCalibrationGyro(enabled: enabled)
+  }
+
+  func excludeFromBackup(path: String) async throws {
+    var url = URL(fileURLWithPath: path)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try url.setResourceValues(values)
   }
 
   /// The encoder takes the request under its own lock, so it is safe from Pigeon's thread.
@@ -127,8 +172,7 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
         ? min(Int64(100), max(Int64(0), Int64((Double(level) * 100.0).rounded())))
         : nil
       let state = device.batteryState
-      let isCharging = state == .charging || state == .full
-      return (percent, isCharging)
+      return (percent, state == .charging || state == .full)
     }
     let thermal: String
     switch ProcessInfo.processInfo.thermalState {
@@ -142,12 +186,11 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     let freeBytes =
       (try? docsUrl?.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
       .volumeAvailableCapacityForImportantUsage ?? 0
-    let freeStorageMb = max(Int64(0), freeBytes / (1024 * 1024))
     return DeviceStatus(
       batteryPercent: batteryPercent,
       charging: charging,
       thermalState: thermal,
-      freeStorageMb: freeStorageMb
+      freeStorageMb: max(Int64(0), freeBytes / (1024 * 1024))
     )
   }
 
@@ -170,30 +213,8 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     }
     let iso = String(text[dateStart.upperBound..<dateEnd.lowerBound])
       .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let expiry = ISO8601DateFormatter().date(from: iso) else {
-      return nil
-    }
-    let seconds = expiry.timeIntervalSince(now)
-    return max(Int64(0), Int64(floor(seconds / 86400.0)))
-  }
-
-  func listLenses() async throws -> [LensInfo] {
-    []
-  }
-
-  func startRecording(autoLock: Bool) async throws {}
-
-  func stopRecording() async throws {}
-
-  func setStreamingPaused(paused: Bool) async throws {}
-
-  func setCalibrationGyro(enabled: Bool) async throws {}
-
-  func excludeFromBackup(path: String) async throws {
-    var url = URL(fileURLWithPath: path)
-    var values = URLResourceValues()
-    values.isExcludedFromBackup = true
-    try url.setResourceValues(values)
+    guard let expiry = ISO8601DateFormatter().date(from: iso) else { return nil }
+    return max(Int64(0), Int64(floor(expiry.timeIntervalSince(now) / 86400.0)))
   }
 
   func frames() -> AsyncThrowingStream<EncodedFrame, Error> {
@@ -201,9 +222,7 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   }
 
   func calibrationGyro() -> AsyncThrowingStream<CalibrationGyroBatch, Error> {
-    AsyncThrowingStream { continuation in
-      continuation.finish()
-    }
+    sensors.openCalibrationStream()
   }
 
   func logs() -> AsyncThrowingStream<String, Error> {
@@ -211,8 +230,6 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   }
 
   private static func encodeJson(_ object: [String: Any]) -> String {
-    // JSONSerialization raises an exception on NaN or infinity, so the
-    // object is checked first. Dart refuses the empty object with its shape.
     guard JSONSerialization.isValidJSONObject(object),
       let data = try? JSONSerialization.data(withJSONObject: object, options: []),
       let text = String(data: data, encoding: .utf8)

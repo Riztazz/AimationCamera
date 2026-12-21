@@ -9,17 +9,29 @@ import UIKit
 enum CapabilityScan {
   private static let phoneIdKey = "aimation.camera.phoneId"
 
+  static func listLenses() -> [LensInfo] {
+    CaptureFormat.discoveredLenses().map { device in
+      let (label, _) = lensLabelAndFocal(for: device)
+      return LensInfo(
+        id: CaptureFormat.lensId(for: device),
+        label: label,
+        position: CaptureFormat.positionName(for: device),
+        sensorOrientationDeg: CaptureFormat.sensorOrientationDeg(for: device)
+      )
+    }
+  }
+
   static func scan(systemVersion: String, model: String, deviceName: String) -> [String: Any] {
-    let discovery = CaptureFormat.backLensDiscovery()
-    let lenses = discovery.devices.map { buildLensEntry($0) }
+    let discovery = CaptureFormat.lensDiscovery()
+    let lenses = CaptureFormat.discoveredLenses().map { buildLensEntry($0) }
     let notUsed = buildNotUsedYet(discovery: discovery)
     let motion = CMMotionManager()
     let hasImu = motion.isDeviceMotionAvailable
 
     return [
       "type": "hello",
-      "app": "0.1.0",
-      "protocol": 1,
+      "app": "0.2.0",
+      "protocol": 2,
       "shared": "unknown",
       "phoneId": stablePhoneId(),
       "device": [
@@ -35,7 +47,7 @@ enum CapabilityScan {
         [
           "codec": "h264",
           "profile": "high",
-          "max": ["w": 3840, "h": 2160, "fps": 60, "mbps": 120],
+          "max": ["w": 3840, "h": 2160, "fps": 30, "mbps": 120],
         ]
       ],
       "notUsedYet": notUsed,
@@ -47,27 +59,21 @@ enum CapabilityScan {
     ]
   }
 
-  static func lensId(for type: AVCaptureDevice.DeviceType) -> String {
-    switch type {
-    case .builtInWideAngleCamera: return "back-wide"
-    case .builtInTelephotoCamera: return "back-tele"
-    case .builtInUltraWideCamera: return "back-ultrawide"
-    default: return type.rawValue
+  private static func lensLabelAndFocal(for device: AVCaptureDevice) -> (String, Int) {
+    if device.position == .front {
+      return ("Front", 23)
     }
-  }
-
-  private static func lensLabelAndFocal(for type: AVCaptureDevice.DeviceType) -> (String, Int) {
-    switch type {
+    switch device.deviceType {
     case .builtInWideAngleCamera: return ("Wide 1x", 26)
     case .builtInTelephotoCamera: return ("Telephoto 3x", 77)
     case .builtInUltraWideCamera: return ("Ultra Wide 0.5x", 13)
-    default: return (type.rawValue, 26)
+    default: return (device.deviceType.rawValue, 26)
     }
   }
 
   private static func buildLensEntry(_ device: AVCaptureDevice) -> [String: Any] {
-    let id = lensId(for: device.deviceType)
-    let (label, focal) = lensLabelAndFocal(for: device.deviceType)
+    let id = CaptureFormat.lensId(for: device)
+    let (label, focal) = lensLabelAndFocal(for: device)
     let modes = supportedModes(for: device)
     let minExpNs = Int64(CMTimeGetSeconds(device.activeFormat.minExposureDuration) * 1e9)
     let maxExpNs = Int64(CMTimeGetSeconds(device.activeFormat.maxExposureDuration) * 1e9)
@@ -85,7 +91,8 @@ enum CapabilityScan {
     return [
       "id": id,
       "label": label,
-      "position": "back",
+      "position": CaptureFormat.positionName(for: device),
+      "sensorOrientation_deg": Int(CaptureFormat.sensorOrientationDeg(for: device)),
       "focal35_mm": focal,
       "modes": modes,
       "shutter_ns": [max(1, minExpNs), max(1, maxExpNs)],
@@ -105,7 +112,10 @@ enum CapabilityScan {
     var out: [[String: Any]] = []
     for (w, h) in targets {
       let sized = CaptureFormat.formats(of: device, width: w, height: h)
-      let fps = candidateFps.filter { f in sized.contains { CaptureFormat.supports($0, fps: f) } }
+      let fps = candidateFps.filter { f in
+        CaptureFormat.withinCeiling(width: w, height: h, fps: f)
+          && sized.contains { CaptureFormat.supports($0, fps: f) }
+      }
       if !fps.isEmpty {
         out.append(["w": Int(w), "h": Int(h), "fps": fps.map { Int($0) }])
       }
@@ -149,7 +159,7 @@ enum CapabilityScan {
       notUsed["depth"] = ["kind": "lidar", "w": 320, "h": 240, "fps": 30]
     }
     let multiSets = discovery.supportedMultiCamDeviceSets
-      .map { set in set.map { lensId(for: $0.deviceType) }.sorted() }
+      .map { set in set.map { CaptureFormat.lensId(for: $0) }.sorted() }
       .filter { $0.count >= 2 }
     if !multiSets.isEmpty {
       notUsed["multiCamera"] = multiSets
