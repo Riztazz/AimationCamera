@@ -1087,13 +1087,45 @@ void main() {
     });
     addTearDown(progressSub.cancel);
 
-    // Large window: all 3 packets pump immediately to EOF BEFORE any Saved!
+    // Paced window: pump starts on seq 1, holds before EOF while mismatched aborts arrive.
     pc.send(
       const pl.UploadStartMessage(
         cmdId: 100,
         take: 'take-eof-wait',
         ackSeq: 0,
-        windowBytes: 65536,
+        windowBytes: 256,
+      ),
+    );
+    await _waitUntil(
+      () => repo.isUploading && pc.uploadMedia.isNotEmpty,
+      reason: 'upload started and sent initial window packet',
+    );
+
+    // Mismatched PC UploadAbortMessage and mismatched local sendUploadAbort
+    // must NOT set _uploadAborted or abort take-eof-wait!
+    pc.send(const pl.UploadAbortMessage(cmdId: 104, take: 'take-wrong'));
+    final mismatchAck = await pc.waitForControl<pl.CmdAckMessage>(
+      (m) => m.replyTo == 104,
+    );
+    expect(mismatchAck.ok, isFalse);
+    expect(mismatchAck.id, 'phone.upload.mismatch');
+    expect(await repo.sendUploadAbort('take-wrong'), isA<Ok<void>>());
+    expect(repo.isUploading, isTrue);
+
+    // Ack window so pump finishes through endOfTake (EOF) BEFORE PC sends Saved!
+    pc.send(
+      const pl.AckMessage(
+        stream: pl.uploadMediaStream,
+        take: 'take-eof-wait',
+        seq: 1,
+      ),
+    );
+    await _waitUntil(() => pc.uploadMedia.any((h) => h.seq == 2));
+    pc.send(
+      const pl.AckMessage(
+        stream: pl.uploadMediaStream,
+        take: 'take-eof-wait',
+        seq: 2,
       ),
     );
     await _waitUntil(
@@ -1169,5 +1201,65 @@ void main() {
           !camera.streamingPaused,
       reason: 'UploadAbort clears uploading state and resumes streaming',
     );
+
+    // Reconnecting after disconnect resets LinkRepository._takes and keeps a
+    // locally completed take unrecorded on welcome(take: 'take-pc-abort').
+    final linkErrors = <LinkError>[];
+    final errSub = repo.events.listen((e) {
+      if (e is LinkError) linkErrors.add(e);
+    });
+    addTearDown(errSub.cancel);
+    await liveVm.disconnect();
+    expect(await repo.connect(pairing, helloMap), isA<Ok<void>>());
+    await liveVm.start();
+    await _waitUntil(
+      () => pc.controlConnections >= 2,
+      reason: 'second control socket connected',
+    );
+    pc.send(
+      pl.WelcomeMessage(
+        protocol: pl.linkProtocol,
+        shared: hello.shared,
+        session: pc.controlSessions.last!,
+        ackSeq: 12,
+        take: 'take-pc-abort',
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(liveVm.state.isRecording, isFalse);
+    await repo.sendFrame(
+      EncodedFrame(
+        stream: 0,
+        kind: 1,
+        flags: 0,
+        frameIndex: 0,
+        captureTimeNs: 100_000_000,
+        exposureNs: 4_000_000,
+        iso: 200,
+        lensPosition: 0.5,
+        fx: 1400,
+        fy: 1400,
+        cx: 960,
+        cy: 540,
+        zoom: 1.0,
+        width: 1920,
+        height: 1080,
+        gravityX: 0,
+        gravityY: -1,
+        gravityZ: 0,
+        rotationRateX: 0,
+        rotationRateY: 0,
+        rotationRateZ: 0,
+        bytes: Uint8List.fromList(const <int>[0, 0, 0, 1, 0x65]),
+      ),
+    );
+    await _waitUntil(() => pc.liveMedia.isNotEmpty);
+    expect(
+      pc.liveMedia.last.flags & pl.FrameFlag.recorded,
+      0,
+      reason: 'preview frame stays unrecorded after welcome for completed take',
+    );
+    expect(linkErrors, isEmpty);
+    expect(takeStore.manifestFor(pl.TakeStore.defaultTake), isNull);
   });
 }

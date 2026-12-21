@@ -230,6 +230,7 @@ extension _LiveLinkEvents on LiveViewModel {
         activeTake != null &&
         (_takeStore.manifestFor(activeTake)?.complete ?? false);
     final effectiveTake = completedLocally ? null : activeTake;
+    final wasRecording = _recordingTake != null;
     _recordingTake = effectiveTake;
     if (effectiveTake != null) {
       if (_recTimer == null || !_recTimer!.isActive) {
@@ -263,6 +264,14 @@ extension _LiveLinkEvents on LiveViewModel {
       ),
     );
     final session = _session;
+    if (wasRecording && effectiveTake == null) {
+      unawaited(
+        _capture.enqueue(() async {
+          if (!_isLive(session)) return;
+          await _camera.stopRecording();
+        }),
+      );
+    }
     if (resumeConfig != null) {
       unawaited(
         _capture.enqueue(() async {

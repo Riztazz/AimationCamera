@@ -187,6 +187,30 @@ final class TakeLink {
       return;
     }
 
+    if (message is WelcomeMessage) {
+      final take = message.take;
+      final completedLocally =
+          take != null &&
+          (client.takeStore?.manifestFor(take)?.complete ?? false);
+      final forwarded = completedLocally && _takes.endedTake != take
+          ? WelcomeMessage(
+              protocol: message.protocol,
+              shared: message.shared,
+              session: message.session,
+              ackSeq: message.ackSeq,
+              take: null,
+              configure: message.configure,
+              savedTakes: message.savedTakes,
+            )
+          : message;
+      _takes.onMessage(
+        forwarded,
+        sendMedia: client.sendMediaFrame,
+        sendControl: client.sendControl,
+      );
+      return;
+    }
+
     _takes.onMessage(
       message,
       sendMedia: client.sendMediaFrame,

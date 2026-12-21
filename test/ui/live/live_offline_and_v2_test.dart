@@ -545,6 +545,36 @@ void main() {
       expect(link.sentErrors, isEmpty);
       expect(link.sentSettings, hasLength(1));
     });
+
+    test('LinkWelcome with activeTake null after LinkRecord calls camera.stopRecording to release autoLock', () async {
+      final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+      addTearDown(camera.dispose);
+      final link = FakeLinkClient();
+      addTearDown(link.dispose);
+      final vm = LiveViewModel(
+        camera: camera,
+        link: link,
+        store: MemoryPairingStore(),
+      );
+      addTearDown(vm.dispose);
+
+      await vm.start();
+      link.emit(const LinkRecord('take-locked', cmdId: 1, autoLock: true));
+      await _settle();
+      expect(vm.state.isRecording, isTrue);
+      expect(camera.lastAutoLock, isTrue);
+      expect(camera.stopRecordingCalls, 0);
+
+      link.emit(const LinkWelcome(pcName: 'PC'));
+      await _settle();
+      expect(vm.state.isRecording, isFalse);
+      expect(
+        camera.stopRecordingCalls,
+        1,
+        reason:
+            'welcome(activeTake: null) releases iOS autoLock via stopRecording',
+      );
+    });
   });
 
   group('Stop & Save Locally and Disconnect guard (#7950)', () {

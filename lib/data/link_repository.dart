@@ -81,7 +81,7 @@ final class LinkRepository implements LinkClient {
   final StreamController<LinkEvent> _events =
       StreamController<LinkEvent>.broadcast();
   final LinkEventCache _cache = LinkEventCache();
-  final pl.TakeRecorder _takes = pl.TakeRecorder();
+  pl.TakeRecorder _takes = pl.TakeRecorder();
 
   late final StreamSubscription<void> _takesChangeSub;
   late final StreamSubscription<String> _lowStorageSub;
@@ -152,6 +152,7 @@ final class LinkRepository implements LinkClient {
     if (_disposed) return _closedErr;
     final gen = ++_connectGen;
     _cache.clear();
+    _takes = pl.TakeRecorder();
     if (_readHostTimeNs != null) {
       if (await _clock.syncWith(_readHostTimeNs) case Err(
         :final id,
@@ -317,8 +318,8 @@ final class LinkRepository implements LinkClient {
         _pendingUploadAckSeq = ackSeq;
         _uploadAborted = false;
       case pl.UploadAbortMessage(:final take):
-        _uploadAborted = true;
-        if (_uploadingTake == null || _uploadingTake == take) {
+        if (_uploadingTake == take) {
+          _uploadAborted = true;
           _finishActiveUpload(aborted: true);
         }
       case pl.AckMessage(:final stream, :final take, :final seq)
@@ -412,7 +413,12 @@ final class LinkRepository implements LinkClient {
 
   @override
   Future<Result<void>> sendUploadAbort(String take) async {
-    _uploadAborted = true;
+    if (_uploadingTake != null && _uploadingTake != take) {
+      return const Ok<void>(null);
+    }
+    if (_uploadingTake == take) {
+      _uploadAborted = true;
+    }
     final abortedTake = _client?.abortLocalUpload();
     if (abortedTake == null && _uploadingTake == take) {
       _finishActiveUpload(aborted: true);
@@ -468,6 +474,7 @@ final class LinkRepository implements LinkClient {
     _pendingUploadTake = null;
     _uploadingTake = null;
     _uploadAborted = false;
+    _takes = pl.TakeRecorder();
     final client = _client;
     _client = null;
     _cache.clear();

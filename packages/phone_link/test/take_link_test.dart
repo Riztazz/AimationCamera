@@ -670,6 +670,130 @@ void main() {
       completedBytes,
     );
   });
+
+  test('TakeLink does not arm TakeRecorder on welcome(take) when TakeStore already marks take complete, preserves ackSeq, and keeps preview frames unrecorded', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final storeDir = Directory.systemTemp.createTempSync('phone_link_tl6_');
+    addTearDown(() {
+      if (storeDir.existsSync()) storeDir.deleteSync(recursive: true);
+    });
+    final store = TakeStore.open(storeDir);
+    addTearDown(store.close);
+    store.startTake('take-done-local', isLive: false);
+    store.finishTake('take-done-local', complete: true);
+
+    final takes = TakeRecorder();
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final link = (await TakeLink.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      takes: takes,
+      takeStore: store,
+    ) as Ok<TakeLink>).value;
+    addTearDown(link.close);
+
+    final errors = <Err<Object?>>[];
+    final errSub = link.client.errors.listen(errors.add);
+    addTearDown(errSub.cancel);
+
+    final ctrl = await pc.controlSocket;
+    final welcomed = link.client.incoming.firstWhere(
+      (m) => m is WelcomeMessage,
+    );
+    ctrl.add(
+      WelcomeMessage(
+        protocol: linkProtocol,
+        shared: 'a1b2c3d',
+        session: link.client.sessionId,
+        ackSeq: 40,
+        take: 'take-done-local',
+      ).toJsonString(),
+    );
+    await welcomed.timeout(const Duration(seconds: 2));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(takes.take, isNull, reason: 'completed take must not arm recorder');
+    expect(takes.seq, 40, reason: 'welcome ackSeq is still preserved');
+
+    final payload = Uint8List.fromList(<int>[1, 2, 3, 4]);
+    link.sendFrame(
+      testFrameHeader(
+        kind: FrameKind.key,
+        seq: 0,
+        frameIndex: 0,
+        captureTimeNs: 1_000_000,
+        payloadBytes: payload.length,
+        flags: 0,
+      ),
+      payload,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    expect(
+      pc.mediaHeaders.last.flags & FrameFlag.recorded,
+      0,
+      reason: 'preview frame stays unrecorded',
+    );
+    expect(
+      errors,
+      isEmpty,
+      reason: 'no phone.store.completed error on preview frames',
+    );
+    expect(
+      store.manifestFor(TakeStore.defaultTake),
+      isNull,
+      reason: 'no phantom default take directory is created',
+    );
+
+    // In-session stopLocalAndSave still resends StoppedMessage if PC welcomes with that take.
+    ctrl.add(
+      const RecordMessage(cmdId: 7, take: 'take-in-sess').toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    link.sendFrame(
+      testFrameHeader(
+        kind: FrameKind.key,
+        seq: 0,
+        frameIndex: 1,
+        captureTimeNs: 2_000_000,
+        payloadBytes: payload.length,
+        flags: 0,
+      ),
+      payload,
+    );
+    link.stopLocalAndSave();
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    final stoppedBefore = pc.controlMessages
+        .whereType<StoppedMessage>()
+        .where((m) => m.take == 'take-in-sess')
+        .length;
+
+    ctrl.add(
+      WelcomeMessage(
+        protocol: linkProtocol,
+        shared: 'a1b2c3d',
+        session: link.client.sessionId,
+        ackSeq: takes.seq,
+        take: 'take-in-sess',
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    final stoppedAfter = pc.controlMessages
+        .whereType<StoppedMessage>()
+        .where((m) => m.take == 'take-in-sess')
+        .length;
+    expect(
+      stoppedAfter,
+      greaterThan(stoppedBefore),
+      reason: 'in-session ended take still resends StoppedMessage on welcome',
+    );
+    expect(takes.take, isNull);
+  });
 }
 
 final class _FixedClock implements Clock {

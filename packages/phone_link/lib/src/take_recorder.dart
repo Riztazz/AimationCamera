@@ -39,6 +39,9 @@ final class TakeRecorder {
   /// The take recording or waiting for its first frame, or null.
   String? get take => _active ?? _armed;
 
+  /// The take most recently stopped in this session, or null.
+  String? get endedTake => _ended;
+
   /// Most recent sequence number assigned by this recorder.
   int get seq => _seq;
 
