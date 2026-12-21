@@ -38,14 +38,29 @@ final class FakeCameraBackend implements CameraBackend {
   /// Optional failure returned by [configure] in tests.
   Result<pl.SettingsMessage>? configureError;
 
+  /// Optional failure returned by [startRecording] in tests.
+  Result<void>? startRecordingError;
+
+  /// Optional failure returned by [setCalibrationGyro] in tests.
+  Result<void>? calibrationGyroError;
+
   /// Optional gate awaited by [configure] before returning.
   Completer<void>? configureGate;
+
+  /// Optional custom lenses returned by [scan] in tests.
+  List<Object?>? customLenses;
 
   /// Optional refused settings attached to [configure] and [set] replies.
   List<pl.RefusedSetting> refusedSettings = const <pl.RefusedSetting>[];
 
   /// Most recent controls passed to [set], or null if none.
   CameraControls? lastControls;
+
+  /// Whether synthetic torch is currently active.
+  bool torchOn = false;
+
+  /// Count of [stopRecording] calls received.
+  int stopRecordingCalls = 0;
 
   /// Synthetic device telemetry returned by [deviceStatus].
   DeviceStatus status = DeviceStatus(
@@ -82,35 +97,37 @@ final class FakeCameraBackend implements CameraBackend {
       },
       'clock': 'sensor',
       'expires_days': expiresDaysValue,
-      'lenses': <Object?>[
-        <String, Object?>{
-          'id': 'back-wide',
-          'label': 'Wide 1x',
-          'position': 'back',
-          'sensorOrientation_deg': 90,
-          'focal35_mm': 26,
-          'modes': <Object?>[
+      'lenses':
+          customLenses ??
+          <Object?>[
             <String, Object?>{
-              'w': 1920,
-              'h': 1080,
-              'fps': <int>[30, 60, 120],
-            },
-            <String, Object?>{
-              'w': 3840,
-              'h': 2160,
-              'fps': <int>[30, 60],
+              'id': 'back-wide',
+              'label': 'Wide 1x',
+              'position': 'back',
+              'sensorOrientation_deg': 90,
+              'focal35_mm': 26,
+              'modes': <Object?>[
+                <String, Object?>{
+                  'w': 1920,
+                  'h': 1080,
+                  'fps': <int>[30, 60, 120],
+                },
+                <String, Object?>{
+                  'w': 3840,
+                  'h': 2160,
+                  'fps': <int>[30, 60],
+                },
+              ],
+              'shutter_ns': <int>[20000, 333333333],
+              'iso': <int>[32, 3072],
+              'focus': <String>['auto', 'locked', 'position'],
+              'whiteBalance': <String>['auto', 'locked'],
+              'stabilizationOff': true,
+              'intrinsics': 'per-frame',
+              'distortion': false,
+              'torch': true,
             },
           ],
-          'shutter_ns': <int>[20000, 333333333],
-          'iso': <int>[32, 3072],
-          'focus': <String>['auto', 'locked', 'position'],
-          'whiteBalance': <String>['auto', 'locked'],
-          'stabilizationOff': true,
-          'intrinsics': 'per-frame',
-          'distortion': false,
-          'torch': true,
-        },
-      ],
       'encoders': <Object?>[
         <String, Object?>{
           'codec': 'h264',
@@ -182,6 +199,9 @@ final class FakeCameraBackend implements CameraBackend {
   Future<Result<pl.SettingsMessage>> set(CameraControls controls) async {
     calls.add('set');
     lastControls = controls;
+    if (controls.torch != null) {
+      torchOn = controls.torch!;
+    }
     return Ok<pl.SettingsMessage>(_settings());
   }
 
@@ -204,12 +224,14 @@ final class FakeCameraBackend implements CameraBackend {
   Future<Result<void>> startRecording({required bool autoLock}) async {
     calls.add('startRecording');
     lastAutoLock = autoLock;
+    if (startRecordingError case final err?) return err;
     return const Ok<void>(null);
   }
 
   @override
   Future<Result<void>> stopRecording() async {
     calls.add('stopRecording');
+    stopRecordingCalls++;
     return const Ok<void>(null);
   }
 
@@ -223,6 +245,7 @@ final class FakeCameraBackend implements CameraBackend {
   @override
   Future<Result<void>> setCalibrationGyro(bool enabled) async {
     calls.add('setCalibrationGyro');
+    if (calibrationGyroError case final err?) return err;
     calibrationGyroEnabled = enabled;
     return const Ok<void>(null);
   }
@@ -284,6 +307,11 @@ final class FakeCameraBackend implements CameraBackend {
     if (!_logs.isClosed) _logs.add(line);
   }
 
+  /// Emits one synthetic calibration gyro batch in tests.
+  void emitCalibrationGyro(CalibrationGyroBatch batch) {
+    if (!_calibrationGyro.isClosed) _calibrationGyro.add(batch);
+  }
+
   /// Releases the internal timer and stream controller.
   Future<void> dispose() async {
     _timer?.cancel();
@@ -340,7 +368,7 @@ final class FakeCameraBackend implements CameraBackend {
     iso: const pl.IsoControl(mode: pl.IsoMode.auto, now: 320),
     whiteBalance: pl.WhiteBalanceMode.auto,
     stabilization: 'off',
-    torch: false,
+    torch: torchOn,
     refused: refusedSettings,
   );
 }

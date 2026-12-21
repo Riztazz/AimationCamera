@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:aimation_camera/data/camera_backend.dart';
 import 'package:aimation_camera/data/camera_models.dart';
 import 'package:aimation_camera/data/link_repository.dart';
 import 'package:aimation_camera/data/pairing_store.dart';
+import 'package:aimation_camera/data/take_store_repository.dart';
 import 'package:aimation_camera/ui/pair/pair_view.dart';
 import 'package:aimation_camera/ui/pair/pair_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -155,6 +158,66 @@ void main() {
       vm.dispose();
       await camera.dispose();
       await link.dispose();
+    },
+  );
+
+  testWidgets(
+    'PairView shows Record Offline button and live Saved Takes (N) badge count',
+    (WidgetTester tester) async {
+      final dir = Directory.systemTemp.createTempSync('aimcam_pair_takes_');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final takeStore = TakeStoreRepository.open(takesDir: dir);
+      addTearDown(takeStore.close);
+
+      final camera = FakeCameraBackend();
+      addTearDown(camera.dispose);
+      final link = FakeLinkClient();
+      addTearDown(link.dispose);
+      final vm = PairViewModel(
+        camera: camera,
+        link: link,
+        store: MemoryPairingStore(),
+        takeStore: takeStore,
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+
+      var offlineTapped = false;
+      var takesTapped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PairView(
+            viewModel: vm,
+            useQrScanner: false,
+            onPaired: () {},
+            onOpenSettings: () {},
+            onRecordOffline: () => offlineTapped = true,
+            onOpenTakes: () => takesTapped = true,
+          ),
+        ),
+      );
+
+      expect(find.text('Record Offline (No PC)'), findsOneWidget);
+      expect(find.text('Saved Takes (0)'), findsOneWidget);
+
+      takeStore.store.startTake('take-a', isLive: false);
+      takeStore.store.finishTake('take-a', complete: true);
+      await tester.pump();
+      expect(
+        find.text('Saved Takes (1)'),
+        findsOneWidget,
+        reason: 'Saved Takes badge updates live when a take finishes',
+      );
+
+      await tester.tap(find.byKey(const Key('pair.recordOffline')));
+      await tester.pump();
+      expect(offlineTapped, isTrue);
+
+      await tester.tap(find.byKey(const Key('pair.savedTakes')));
+      await tester.pump();
+      expect(takesTapped, isTrue);
     },
   );
 }

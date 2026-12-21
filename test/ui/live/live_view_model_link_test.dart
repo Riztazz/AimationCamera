@@ -118,7 +118,7 @@ void main() {
         store: localStore,
       );
       await localVm.start();
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await Future<void>.delayed(const Duration(milliseconds: 280));
 
       expect(localVm.state.cameraError, (
         title: 'Mode refused',
@@ -303,7 +303,7 @@ void main() {
 
       final countBefore = localVm.state.frameCount;
       localLink.emit(LinkConfigure(_config));
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await Future<void>.delayed(const Duration(milliseconds: 280));
 
       expect(
         localVm.state.cameraError,

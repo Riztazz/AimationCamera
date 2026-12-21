@@ -1,11 +1,14 @@
 import '../../data/camera_api.g.dart';
 import 'live_state.dart';
 
-/// Returns [state] updated with the metrics of [frame] and [droppedFrames].
+/// Returns [state] updated with coalesced frame metrics from [frame],
+/// [frameCount], [droppedFrames], and optional [waitingSeconds].
 LiveState applyFrameStats(
   LiveState state,
   EncodedFrame frame, {
+  required int frameCount,
   required int droppedFrames,
+  double? waitingSeconds,
 }) {
   final shutterDen = frame.exposureNs > 0
       ? (1e9 / frame.exposureNs).round()
@@ -14,12 +17,14 @@ LiveState applyFrameStats(
   return state.copyWith(
     width: frame.width,
     height: frame.height,
-    frameCount: state.frameCount + 1,
+    frameCount: frameCount,
     droppedFrames: droppedFrames,
     frameRateHz: state.fps,
     mbps: (mbps * 10.0).roundToDouble() / 10.0,
     shutterLabel: shutterDen > 0 ? '1/$shutterDen' : 'auto',
     iso: frame.iso.round(),
     exposureLocked: (frame.flags & 0x02) != 0,
+    activeFlags: frame.flags,
+    waitingSeconds: waitingSeconds ?? state.waitingSeconds,
   );
 }

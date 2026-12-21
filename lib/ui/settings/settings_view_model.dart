@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:phone_link/phone_link.dart' show Ok;
 
+import '../../data/camera_api.g.dart';
 import '../../data/camera_backend.dart';
 import '../../data/camera_models.dart';
 import '../../data/link_client.dart';
@@ -105,9 +106,19 @@ final class SettingsViewModel extends ChangeNotifier {
   Future<void> setSendImu(bool value) =>
       _updatePrefs(_state.prefs.copyWith(sendImu: value), true);
 
-  /// Toggles "Torch allowed" and sends updated `hello` if connected.
-  Future<void> setAllowTorch(bool value) =>
-      _updatePrefs(_state.prefs.copyWith(allowTorch: value), true);
+  /// Toggles "Torch allowed", immediately turns off an active hardware torch
+  /// when disabled, and pushes an unsolicited `settings(replyTo: null)` if linked.
+  Future<void> setAllowTorch(bool value) async {
+    await _updatePrefs(_state.prefs.copyWith(allowTorch: value), true);
+    if (_disposed || value) return;
+    final reply = await _camera.set(CameraControls(torch: false));
+    if (_disposed) return;
+    if (_link.isConnected) {
+      if (reply case Ok(value: final settings)) {
+        await _link.sendSettings(settings, replyTo: null);
+      }
+    }
+  }
 
   /// Toggles "Dim screen while recording".
   Future<void> setDimWhileRecording(bool value) =>

@@ -22,12 +22,12 @@ void main() {
     final vm = LiveViewModel(camera: camera, link: link, store: store);
 
     await vm.start();
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await Future<void>.delayed(const Duration(milliseconds: 280));
 
     expect(
       vm.state.frameCount,
       greaterThan(0),
-      reason: 'fake camera emits frames into LiveViewModel',
+      reason: 'fake camera emits frames into LiveViewModel at 4 Hz flush',
     );
     expect(
       link.sentFrames,
@@ -55,13 +55,25 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(
       vm.state.isRecording,
-      isFalse,
-      reason: 'disconnect clears isRecording',
+      isTrue,
+      reason: 'mid-take disconnect keeps recording locally until saved',
+    );
+    expect(
+      vm.state.canStopAndSaveLocally,
+      isTrue,
+      reason: 'mid-take disconnect exposes Stop & Save Locally',
     );
     expect(
       vm.state.disconnectedReason,
       'Socket closed',
       reason: 'disconnect reason is preserved',
+    );
+
+    await vm.stopAndSaveLocally();
+    expect(
+      vm.state.isRecording,
+      isFalse,
+      reason: 'Stop & Save Locally clears isRecording cleanly',
     );
 
     vm.dispose();

@@ -5,42 +5,51 @@ import 'camera_models.dart';
 
 /// Converts one inbound link control message into a [LinkEvent], or null when
 /// the UI does not act on that message type.
-LinkEvent? mapControlMessage(pl.ControlMessage msg, {required String pcName}) =>
-    switch (msg) {
-      pl.WelcomeMessage(:final take) => LinkWelcome(
-        pcName: pcName,
-        activeTake: take,
-      ),
-      pl.ConfigureMessage() => LinkConfigure(
-        CameraConfig(
-          lens: msg.lens,
-          width: msg.widthPx,
-          height: msg.heightPx,
-          fps: msg.fps,
-          mbps: msg.mbps,
-          keyIntervalS: msg.keyIntervalS,
-        ),
-      ),
-      pl.SetMessage() => LinkSet(mapCameraControls(msg)),
-      pl.RecordMessage(:final take) => LinkRecord(take),
-      pl.StopMessage(:final take) => LinkStop(take),
-      pl.CueMessage(:final kind, :final count, :final durationMs) => LinkCue(
-        switch (kind) {
-          pl.CueKind.countdown => CueCountdown(
-            count ?? 3,
-            durationMs: durationMs,
-          ),
-          pl.CueKind.start => CueStart(durationMs: durationMs),
-          pl.CueKind.stop => CueStop(durationMs: durationMs),
-        },
-      ),
-      pl.ErrorMessage(:final id, :final message, :final fix) => LinkError(
-        id: id,
-        message: message,
-        fix: fix,
-      ),
-      _ => null,
-    };
+LinkEvent? mapControlMessage(
+  pl.ControlMessage msg, {
+  required String pcName,
+}) => switch (msg) {
+  pl.WelcomeMessage(:final take, :final configure, :final savedTakes) =>
+    LinkWelcome(
+      pcName: pcName,
+      activeTake: take,
+      configure: configure,
+      savedTakes: savedTakes,
+    ),
+  pl.ConfigureMessage() => LinkConfigure(
+    CameraConfig(
+      lens: msg.lens,
+      width: msg.widthPx,
+      height: msg.heightPx,
+      fps: msg.fps,
+      mbps: msg.mbps,
+      keyIntervalS: msg.keyIntervalS,
+    ),
+    cmdId: msg.cmdId,
+  ),
+  pl.SetMessage() => LinkSet(mapCameraControls(msg), cmdId: msg.cmdId),
+  pl.RecordMessage(:final cmdId, :final take, :final autoLock) => LinkRecord(
+    take,
+    cmdId: cmdId,
+    autoLock: autoLock,
+  ),
+  pl.StopMessage(:final cmdId, :final take) => LinkStop(take, cmdId: cmdId),
+  pl.SavedMessage(:final cmdId, :final take) => LinkSaved(take, cmdId: cmdId),
+  pl.CalibrateMessage(:final cmdId, :final active) => LinkCalibrate(
+    cmdId: cmdId,
+    active: active,
+  ),
+  pl.CueMessage(:final kind, :final count, :final durationMs) => LinkCue(
+    switch (kind) {
+      pl.CueKind.countdown => CueCountdown(count ?? 3, durationMs: durationMs),
+      pl.CueKind.start => CueStart(durationMs: durationMs),
+      pl.CueKind.stop => CueStop(durationMs: durationMs),
+    },
+  ),
+  pl.ErrorMessage(:final replyTo, :final id, :final message, :final fix) =>
+    LinkError(id: id, message: message, fix: fix, replyTo: replyTo),
+  _ => null,
+};
 
 /// Maps a protocol [pl.SetMessage] into Pigeon's [CameraControls].
 CameraControls mapCameraControls(pl.SetMessage msg) {
@@ -102,6 +111,36 @@ pl.FrameHeader mapFrameHeader(EncodedFrame frame) => pl.FrameHeader(
   payloadBytes: frame.bytes.length,
 );
 
+/// Maps a Pigeon [CalibrationGyroBatch] into protocol [pl.GyroSample]s.
+List<pl.GyroSample> mapGyroSamples(CalibrationGyroBatch batch) => batch.samples
+    .map((s) => pl.GyroSample(tNs: s.timestampNs, x: s.x, y: s.y, z: s.z))
+    .toList(growable: false);
+
+/// Returns a copy of [settings] with [replyTo] set to the requested correlation ID.
+pl.SettingsMessage withSettingsReplyTo(
+  pl.SettingsMessage settings,
+  int? replyTo,
+) {
+  if (settings.replyTo == replyTo) return settings;
+  return pl.SettingsMessage(
+    replyTo: replyTo,
+    lens: settings.lens,
+    widthPx: settings.widthPx,
+    heightPx: settings.heightPx,
+    fps: settings.fps,
+    mbps: settings.mbps,
+    keyIntervalS: settings.keyIntervalS,
+    zoom: settings.zoom,
+    focus: settings.focus,
+    shutter: settings.shutter,
+    iso: settings.iso,
+    whiteBalance: settings.whiteBalance,
+    stabilization: settings.stabilization,
+    torch: settings.torch,
+    refused: settings.refused,
+  );
+}
+
 /// Retains the latest session-opening link events so a screen that subscribes
 /// after connect still receives them.
 final class LinkEventCache {
@@ -109,6 +148,8 @@ final class LinkEventCache {
   LinkConfigure? _lastConfigure;
   LinkSet? _lastSet;
   LinkRecord? _lastRecord;
+  LinkCalibrate? _lastCalibrate;
+  LinkUploadStarted? _activeUpload;
   LinkError? _lastError;
   LinkDisconnected? _lastDisconnected;
   LinkStatus? _lastStatus;
@@ -126,6 +167,12 @@ final class LinkEventCache {
   /// Pending record received before Live subscribed, cleared on stop or welcome.
   LinkRecord? get lastRecord => _lastRecord;
 
+  /// Latest calibration command received before Live subscribed.
+  LinkCalibrate? get lastCalibrate => _lastCalibrate;
+
+  /// Active upload metadata if an upload is in progress, or null.
+  LinkUploadStarted? get activeUpload => _activeUpload;
+
   /// Latest error refusal received since the connection opened.
   LinkError? get lastError => _lastError;
 
@@ -141,6 +188,7 @@ final class LinkEventCache {
       case LinkWelcome():
         _lastWelcome = event;
         _lastRecord = null;
+        _lastCalibrate = null;
       case LinkConfigure():
         _lastConfigure = event;
       case LinkSet():
@@ -149,12 +197,22 @@ final class LinkEventCache {
         _lastRecord = event;
       case LinkStop():
         _lastRecord = null;
+      case LinkCalibrate():
+        _lastCalibrate = event;
+      case LinkUploadStarted():
+        _activeUpload = event;
+      case LinkUploadEnded():
+        _activeUpload = null;
       case LinkError():
         _lastError = event;
       case LinkDisconnected():
         _lastDisconnected = event;
+        _activeUpload = null;
+        _lastCalibrate = null;
       case LinkStatus():
         _lastStatus = event;
+      case LinkSaved():
+      case LinkUploadProgress():
       case LinkCue():
         break;
     }
@@ -166,6 +224,8 @@ final class LinkEventCache {
     _lastConfigure = null;
     _lastSet = null;
     _lastRecord = null;
+    _lastCalibrate = null;
+    _activeUpload = null;
     _lastError = null;
     _lastDisconnected = null;
     _lastStatus = null;

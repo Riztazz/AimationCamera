@@ -170,8 +170,9 @@ void main() {
 
     expect(camera.calls, <String>[
       'configure',
+      'startRecording',
       'keyFrame',
-    ], reason: 'keyFrame runs after configure completes');
+    ], reason: 'startRecording and keyFrame run after configure completes');
     expect(link.begunTakes, <String>[
       'take-mode',
     ], reason: 'take begins once configure completes');
@@ -286,6 +287,7 @@ void main() {
     expect(camera.calls, <String>[
       'configure',
       'start',
+      'startRecording',
       'keyFrame',
     ], reason: 'cached record waits behind cached configure and start');
     expect(link.begunTakes, <String>[

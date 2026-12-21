@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +9,7 @@ import '../data/link_client.dart';
 import '../data/link_repository.dart';
 import '../data/pairing_store.dart';
 import '../data/probe_repository.dart';
+import '../data/take_store_repository.dart';
 import '../ui/live/live_view.dart';
 import '../ui/live/live_view_model.dart';
 import '../ui/pair/pair_view.dart';
@@ -17,6 +18,8 @@ import '../ui/probe/probe_view.dart';
 import '../ui/probe/probe_view_model.dart';
 import '../ui/settings/settings_view.dart';
 import '../ui/settings/settings_view_model.dart';
+import '../ui/takes/takes_view.dart';
+import '../ui/takes/takes_view_model.dart';
 
 /// Root widget and composition root for AImation Camera.
 final class AimationCameraApp extends StatefulWidget {
@@ -28,6 +31,8 @@ final class AimationCameraApp extends StatefulWidget {
     this.createLink,
     this.pairingStore,
     this.probeGateway,
+    this.takesDir,
+    this.takeStore,
   });
 
   /// Optional camera backend override.
@@ -46,6 +51,12 @@ final class AimationCameraApp extends StatefulWidget {
   /// Optional probe gateway override.
   final ProbeGateway? probeGateway;
 
+  /// Optional root directory override for the persistent `TakeStore`.
+  final Directory? takesDir;
+
+  /// Optional pre-opened [TakeStoreRepository] override (owned by the caller).
+  final TakeStoreRepository? takeStore;
+
   @override
   State<AimationCameraApp> createState() => _AimationCameraAppState();
 }
@@ -53,12 +64,15 @@ final class AimationCameraApp extends StatefulWidget {
 final class _AimationCameraAppState extends State<AimationCameraApp> {
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
   late final CameraBackend _camera;
+  late final TakeStoreRepository _takeStore;
   late final LinkClient _link;
   late final PairingStore _store;
   late final bool _ownsCamera;
+  late final bool _ownsTakeStore;
   late final bool _ownsLink;
   late final PairViewModel _pairVm;
   late final LiveViewModel _liveVm;
+  late final TakesViewModel _takesVm;
   late final SettingsViewModel _settingsVm;
   late final ProbeViewModel _probeVm;
 
@@ -76,6 +90,10 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
     _camera =
         widget.cameraBackend ??
         (isMobile ? PigeonCameraBackend() : FakeCameraBackend());
+    _ownsTakeStore = widget.takeStore == null;
+    _takeStore =
+        widget.takeStore ?? TakeStoreRepository.open(takesDir: widget.takesDir);
+    unawaited(_takeStore.excludeFromBackup(_camera));
     _ownsLink = widget.linkClient == null;
     _link =
         widget.linkClient ??
@@ -83,6 +101,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
         (screen == 'live'
             ? FakeLinkClient()
             : LinkRepository(
+                takeStore: _takeStore,
                 readDeviceStatus: _camera.deviceStatus,
                 readHostTimeNs: _camera.hostTimeNs,
               ));
@@ -93,8 +112,23 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
             ? PigeonProbeGateway()
             : FakeProbeGateway());
 
-    _pairVm = PairViewModel(camera: _camera, link: _link, store: _store);
-    _liveVm = LiveViewModel(camera: _camera, link: _link, store: _store);
+    _pairVm = PairViewModel(
+      camera: _camera,
+      link: _link,
+      store: _store,
+      takeStore: _takeStore,
+    );
+    _liveVm = LiveViewModel(
+      camera: _camera,
+      link: _link,
+      store: _store,
+      takeStore: _takeStore,
+    );
+    _takesVm = TakesViewModel(
+      takeStore: _takeStore,
+      link: _link,
+      camera: _camera,
+    );
     _settingsVm = SettingsViewModel(
       camera: _camera,
       link: _link,
@@ -106,6 +140,10 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
     unawaited(_pairVm.init());
     if (screen == 'live') {
       WidgetsBinding.instance.addPostFrameCallback((_) => _openLive());
+    } else if (screen == 'offline') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openLiveOffline());
+    } else if (screen == 'takes') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openTakes());
     } else if (screen == 'settings') {
       WidgetsBinding.instance.addPostFrameCallback((_) => _openSettings());
     }
@@ -115,6 +153,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
   void dispose() {
     _pairVm.dispose();
     _liveVm.dispose();
+    _takesVm.dispose();
     _settingsVm.dispose();
     _probeVm.dispose();
     if (_ownsLink) {
@@ -124,6 +163,9 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
         case final FakeLinkClient fake:
           unawaited(fake.dispose());
       }
+    }
+    if (_ownsTakeStore) {
+      _takeStore.close();
     }
     if (_ownsCamera) {
       if (_camera case final FakeCameraBackend fake) {
@@ -142,6 +184,8 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
       home: PairView(
         viewModel: _pairVm,
         onPaired: _openLive,
+        onRecordOffline: _openLiveOffline,
+        onOpenTakes: _openTakes,
         onOpenSettings: _openSettings,
       ),
     );
@@ -155,6 +199,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
           builder: (_) => LiveView(
             viewModel: _liveVm,
             onOpenSettings: _openSettings,
+            onOpenTakes: _openTakes,
             onDisconnected: () {
               _pairVm.resetPaired();
               _navKey.currentState?.pop();
@@ -162,6 +207,38 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
           ),
         ),
       ),
+    );
+  }
+
+  void _openLiveOffline() {
+    unawaited(_liveVm.startOffline());
+    unawaited(
+      _navKey.currentState?.push(
+        MaterialPageRoute<void>(
+          builder: (_) => LiveView(
+            viewModel: _liveVm,
+            onOpenSettings: _openSettings,
+            onOpenTakes: _openTakes,
+            onDisconnected: () {
+              _pairVm.refreshTakeCount();
+              _navKey.currentState?.pop();
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openTakes() {
+    _takesVm.refresh();
+    unawaited(
+      _navKey.currentState
+          ?.push(
+            MaterialPageRoute<void>(
+              builder: (_) => TakesView(viewModel: _takesVm),
+            ),
+          )
+          .then((_) => _pairVm.refreshTakeCount()),
     );
   }
 

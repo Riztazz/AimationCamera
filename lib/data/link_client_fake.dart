@@ -17,6 +17,7 @@ final class FakeLinkClient implements LinkClient {
       StreamController<LinkEvent>.broadcast();
   final LinkEventCache _cache = LinkEventCache();
   bool _connected = false;
+  bool _uploading = false;
   String _pcName = 'DESKTOP';
 
   /// Last `hello` payload sent by the UI.
@@ -31,9 +32,30 @@ final class FakeLinkClient implements LinkClient {
   /// Each `settings` reply passed to [sendSettings], oldest first.
   final List<pl.SettingsMessage> sentSettings = <pl.SettingsMessage>[];
 
+  /// Each `cmdAck` passed to [sendCmdAck], oldest first.
+  final List<pl.CmdAckMessage> sentCmdAcks = <pl.CmdAckMessage>[];
+
+  /// Each `stopped` passed to [sendStopped], oldest first.
+  final List<pl.StoppedMessage> sentStopped = <pl.StoppedMessage>[];
+
   /// Each `error` passed to [sendError], oldest first.
-  final List<({String id, String message, String fix})> sentErrors =
-      <({String id, String message, String fix})>[];
+  final List<({int? replyTo, String id, String message, String fix})>
+  sentErrors = <({int? replyTo, String id, String message, String fix})>[];
+
+  /// Each calibration gyro batch passed to [sendGyro], oldest first.
+  final List<List<pl.GyroSample>> sentGyros = <List<pl.GyroSample>>[];
+
+  /// Number of [sendTakesList] calls.
+  int sentTakesListCount = 0;
+
+  /// Each take requested via [sendUploadRequest], oldest first.
+  final List<String> sentUploadRequests = <String>[];
+
+  /// Each take aborted via [sendUploadAbort], oldest first.
+  final List<String> sentUploadAborts = <String>[];
+
+  /// Number of [stopLocalAndSave] calls.
+  int stopLocalAndSaveCalls = 0;
 
   /// Each app log line written via [logInfo] or [logWarn], oldest first.
   final List<({pl.LogLevel level, String line})> logs =
@@ -41,6 +63,9 @@ final class FakeLinkClient implements LinkClient {
 
   /// Each take armed via [beginTake], oldest first.
   final List<String> begunTakes = <String>[];
+
+  /// Optional error returned by [sendUploadRequest] in tests.
+  Result<void>? uploadRequestError;
 
   @override
   Stream<LinkEvent> get events => _events.stream;
@@ -58,6 +83,12 @@ final class FakeLinkClient implements LinkClient {
   LinkRecord? get lastRecord => _cache.lastRecord;
 
   @override
+  LinkCalibrate? get lastCalibrate => _cache.lastCalibrate;
+
+  @override
+  LinkUploadStarted? get activeUpload => _cache.activeUpload;
+
+  @override
   LinkError? get lastError => _cache.lastError;
 
   @override
@@ -70,6 +101,9 @@ final class FakeLinkClient implements LinkClient {
   bool get isConnected => _connected;
 
   @override
+  bool get isUploading => _uploading;
+
+  @override
   String get pcName => _pcName;
 
   @override
@@ -79,6 +113,7 @@ final class FakeLinkClient implements LinkClient {
   ) async {
     _cache.clear();
     _connected = true;
+    _uploading = false;
     _pcName = pairing.pcName;
     lastHello = hello;
     emit(LinkWelcome(pcName: _pcName));
@@ -99,19 +134,88 @@ final class FakeLinkClient implements LinkClient {
   }
 
   @override
-  Future<Result<void>> sendSettings(pl.SettingsMessage settings) async {
-    sentSettings.add(settings);
+  Future<Result<void>> sendSettings(
+    pl.SettingsMessage settings, {
+    int? replyTo,
+  }) async {
+    sentSettings.add(withSettingsReplyTo(settings, replyTo));
+    return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> sendCmdAck({
+    required int? replyTo,
+    required bool ok,
+    String? id,
+    String? message,
+    String? fix,
+  }) async {
+    sentCmdAcks.add(
+      pl.CmdAckMessage(
+        replyTo: replyTo,
+        ok: ok,
+        id: id,
+        message: message,
+        fix: fix,
+      ),
+    );
+    return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> sendStopped({
+    int? replyTo,
+    required String take,
+    required int lastSeq,
+  }) async {
+    sentStopped.add(
+      pl.StoppedMessage(replyTo: replyTo, take: take, lastSeq: lastSeq),
+    );
     return const Ok<void>(null);
   }
 
   @override
   Future<Result<void>> sendError({
+    int? replyTo,
     required String id,
     required String message,
     required String fix,
   }) async {
-    sentErrors.add((id: id, message: message, fix: fix));
+    sentErrors.add((replyTo: replyTo, id: id, message: message, fix: fix));
     return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> sendGyro(List<pl.GyroSample> samples) async {
+    sentGyros.add(samples);
+    return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> sendTakesList() async {
+    sentTakesListCount++;
+    return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> sendUploadRequest(String take) async {
+    if (uploadRequestError case final err?) return err;
+    sentUploadRequests.add(take);
+    return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> sendUploadAbort(String take) async {
+    sentUploadAborts.add(take);
+    if (_uploading) {
+      emit(LinkUploadEnded(take: take, aborted: true));
+    }
+    return const Ok<void>(null);
+  }
+
+  @override
+  void stopLocalAndSave() {
+    stopLocalAndSaveCalls++;
   }
 
   @override
@@ -121,11 +225,13 @@ final class FakeLinkClient implements LinkClient {
   void logWarn(String line) => logs.add((level: pl.LogLevel.warn, line: line));
 
   @override
-  void beginTake(String take) => begunTakes.add(take);
+  void beginTake(String take, {pl.SettingsMessage? settings}) =>
+      begunTakes.add(take);
 
   @override
   Future<Result<void>> disconnect() async {
     _connected = false;
+    _uploading = false;
     _cache.clear();
     emit(const LinkDisconnected('Disconnected by user.'));
     return const Ok<void>(null);
@@ -133,8 +239,16 @@ final class FakeLinkClient implements LinkClient {
 
   /// Injects a synthetic [event] in tests or desktop demos.
   void emit(LinkEvent event) {
-    if (event is LinkDisconnected) {
-      _connected = false;
+    switch (event) {
+      case LinkDisconnected():
+        _connected = false;
+        _uploading = false;
+      case LinkUploadStarted():
+        _uploading = true;
+      case LinkUploadEnded():
+        _uploading = false;
+      case _:
+        break;
     }
     _cache.record(event);
     if (!_events.isClosed) {

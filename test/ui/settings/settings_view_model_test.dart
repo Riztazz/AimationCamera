@@ -66,6 +66,54 @@ void main() {
     },
   );
 
+  test('turning Allow torch OFF turns off active hardware torch and pushes unsolicited settings(replyTo: null)', () async {
+    final camera = FakeCameraBackend();
+    final link = FakeLinkClient();
+    final store = MemoryPairingStore();
+    final vm = SettingsViewModel(camera: camera, link: link, store: store);
+    await vm.init();
+
+    // Turn hardware torch on first and connect link.
+    await camera.set(CameraControls(torch: true));
+    expect(camera.torchOn, isTrue);
+    final pairing = PairingRecord(
+      address: 'https://192.168.1.20:47613/?key=k&fp=${'0' * 64}&v=2',
+      pcName: 'DESKTOP',
+      host: '192.168.1.20',
+      key: 'k',
+      fingerprint: '0' * 64,
+    );
+    await link.connect(pairing, const <String, Object?>{});
+
+    await vm.setAllowTorch(false);
+
+    expect(
+      camera.lastControls?.torch,
+      isFalse,
+      reason: 'disabling Allow torch sends torch=false to camera hardware',
+    );
+    expect(
+      camera.torchOn,
+      isFalse,
+      reason: 'active hardware torch turns off immediately',
+    );
+    expect(
+      link.sentSettings,
+      hasLength(1),
+      reason: 'unsolicited settings message pushed to linked PC',
+    );
+    expect(
+      link.sentSettings.single.replyTo,
+      isNull,
+      reason: 'pushed settings has replyTo: null (unsolicited)',
+    );
+    expect(link.sentSettings.single.torch, isFalse);
+
+    vm.dispose();
+    await camera.dispose();
+    await link.dispose();
+  });
+
   test(
     'SettingsViewModel does not notify listeners when disposed during init',
     () async {

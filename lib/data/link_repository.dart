@@ -11,6 +11,7 @@ import 'host_clock.dart';
 import 'link_client.dart';
 import 'link_control_map.dart';
 import 'link_status_poller.dart';
+import 'take_store_repository.dart';
 
 export 'link_client_fake.dart';
 
@@ -22,25 +23,29 @@ const _closedErr = Err<void>(
 
 /// Real TLS WebSocket link backed by `packages/phone_link`'s [pl.TakeLink].
 ///
-/// The link reconnects after a drop: recorded frames spool to [spoolDir]
-/// while it is down and resend once AImation welcomes the phone back. One
-/// [pl.TakeRecorder] lives as long as the repository, so its seq and its
-/// ended take carry over to every new link.
+/// Shares one persistent [TakeStoreRepository] with offline recording and
+/// `TakesView`. Recorded frames persist in [pl.TakeStore] across drops and
+/// drain once AImation welcomes the phone back.
 final class LinkRepository implements LinkClient {
-  /// Creates a link repository that spools recorded frames in [spoolDir],
-  /// aligns its clock to [readHostTimeNs], polls [readDeviceStatus] every
-  /// [statusInterval], and forwards app log lines through [log].
+  /// Creates a link repository backed by a shared [takeStore] (or an owned
+  /// store opened at [spoolDir] when [takeStore] is omitted).
   LinkRepository({
+    TakeStoreRepository? takeStore,
     Directory? spoolDir,
     Future<Result<DeviceStatus>> Function()? readDeviceStatus,
     this._readHostTimeNs,
     pl.PhoneLog? log,
     Duration statusInterval = pl.statusEvery,
     this._wsPort,
-  }) : spoolDir =
-           spoolDir ??
-           Directory(
-             '${Directory.systemTemp.path}${Platform.pathSeparator}phone_link_spool',
+  }) : _ownsStore = takeStore == null,
+       _takeStore =
+           takeStore ??
+           TakeStoreRepository.open(
+             takesDir:
+                 spoolDir ??
+                 Directory(
+                   '${Directory.systemTemp.path}${Platform.pathSeparator}phone_link_spool',
+                 ),
            ),
        _clock = HostClock(),
        _poller = LinkStatusPoller(
@@ -48,11 +53,22 @@ final class LinkRepository implements LinkClient {
          interval: statusInterval,
        ) {
     _log = log ?? pl.PhoneLog(clock: _clock);
+    _takesChangeSub = _takeStore.changes.listen((_) {
+      unawaited(sendTakesList());
+    });
+    _lowStorageSub = _takeStore.lowStorageStops.listen((_) {
+      stopLocalAndSave();
+    });
   }
 
-  /// Folder of the spool files of unsaved recorded frames.
-  final Directory spoolDir;
+  /// Folder holding persisted take folders.
+  Directory get spoolDir => _takeStore.rootDir;
 
+  /// Shared persistent take store repository.
+  TakeStoreRepository get takeStore => _takeStore;
+
+  final bool _ownsStore;
+  final TakeStoreRepository _takeStore;
   final Future<Result<int>> Function()? _readHostTimeNs;
   final int? _wsPort;
   final HostClock _clock;
@@ -63,6 +79,9 @@ final class LinkRepository implements LinkClient {
   final LinkEventCache _cache = LinkEventCache();
   final pl.TakeRecorder _takes = pl.TakeRecorder();
 
+  late final StreamSubscription<void> _takesChangeSub;
+  late final StreamSubscription<String> _lowStorageSub;
+
   pl.TakeLink? _client;
   StreamSubscription<pl.ControlMessage>? _sub;
   StreamSubscription<pl.LinkConnectionState>? _stateSub;
@@ -71,6 +90,10 @@ final class LinkRepository implements LinkClient {
   pl.SettingsMessage? _lastSettings;
   int? _expiresDays;
   String _pcName = 'DESKTOP';
+  String? _pendingUploadTake;
+  int _pendingUploadAckSeq = 0;
+  String? _uploadingTake;
+  bool _uploadAborted = false;
   bool _wasReconnecting = false;
   bool _disposed = false;
   int _connectGen = 0;
@@ -91,6 +114,12 @@ final class LinkRepository implements LinkClient {
   LinkRecord? get lastRecord => _cache.lastRecord;
 
   @override
+  LinkCalibrate? get lastCalibrate => _cache.lastCalibrate;
+
+  @override
+  LinkUploadStarted? get activeUpload => _cache.activeUpload;
+
+  @override
   LinkError? get lastError => _cache.lastError;
 
   @override
@@ -101,6 +130,10 @@ final class LinkRepository implements LinkClient {
 
   @override
   bool get isConnected => _client != null;
+
+  @override
+  bool get isUploading =>
+      _uploadingTake != null || (_client?.client.isUploading ?? false);
 
   @override
   String get pcName => _pcName;
@@ -138,17 +171,19 @@ final class LinkRepository implements LinkClient {
       return err.retype();
     }
     await _poller.prime(onWarn: _log.warn);
+    _takeStore.updateFreeStorageBytes(_poller.freeStorageBytes);
     if (_disposed || gen != _connectGen) return _closedErr;
     final parsedHello = (helloMsg as Ok<pl.HelloMessage>).value;
     final connResult = await pl.TakeLink.connect(
       target: (targetResult as Ok<pl.LinkTarget>).value,
       hello: parsedHello,
       takes: _takes,
-      storeDir: spoolDir,
+      takeStore: _takeStore.store,
       deferRecord: true,
       clock: _clock,
       readFreeStorageBytes: () => _poller.freeStorageBytes,
       log: _log,
+      onUploadStateChanged: _onUploadStateChanged,
       fallbackUploadSettings: () => _lastSettings,
     );
     switch (connResult) {
@@ -170,6 +205,10 @@ final class LinkRepository implements LinkClient {
     _pcName = name;
     _expiresDays = expiresDays;
     _lastClientError = null;
+    _pendingUploadTake = null;
+    _pendingUploadAckSeq = 0;
+    _uploadingTake = null;
+    _uploadAborted = false;
     _wasReconnecting = false;
     _log.info('link: connected to $_pcName');
     _stateSub = link.client.connectionStates.listen(_onConnectionState);
@@ -183,6 +222,7 @@ final class LinkRepository implements LinkClient {
       onDone: () {
         _poller.stop();
         _client = null;
+        _finishActiveUpload(aborted: true);
         final reason =
             link.refusal?.message ??
             _lastClientError?.message ??
@@ -209,6 +249,33 @@ final class LinkRepository implements LinkClient {
     }
   }
 
+  void _onUploadStateChanged(bool uploading) {
+    if (uploading) {
+      final take = _pendingUploadTake ?? '';
+      _uploadingTake = take;
+      _uploadAborted = false;
+      final manifest = _takeStore.manifestFor(take);
+      _emit(
+        LinkUploadStarted(
+          take: take,
+          ackSeq: _pendingUploadAckSeq,
+          totalSeq: manifest?.lastSeq ?? 0,
+          totalBytes: manifest?.bytes ?? 0,
+        ),
+      );
+      return;
+    }
+    _finishActiveUpload(aborted: _uploadAborted);
+  }
+
+  void _finishActiveUpload({required bool aborted}) {
+    final active = _uploadingTake;
+    if (active == null) return;
+    _uploadingTake = null;
+    _uploadAborted = false;
+    _emit(LinkUploadEnded(take: active, completed: !aborted, aborted: aborted));
+  }
+
   void _onIncomingMessage(pl.ControlMessage msg) {
     switch (msg) {
       case pl.WelcomeMessage(:final take):
@@ -220,9 +287,31 @@ final class LinkRepository implements LinkClient {
             link: link,
             clock: _clock,
             expiresDays: _expiresDays,
-            onStatus: _emit,
+            onStatus: (status) {
+              _takeStore.updateFreeStorageBytes(_poller.freeStorageBytes);
+              _emit(status);
+            },
             onWarn: _log.warn,
           );
+        }
+      case pl.UploadStartMessage(:final take, :final ackSeq):
+        _pendingUploadTake = take;
+        _pendingUploadAckSeq = ackSeq;
+        _uploadAborted = false;
+      case pl.UploadAbortMessage():
+        _uploadAborted = true;
+      case pl.AckMessage(:final stream, :final take, :final seq)
+          when stream == pl.uploadMediaStream:
+        final active = take.isNotEmpty ? take : (_uploadingTake ?? '');
+        if (active.isNotEmpty) {
+          final totalSeq = _takeStore.manifestFor(active)?.lastSeq ?? 0;
+          _emit(
+            LinkUploadProgress(take: active, ackSeq: seq, totalSeq: totalSeq),
+          );
+        }
+      case pl.SavedMessage(:final take):
+        if (_uploadingTake == take) {
+          _finishActiveUpload(aborted: false);
         }
       case pl.ErrorMessage(:final id, :final message):
         _log.warn('link: PC error ($id): $message');
@@ -243,17 +332,76 @@ final class LinkRepository implements LinkClient {
       };
 
   @override
-  Future<Result<void>> sendSettings(pl.SettingsMessage settings) async {
-    _lastSettings = settings;
-    return _sendControl(settings);
+  Future<Result<void>> sendSettings(
+    pl.SettingsMessage settings, {
+    int? replyTo,
+  }) async {
+    final outgoing = withSettingsReplyTo(settings, replyTo);
+    _lastSettings = outgoing;
+    return _sendControl(outgoing);
   }
 
   @override
+  Future<Result<void>> sendCmdAck({
+    required int? replyTo,
+    required bool ok,
+    String? id,
+    String? message,
+    String? fix,
+  }) async => _sendControl(
+    pl.CmdAckMessage(
+      replyTo: replyTo,
+      ok: ok,
+      id: id,
+      message: message,
+      fix: fix,
+    ),
+  );
+
+  @override
+  Future<Result<void>> sendStopped({
+    int? replyTo,
+    required String take,
+    required int lastSeq,
+  }) async => _sendControl(
+    pl.StoppedMessage(replyTo: replyTo, take: take, lastSeq: lastSeq),
+  );
+
+  @override
   Future<Result<void>> sendError({
+    int? replyTo,
     required String id,
     required String message,
     required String fix,
-  }) async => _sendControl(pl.ErrorMessage(id: id, message: message, fix: fix));
+  }) async => _sendControl(
+    pl.ErrorMessage(replyTo: replyTo, id: id, message: message, fix: fix),
+  );
+
+  @override
+  Future<Result<void>> sendGyro(List<pl.GyroSample> samples) async =>
+      _sendControl(pl.GyroMessage(samples: samples));
+
+  @override
+  Future<Result<void>> sendTakesList() async =>
+      _withClient((link) => link.client.sendTakesList());
+
+  @override
+  Future<Result<void>> sendUploadRequest(String take) async =>
+      _withClient((link) => link.client.requestUpload(take));
+
+  @override
+  Future<Result<void>> sendUploadAbort(String take) async {
+    final res = _sendControl(pl.UploadAbortMessage(cmdId: 0, take: take));
+    if (_uploadingTake == take) {
+      _finishActiveUpload(aborted: true);
+    }
+    return res;
+  }
+
+  @override
+  void stopLocalAndSave() {
+    _client?.stopLocalAndSave();
+  }
 
   @override
   void logInfo(String line) => _log.info(line);
@@ -262,7 +410,8 @@ final class LinkRepository implements LinkClient {
   void logWarn(String line) => _log.warn(line);
 
   @override
-  void beginTake(String take) => _client?.beginTake(take);
+  void beginTake(String take, {pl.SettingsMessage? settings}) =>
+      _client?.beginTake(take, settings: settings ?? _lastSettings);
 
   @override
   Future<Result<void>> sendFrame(EncodedFrame frame) async => _withClient((
@@ -287,6 +436,9 @@ final class LinkRepository implements LinkClient {
     _sub = null;
     _lastClientError = null;
     _expiresDays = null;
+    _pendingUploadTake = null;
+    _uploadingTake = null;
+    _uploadAborted = false;
     final client = _client;
     _client = null;
     _cache.clear();
@@ -298,11 +450,16 @@ final class LinkRepository implements LinkClient {
     return const Ok<void>(null);
   }
 
-  /// Closes the event stream and underlying link.
+  /// Closes the event stream, underlying link, and owned take store if any.
   Future<void> dispose() async {
     _disposed = true;
     _connectGen++;
+    unawaited(_takesChangeSub.cancel());
+    unawaited(_lowStorageSub.cancel());
     await disconnect();
+    if (_ownsStore) {
+      _takeStore.close();
+    }
     await _events.close();
   }
 

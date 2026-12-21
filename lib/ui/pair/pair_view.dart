@@ -6,7 +6,8 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'pair_view_model.dart';
 
-/// Pair screen: QR scanner on iOS, URL paste field on Windows, and Reconnect.
+/// Pair screen: QR scanner on iOS, URL paste field on Windows, Reconnect,
+/// standalone offline recording entry, and Saved Takes library button.
 final class PairView extends StatefulWidget {
   /// Creates the pair screen.
   const PairView({
@@ -14,6 +15,8 @@ final class PairView extends StatefulWidget {
     required this.viewModel,
     required this.onPaired,
     required this.onOpenSettings,
+    this.onRecordOffline,
+    this.onOpenTakes,
     this.useQrScanner,
   });
 
@@ -25,6 +28,12 @@ final class PairView extends StatefulWidget {
 
   /// Opens Settings (and hardware probe).
   final VoidCallback onOpenSettings;
+
+  /// Opens Live in standalone offline recording mode (no PC required).
+  final VoidCallback? onRecordOffline;
+
+  /// Opens the Saved Takes library screen.
+  final VoidCallback? onOpenTakes;
 
   /// Optional override for tests; defaults to true on iOS only.
   final bool? useQrScanner;
@@ -132,6 +141,18 @@ final class _PairViewState extends State<PairView> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
+              const SizedBox(height: 20),
+              OutlinedButton(
+                key: const Key('pair.recordOffline'),
+                onPressed: state.isConnecting ? null : widget.onRecordOffline,
+                child: const Text('Record Offline (No PC)'),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton(
+                key: const Key('pair.savedTakes'),
+                onPressed: state.isConnecting ? null : widget.onOpenTakes,
+                child: Text('Saved Takes (${state.savedTakeCount})'),
+              ),
               if (state.expiresDays case final days?
                   when days <= 3) ...<Widget>[
                 const SizedBox(height: 16),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:phone_link/phone_link.dart' show Err, Ok;
 
@@ -5,6 +7,7 @@ import '../../data/camera_backend.dart';
 import '../../data/camera_models.dart';
 import '../../data/link_client.dart';
 import '../../data/pairing_store.dart';
+import '../../data/take_store_repository.dart';
 
 /// Immutable UI state of the Pair screen.
 final class PairState {
@@ -12,6 +15,7 @@ final class PairState {
   const PairState({
     this.savedPairing,
     this.expiresDays,
+    this.savedTakeCount = 0,
     this.isConnecting = false,
     this.isPaired = false,
     this.errorMessage,
@@ -22,6 +26,9 @@ final class PairState {
 
   /// Days until free Apple ID signature expires, or null while unknown.
   final int? expiresDays;
+
+  /// Live count of locally stored takes in `TakeStore`.
+  final int savedTakeCount;
 
   /// Whether a connection attempt is in flight.
   final bool isConnecting;
@@ -36,6 +43,7 @@ final class PairState {
   PairState copyWith({
     PairingRecord? savedPairing,
     int? expiresDays,
+    int? savedTakeCount,
     bool? isConnecting,
     bool? isPaired,
     String? errorMessage,
@@ -43,6 +51,7 @@ final class PairState {
   }) => PairState(
     savedPairing: savedPairing ?? this.savedPairing,
     expiresDays: expiresDays ?? this.expiresDays,
+    savedTakeCount: savedTakeCount ?? this.savedTakeCount,
     isConnecting: isConnecting ?? this.isConnecting,
     isPaired: isPaired ?? this.isPaired,
     errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
@@ -56,19 +65,29 @@ final class PairViewModel extends ChangeNotifier {
     required this._camera,
     required this._link,
     required this._store,
-  });
+    TakeStoreRepository? takeStore,
+  }) : _takeStore = takeStore {
+    if (takeStore != null) {
+      _state = _state.copyWith(savedTakeCount: takeStore.takeCount);
+      _takesSub = takeStore.changes.listen((_) {
+        _setState(_state.copyWith(savedTakeCount: takeStore.takeCount));
+      });
+    }
+  }
 
   final CameraBackend _camera;
   final LinkClient _link;
   final PairingStore _store;
+  final TakeStoreRepository? _takeStore;
 
   PairState _state = const PairState();
+  StreamSubscription<void>? _takesSub;
   bool _disposed = false;
 
   /// Current immutable screen state.
   PairState get state => _state;
 
-  /// Loads saved pairing and scans device capabilities for expiry days.
+  /// Loads saved pairing, take count, and scans device capabilities for expiry days.
   Future<void> init() async {
     final saved = await _store.loadPairing();
     if (_disposed) return;
@@ -78,7 +97,20 @@ final class PairViewModel extends ChangeNotifier {
       Ok(:final value) => value.expiresDays,
       Err() => null,
     };
-    _setState(_state.copyWith(savedPairing: saved, expiresDays: expires));
+    _setState(
+      _state.copyWith(
+        savedPairing: saved,
+        expiresDays: expires,
+        savedTakeCount: _takeStore?.takeCount ?? _state.savedTakeCount,
+      ),
+    );
+  }
+
+  /// Refreshes the live saved takes count from `TakeStore`.
+  void refreshTakeCount() {
+    final takeStore = _takeStore;
+    if (takeStore == null) return;
+    _setState(_state.copyWith(savedTakeCount: takeStore.takeCount));
   }
 
   /// Parses [qrUrl], saves the pairing, scans capabilities, and connects.
@@ -101,7 +133,13 @@ final class PairViewModel extends ChangeNotifier {
 
   /// Resets [PairState.isPaired] after returning from Live.
   void resetPaired() {
-    _setState(_state.copyWith(isPaired: false, clearError: true));
+    _setState(
+      _state.copyWith(
+        isPaired: false,
+        savedTakeCount: _takeStore?.takeCount ?? _state.savedTakeCount,
+        clearError: true,
+      ),
+    );
   }
 
   Future<bool> _connect(PairingRecord record) async {
@@ -161,6 +199,7 @@ final class PairViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_takesSub?.cancel());
     super.dispose();
   }
 }
