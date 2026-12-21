@@ -16,6 +16,7 @@ final class MotionSensors: @unchecked Sendable {
   private static let calibrationIntervalS = 0.01
 
   private let manager = CMMotionManager()
+  private let controlQueue = DispatchQueue(label: "games.reika.aimation.imu.control")
   private let queue: OperationQueue = {
     let q = OperationQueue()
     q.name = "games.reika.aimation.imu"
@@ -32,53 +33,54 @@ final class MotionSensors: @unchecked Sendable {
   private var calibrationGen = 0
 
   func start() {
-    lock.lock()
-    captureActive = true
-    let needStart = !manager.isDeviceMotionActive
-    lock.unlock()
-    if needStart { startMotionUpdates() }
+    controlQueue.sync {
+      lock.lock()
+      captureActive = true
+      lock.unlock()
+      if !manager.isDeviceMotionActive { startMotionUpdates() }
+    }
   }
 
   func stop() {
-    lock.lock()
-    captureActive = false
-    ring.removeAll()
-    let shouldStop = !calibrationActive && manager.isDeviceMotionActive
-    lock.unlock()
-    if shouldStop {
-      manager.stopDeviceMotionUpdates()
+    controlQueue.sync {
+      lock.lock()
+      captureActive = false
+      ring.removeAll()
+      let shouldStop = !calibrationActive
+      lock.unlock()
+      if shouldStop && manager.isDeviceMotionActive {
+        manager.stopDeviceMotionUpdates()
+      }
     }
   }
 
   /// Enables or disables 100 Hz calibration gyro streaming.
   func setCalibrationGyro(enabled: Bool) {
-    var flushBatch: [CalibrationGyroSample] = []
-    var cont: AsyncThrowingStream<CalibrationGyroBatch, Error>.Continuation?
-    var needStart = false
-    var needStop = false
+    controlQueue.sync {
+      var flushBatch: [CalibrationGyroSample] = []
+      var cont: AsyncThrowingStream<CalibrationGyroBatch, Error>.Continuation?
+      var shouldRun = false
 
-    lock.lock()
-    calibrationActive = enabled
-    if enabled {
-      calibrationBatch.removeAll(keepingCapacity: true)
-      needStart = !manager.isDeviceMotionActive
-    } else {
-      if !calibrationBatch.isEmpty {
+      lock.lock()
+      calibrationActive = enabled
+      if enabled {
+        calibrationBatch.removeAll(keepingCapacity: true)
+      } else if !calibrationBatch.isEmpty {
         flushBatch = calibrationBatch
         calibrationBatch.removeAll()
         cont = calibrationCont
       }
-      needStop = !captureActive && manager.isDeviceMotionActive
-    }
-    lock.unlock()
+      shouldRun = captureActive || calibrationActive
+      lock.unlock()
 
-    if !flushBatch.isEmpty {
-      _ = cont?.yield(CalibrationGyroBatch(samples: flushBatch))
-    }
-    if needStart {
-      startMotionUpdates()
-    } else if needStop {
-      manager.stopDeviceMotionUpdates()
+      if !flushBatch.isEmpty {
+        _ = cont?.yield(CalibrationGyroBatch(samples: flushBatch))
+      }
+      if shouldRun && !manager.isDeviceMotionActive {
+        startMotionUpdates()
+      } else if !shouldRun && manager.isDeviceMotionActive {
+        manager.stopDeviceMotionUpdates()
+      }
     }
   }
 

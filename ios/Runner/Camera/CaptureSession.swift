@@ -60,9 +60,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   func configure(config: CameraConfig, completion: @escaping ([String: Any]) -> Void) throws {
     finishPendingSettings()
     guard let picked = CaptureFormat.lens(id: config.lens) else {
-      completion(settings([
-        ControlApply.refusal("lens", config.lens, "This phone has no physical lens '\(config.lens)'.")
-      ]))
+      completion(settings([ControlApply.refusal("lens", config.lens, "This phone has no physical lens '\(config.lens)'.")]))
       return
     }
     let format: AVCaptureDevice.Format
@@ -82,10 +80,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
       input, device: picked, format: format, fps: Int32(clamping: config.fps),
       session: session, videoOutput: videoOutput, lensId: config.lens
     )
-    guard result.attached else {
-      completion(settings(result.refused))
-      return
-    }
+    guard result.attached else { completion(settings(result.refused)); return }
     device = picked
     let mode = CaptureFormat.activeMode(of: picked)
     stream = ActiveStream(
@@ -150,16 +145,21 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   /// Pauses or resumes capture and encoding for exclusive offline upload mode.
   func setStreamingPaused(_ paused: Bool) throws {
     guard paused != streamingPaused else { return }
-    streamingPaused = paused
     if paused {
+      streamingPaused = true
       finishPendingSettings()
       if session.isRunning { session.stopRunning() }
       encoder.stop()
-    } else if sink != nil {
+      return
+    }
+    if sink != nil {
       try encoder.reopenIfClosed()
+      streamingPaused = false
       if !session.isRunning { session.startRunning() }
       if device != nil { _ = lockAndApply(controls.asControls, syncOnRefusal: true) }
       encoder.requestKeyFrame()
+    } else {
+      streamingPaused = false
     }
   }
 
@@ -188,8 +188,16 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     _ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection
   ) {
     guard !streamingPaused, sink != nil else { return }
-    frameIndex += 1
-    cameraDrops += 1
+    frameIndex += 1; cameraDrops += 1
+  }
+
+  private func finishPendingSettings() {
+    guard let waiter = pendingSettings else { return }
+    pendingSettings = nil; waiter.finish()
+  }
+
+  private func settings(_ refused: [[String: Any]]) -> [String: Any] {
+    SettingsReport.build(stream: stream, device: device, state: controls, refused: refused)
   }
 
   private func lockAndApply(_ asked: CameraControls, syncOnRefusal: Bool = false) -> [[String: Any]] {
@@ -223,16 +231,6 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     waiter.timeout = timer
     pendingSettings = waiter
     sampleQueue.asyncAfter(deadline: .now() + 0.3, execute: timer)
-  }
-
-  private func finishPendingSettings() {
-    guard let waiter = pendingSettings else { return }
-    pendingSettings = nil
-    waiter.finish()
-  }
-
-  private func settings(_ refused: [[String: Any]]) -> [String: Any] {
-    SettingsReport.build(stream: stream, device: device, state: controls, refused: refused)
   }
 
   private func resumeAfterInterruption(trigger: String) {
