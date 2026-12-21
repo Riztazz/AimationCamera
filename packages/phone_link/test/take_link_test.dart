@@ -633,6 +633,42 @@ void main() {
     );
     expect(stopReply.ok, isFalse);
     expect(stopReply.id, 'camera.stop.idle');
+
+    // A RecordMessage targeting already-completed take-ok must be refused with
+    // phone.store.completed without arming TakeRecorder or touching its segment!
+    final completedSeg = link.client.takeStore!.filesForTake('take-ok').single;
+    final completedLen = completedSeg.lengthSync();
+    final completedBytes = link.client.takeStore!.manifestFor('take-ok')!.bytes;
+    ctrl.add(const RecordMessage(cmdId: 4, take: 'take-ok').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    link.beginTake('take-ok');
+    link.sendFrame(
+      testFrameHeader(
+        kind: FrameKind.key,
+        seq: 0,
+        frameIndex: 1,
+        captureTimeNs: 2_000_000,
+        payloadBytes: payload.length,
+        flags: 0,
+      ),
+      payload,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    final recReply = pc.controlMessages.whereType<CmdAckMessage>().singleWhere(
+      (m) => m.replyTo == 4,
+    );
+    expect(recReply.ok, isFalse);
+    expect(recReply.id, 'phone.store.completed');
+    expect(
+      completedSeg.lengthSync(),
+      completedLen,
+      reason: 'completed take segment stays byte-for-byte untouched',
+    );
+    expect(
+      link.client.takeStore!.manifestFor('take-ok')!.bytes,
+      completedBytes,
+    );
   });
 }
 

@@ -390,10 +390,40 @@ void main() {
     store.ack(2, take: 'take-pruned');
     expect(store.manifestFor('take-pruned')!.prunedThroughSeq, 2);
     store.finishTake('take-pruned', complete: true);
+    final bytesAfterFinish = store.manifestFor('take-pruned')!.bytes;
+    final segLenAfterFinish = store
+        .filesForTake('take-pruned')
+        .last
+        .lengthSync();
 
+    // Appending directly to a completed active take must fail without touching disk.
+    final directAppend = store.record(
+      testFrameHeader(
+        seq: 5,
+        frameIndex: 4,
+        captureTimeNs: 5 * 16_000_000,
+        payloadBytes: payload.length,
+      ),
+      payload,
+    );
+    expect(directAppend, isA<Err<bool>>());
+    expect((directAppend as Err<bool>).id, 'phone.store.completed');
+    expect(store.manifestFor('take-pruned')!.bytes, bytesAfterFinish);
+    expect(
+      store.filesForTake('take-pruned').last.lengthSync(),
+      segLenAfterFinish,
+    );
+
+    // Starting a new take and then trying to reopen take-pruned must keep activeTake intact.
+    expect(store.startTake('take-next', isLive: true), isA<Ok<void>>());
     final reopen = store.startTake('take-pruned', isLive: true);
     expect(reopen, isA<Err<void>>());
     expect((reopen as Err<void>).id, 'phone.store.completed');
+    expect(
+      store.activeTake,
+      'take-next',
+      reason: 'refused startTake must not clobber _activeTake',
+    );
 
     final badUpload = store.openUploadReader('take-pruned', ackSeq: 0);
     expect(badUpload, isA<Err<TakeUploadReader>>());

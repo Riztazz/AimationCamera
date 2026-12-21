@@ -319,17 +319,17 @@ final class TakeStore {
       );
     }
     final name = take.isEmpty ? defaultTake : take;
+    final existing = _takes[name];
+    if (existing != null && existing.manifest.complete) {
+      return Err(
+        id: 'phone.store.completed',
+        message: 'Take $name is already complete and cannot be reopened.',
+        fix: 'Start a new take ID instead of reusing a completed take.',
+      );
+    }
     _activeTake = name;
     _lowStorageSignaled = false;
-    final existing = _takes[name];
     if (existing != null) {
-      if (existing.manifest.complete) {
-        return Err(
-          id: 'phone.store.completed',
-          message: 'Take $name is already complete and cannot be reopened.',
-          fix: 'Start a new take ID instead of reusing a completed take.',
-        );
-      }
       existing.isLive = isLive;
       existing.manifest = existing.manifest.copyWith(
         hello: hello,
@@ -593,6 +593,14 @@ final class TakeStore {
         return err;
       }
       stored = _takes[_activeTake]!;
+    }
+    if (stored.manifest.complete) {
+      return Err(
+        id: 'phone.store.completed',
+        message:
+            'Take ${stored.manifest.take} is already complete and cannot accept frames.',
+        fix: 'Start a new take ID before recording again.',
+      );
     }
     final packet = encodeMediaPacket(header, payload);
     final needsRoll =

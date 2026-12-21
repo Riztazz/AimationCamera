@@ -300,8 +300,7 @@ final class SimSession {
         fix: 'Stop the current recording before starting a new one.',
       );
     }
-    _settings.setAutoLock(rec.autoLock);
-    _client.takeStore?.startTake(
+    final started = _client.takeStore?.startTake(
       rec.take,
       hello: _hello,
       settings: _settings.snapshot(),
@@ -313,6 +312,16 @@ final class SimSession {
       fps: _fps,
       isLive: true,
     );
+    if (started case final Err<void> err) {
+      return CmdAckMessage(
+        replyTo: rec.cmdId,
+        ok: false,
+        id: err.id,
+        message: err.message,
+        fix: err.fix,
+      );
+    }
+    _settings.setAutoLock(rec.autoLock);
     _takes.onMessage(
       rec,
       sendMedia: _client.sendMediaFrame,

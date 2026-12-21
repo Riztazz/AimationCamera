@@ -47,7 +47,18 @@ final class TakeLink {
     final pending = _deferredRecord;
     if (pending == null || pending.take != take) return;
     _deferredRecord = null;
-    _startStoreTake(take, settings: settings);
+    if (_startStoreTake(take, settings: settings) case final Err<void> err) {
+      client.sendControl(
+        CmdAckMessage(
+          replyTo: pending.cmdId,
+          ok: false,
+          id: err.id,
+          message: err.message,
+          fix: err.fix,
+        ),
+      );
+      return;
+    }
     _takes.onMessage(
       pending,
       sendMedia: client.sendMediaFrame,
@@ -69,9 +80,11 @@ final class TakeLink {
     client.sendTakesList();
   }
 
-  void _startStoreTake(String take, {SettingsMessage? settings}) {
+  Result<void> _startStoreTake(String take, {SettingsMessage? settings}) {
+    final store = client.takeStore;
+    if (store == null) return const Ok<void>(null);
     final resolvedSettings = settings ?? _activeSettings?.call();
-    client.takeStore?.startTake(
+    return store.startTake(
       take,
       hello: _hello,
       settings: resolvedSettings,
@@ -88,7 +101,27 @@ final class TakeLink {
         case final StopMessage stop when _deferredRecord?.take == stop.take:
           final rec = _deferredRecord!;
           _deferredRecord = null;
-          _startStoreTake(rec.take);
+          if (_startStoreTake(rec.take) case final Err<void> err) {
+            client.sendControl(
+              CmdAckMessage(
+                replyTo: rec.cmdId,
+                ok: false,
+                id: err.id,
+                message: err.message,
+                fix: err.fix,
+              ),
+            );
+            client.sendControl(
+              CmdAckMessage(
+                replyTo: stop.cmdId,
+                ok: false,
+                id: 'camera.stop.idle',
+                message: 'No active recording named ${stop.take}.',
+                fix: 'Start a recording before stopping it.',
+              ),
+            );
+            return;
+          }
           _takes.onMessage(
             rec,
             sendMedia: client.sendMediaFrame,
@@ -108,7 +141,18 @@ final class TakeLink {
           break;
       }
     } else if (message is RecordMessage) {
-      _startStoreTake(message.take);
+      if (_startStoreTake(message.take) case final Err<void> err) {
+        client.sendControl(
+          CmdAckMessage(
+            replyTo: message.cmdId,
+            ok: false,
+            id: err.id,
+            message: err.message,
+            fix: err.fix,
+          ),
+        );
+        return;
+      }
       _takes.onMessage(
         message,
         sendMedia: client.sendMediaFrame,
