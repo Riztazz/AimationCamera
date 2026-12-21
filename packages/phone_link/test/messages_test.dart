@@ -14,6 +14,7 @@ void main() {
     expect(hello.clock, ClockKind.sensor);
     expect(hello.expiresDays, 6);
     expect(hello.lenses.length, 3);
+    expect(hello.lenses.first.sensorOrientationDeg, 90);
     expect(
       supportsLensFeature(hello.lenses.first, LensFeature.manualShutter),
       isTrue,
@@ -50,6 +51,7 @@ void main() {
     expect(hello.clock, ClockKind.unknown);
     expect(hello.expiresDays, isNull);
     expect(hello.lenses.length, 1);
+    expect(hello.lenses.first.sensorOrientationDeg, 90);
     expect(hello.lenses.first.shutterNs, isNull);
     expect(hello.lenses.first.iso, isNull);
     expect(
@@ -67,9 +69,13 @@ void main() {
   test('every golden control-*.json parses and writes back exact golden text byte for byte', () {
     const files = <String>[
       'control-welcome.json',
+      'control-welcome-resume.json',
       'control-configure.json',
       'control-set.json',
       'control-settings.json',
+      'control-settings-unsolicited.json',
+      'control-cmdAck.json',
+      'control-cmdAck-error.json',
       'control-record.json',
       'control-stop.json',
       'control-stopped.json',
@@ -83,6 +89,11 @@ void main() {
       'control-gyro.json',
       'control-log.json',
       'control-error.json',
+      'control-takesList.json',
+      'control-uploadRequest.json',
+      'control-uploadStart.json',
+      'control-uploadMeta.json',
+      'control-uploadAbort.json',
     ];
     for (final name in files) {
       final text = goldenFile(name).readAsStringSync();

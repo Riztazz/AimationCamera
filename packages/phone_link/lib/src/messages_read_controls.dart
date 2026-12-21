@@ -6,22 +6,25 @@ import 'message_types.dart';
 import 'messages.dart';
 import 'result.dart';
 
-/// Parses a `configure` JSON object into [ConfigureMessage].
-Result<ControlMessage> parseConfigure(Map<String, Object?> obj) {
-  final lens = requireString(obj, 'lens');
+/// Parses a `configure` parameter object into [ConfigureParams].
+Result<ConfigureParams> parseConfigureParams(
+  Map<String, Object?> obj, [
+  String prefix = '',
+]) {
+  final lens = requireString(obj, 'lens', prefix);
   if (lens case final Err<Object?> err) return err.retype();
-  final w = requireInt32(obj, 'w');
+  final w = requireInt32(obj, 'w', prefix);
   if (w case final Err<Object?> err) return err.retype();
-  final h = requireInt32(obj, 'h');
+  final h = requireInt32(obj, 'h', prefix);
   if (h case final Err<Object?> err) return err.retype();
-  final fps = requireInt32(obj, 'fps');
+  final fps = requireInt32(obj, 'fps', prefix);
   if (fps case final Err<Object?> err) return err.retype();
-  final mbps = requireInt32(obj, 'mbps');
+  final mbps = requireInt32(obj, 'mbps', prefix);
   if (mbps case final Err<Object?> err) return err.retype();
-  final keyInt = requireInt32(obj, 'keyInterval_s');
+  final keyInt = requireInt32(obj, 'keyInterval_s', prefix);
   if (keyInt case final Err<Object?> err) return err.retype();
   return Ok(
-    ConfigureMessage(
+    ConfigureParams(
       lens: (lens as Ok<String>).value,
       widthPx: (w as Ok<int>).value,
       heightPx: (h as Ok<int>).value,
@@ -32,8 +35,30 @@ Result<ControlMessage> parseConfigure(Map<String, Object?> obj) {
   );
 }
 
+/// Parses a `configure` JSON object into [ConfigureMessage].
+Result<ControlMessage> parseConfigure(Map<String, Object?> obj) {
+  final cmdId = requireCmdId(obj);
+  if (cmdId case final Err<Object?> err) return err.retype();
+  final paramsRes = parseConfigureParams(obj);
+  if (paramsRes case final Err<Object?> err) return err.retype();
+  final p = (paramsRes as Ok<ConfigureParams>).value;
+  return Ok(
+    ConfigureMessage(
+      cmdId: (cmdId as Ok<int>).value,
+      lens: p.lens,
+      widthPx: p.widthPx,
+      heightPx: p.heightPx,
+      fps: p.fps,
+      mbps: p.mbps,
+      keyIntervalS: p.keyIntervalS,
+    ),
+  );
+}
+
 /// Parses a `set` JSON object into [SetMessage].
 Result<ControlMessage> parseSetMessage(Map<String, Object?> obj) {
+  final cmdId = requireCmdId(obj);
+  if (cmdId case final Err<Object?> err) return err.retype();
   final zoom = optionalNumber(obj, 'zoom');
   if (zoom case final Err<Object?> err) return err.retype();
   SetFocus? focus;
@@ -64,6 +89,7 @@ Result<ControlMessage> parseSetMessage(Map<String, Object?> obj) {
   if (torch case final Err<Object?> err) return err.retype();
   return Ok(
     SetMessage(
+      cmdId: (cmdId as Ok<int>).value,
       zoom: (zoom as Ok<double?>).value,
       focus: focus,
       shutter: shutter,
@@ -75,7 +101,9 @@ Result<ControlMessage> parseSetMessage(Map<String, Object?> obj) {
 }
 
 /// Parses a `settings` JSON object into [SettingsMessage].
-Result<ControlMessage> parseSettingsMessage(Map<String, Object?> obj) {
+Result<SettingsMessage> parseSettingsValue(Map<String, Object?> obj) {
+  final replyTo = requireReplyTo(obj);
+  if (replyTo case final Err<Object?> err) return err.retype();
   final lens = requireString(obj, 'lens');
   if (lens case final Err<Object?> err) return err.retype();
   final w = requireInt32(obj, 'w');
@@ -157,6 +185,7 @@ Result<ControlMessage> parseSettingsMessage(Map<String, Object?> obj) {
 
   return Ok(
     SettingsMessage(
+      replyTo: (replyTo as Ok<int?>).value,
       lens: (lens as Ok<String>).value,
       widthPx: (w as Ok<int>).value,
       heightPx: (h as Ok<int>).value,
@@ -186,3 +215,10 @@ Result<ControlMessage> parseSettingsMessage(Map<String, Object?> obj) {
     ),
   );
 }
+
+/// Parses a `settings` JSON object into a [ControlMessage].
+Result<ControlMessage> parseSettingsMessage(Map<String, Object?> obj) =>
+    switch (parseSettingsValue(obj)) {
+      Ok(:final value) => Ok<ControlMessage>(value),
+      final Err<SettingsMessage> err => err.retype(),
+    };

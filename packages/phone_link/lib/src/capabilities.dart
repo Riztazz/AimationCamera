@@ -49,6 +49,9 @@ final class Lens {
   /// Camera facing position (`back` or `front`).
   final String position;
 
+  /// Sensor mounting orientation in degrees (`0`, `90`, `180`, or `270`).
+  final int sensorOrientationDeg;
+
   /// 35mm-equivalent focal length in millimetres.
   final int focal35Mm;
 
@@ -84,6 +87,7 @@ final class Lens {
     required this.id,
     required this.label,
     required this.position,
+    this.sensorOrientationDeg = 90,
     required this.focal35Mm,
     required this.modes,
     this.shutterNs,

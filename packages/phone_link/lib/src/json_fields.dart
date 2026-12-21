@@ -203,3 +203,79 @@ Result<bool?> optionalBool(
   }
   return Ok(value);
 }
+
+/// Reads an optional string field.
+Result<String?> optionalString(
+  Map<String, Object?> obj,
+  String key, [
+  String prefix = '',
+]) {
+  if (!obj.containsKey(key)) {
+    return const Ok(null);
+  }
+  final value = obj[key];
+  if (value is! String) {
+    return badField(joinPath(prefix, key), 'a string');
+  }
+  return Ok(value);
+}
+
+/// Reads a required monotonic `cmdId` integer >= 1.
+Result<int> requireCmdId(Map<String, Object?> obj, [String prefix = '']) {
+  final path = joinPath(prefix, 'cmdId');
+  final value = requireNonNegativeInt(obj, 'cmdId', prefix);
+  if (value case final Err<int> err) return err;
+  final id = (value as Ok<int>).value;
+  if (id < 1) {
+    return badField(path, 'an integer >= 1');
+  }
+  return Ok(id);
+}
+
+/// Reads a required `replyTo` field: `null` or integer >= 1.
+Result<int?> requireReplyTo(Map<String, Object?> obj, [String prefix = '']) {
+  final path = joinPath(prefix, 'replyTo');
+  if (!obj.containsKey('replyTo')) {
+    return badField(path, 'null or an integer >= 1');
+  }
+  final value = obj['replyTo'];
+  if (value == null) {
+    return const Ok(null);
+  }
+  if (value is! int || value < 1) {
+    return badField(path, 'null or an integer >= 1');
+  }
+  return Ok(value);
+}
+
+/// Reads a required `sensorOrientation_deg` integer in `{0, 90, 180, 270}`.
+Result<int> requireSensorOrientation(
+  Map<String, Object?> obj,
+  String key, [
+  String prefix = '',
+]) {
+  final path = joinPath(prefix, key);
+  final value = requireInt32(obj, key, prefix);
+  if (value case final Err<int> err) return err;
+  final deg = (value as Ok<int>).value;
+  if (deg != 0 && deg != 90 && deg != 180 && deg != 270) {
+    return badField(path, '0, 90, 180, or 270');
+  }
+  return Ok(deg);
+}
+
+/// Reads a required `stream` integer in `{0, 1}`.
+Result<int> requireStream(
+  Map<String, Object?> obj,
+  String key, [
+  String prefix = '',
+]) {
+  final path = joinPath(prefix, key);
+  final value = requireInt32(obj, key, prefix);
+  if (value case final Err<int> err) return err;
+  final stream = (value as Ok<int>).value;
+  if (stream != 0 && stream != 1) {
+    return badField(path, '0 or 1');
+  }
+  return Ok(stream);
+}

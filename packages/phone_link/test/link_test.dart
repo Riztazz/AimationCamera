@@ -32,7 +32,7 @@ void main() {
 
   test('parseLinkAddress parses valid QR URL and refuses invalid URLs with link.url', () {
     final fp = 'a' * 64;
-    final ok = parseLinkAddress('https://127.0.0.1:47613/?key=abc&fp=$fp&v=1');
+    final ok = parseLinkAddress('https://127.0.0.1:47613/?key=abc&fp=$fp&v=2');
     expect(ok, isA<Ok<LinkTarget>>());
     final target = (ok as Ok<LinkTarget>).value;
     expect(
@@ -43,25 +43,25 @@ void main() {
 
     expect(
       (parseLinkAddress(
-        'http://127.0.0.1:47613/?key=abc&fp=$fp&v=1',
+        'http://127.0.0.1:47613/?key=abc&fp=$fp&v=2',
       ) as Err<LinkTarget>).id,
       'link.url',
     );
     expect(
       (parseLinkAddress(
-        'https://127.0.0.1:47613/?fp=$fp&v=1',
+        'https://127.0.0.1:47613/?fp=$fp&v=2',
       ) as Err<LinkTarget>).id,
       'link.url',
     );
     expect(
       (parseLinkAddress(
-        'https://127.0.0.1:47613/?key=abc&fp=short&v=1',
+        'https://127.0.0.1:47613/?key=abc&fp=short&v=2',
       ) as Err<LinkTarget>).id,
       'link.url',
     );
     expect(
       (parseLinkAddress(
-        'https://127.0.0.1:47613/?key=abc&fp=$fp&v=2',
+        'https://127.0.0.1:47613/?key=abc&fp=$fp&v=1',
       ) as Err<LinkTarget>).id,
       'link.url',
     );
@@ -75,7 +75,7 @@ void main() {
       host: '127.0.0.1',
       key: pc.key,
       fingerprintHex: '0' * 64,
-      version: 1,
+      version: linkProtocol,
       wsPort: pc.server.port,
     );
     final hello =
@@ -161,7 +161,7 @@ void main() {
       final payload = Uint8List(64 * 1024);
       for (var i = 0; i < frames; i++) {
         final header = FrameHeader(
-          version: 1,
+          version: linkProtocol,
           kind: FrameKind.delta,
           flags: 0,
           seq: i + 1,

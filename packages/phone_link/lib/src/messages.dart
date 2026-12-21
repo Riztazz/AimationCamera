@@ -10,8 +10,9 @@ import 'result.dart';
 part 'messages_camera.dart';
 part 'messages_take.dart';
 part 'messages_telemetry.dart';
+part 'messages_upload.dart';
 
-/// Sealed root of all 18 control-socket JSON messages.
+/// Sealed root of all control-socket JSON messages.
 sealed class ControlMessage {
   const ControlMessage();
 
@@ -76,18 +77,52 @@ final class HelloMessage extends ControlMessage {
   Map<String, Object?> toJson() => helloToJsonMap(this);
 }
 
+/// Camera configuration parameters carried in [WelcomeMessage.configure] when resuming an active take.
+final class ConfigureParams {
+  final String lens;
+  final int widthPx;
+  final int heightPx;
+  final int fps;
+  final int mbps;
+  final int keyIntervalS;
+
+  const ConfigureParams({
+    required this.lens,
+    required this.widthPx,
+    required this.heightPx,
+    required this.fps,
+    required this.mbps,
+    required this.keyIntervalS,
+  });
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'lens': lens,
+    'w': widthPx,
+    'h': heightPx,
+    'fps': fps,
+    'mbps': mbps,
+    'keyInterval_s': keyIntervalS,
+  };
+}
+
 /// PC handshake reply to [HelloMessage].
 final class WelcomeMessage extends ControlMessage {
   final int protocol;
   final String shared;
+  final String session;
   final int ackSeq;
   final String? take;
+  final ConfigureParams? configure;
+  final List<String> savedTakes;
 
   const WelcomeMessage({
     required this.protocol,
     required this.shared,
+    this.session = '',
     required this.ackSeq,
     required this.take,
+    this.configure,
+    this.savedTakes = const <String>[],
   });
 
   @override
@@ -95,17 +130,22 @@ final class WelcomeMessage extends ControlMessage {
     'type': 'welcome',
     'protocol': protocol,
     'shared': shared,
+    'session': session,
     'ackSeq': ackSeq,
     'take': take,
+    if (configure != null) 'configure': configure!.toJson(),
+    'savedTakes': savedTakes,
   };
 }
 
 /// Structured error message on `/control`.
 final class ErrorMessage extends ControlMessage {
+  final int? replyTo;
   final String id;
   final String message;
   final String fix;
   const ErrorMessage({
+    this.replyTo,
     required this.id,
     required this.message,
     required this.fix,
@@ -113,6 +153,7 @@ final class ErrorMessage extends ControlMessage {
   @override
   Map<String, Object?> toJson() => <String, Object?>{
     'type': 'error',
+    'replyTo': replyTo,
     'id': id,
     'message': message,
     'fix': fix,

@@ -1,4 +1,4 @@
-import 'package:phone_link/phone_link.dart' show Err, Ok, Result;
+import 'package:phone_link/phone_link.dart' show Err, Ok, Result, linkProtocol;
 
 export 'link_events.dart';
 
@@ -12,7 +12,7 @@ const appVersion = String.fromEnvironment(
 );
 
 /// Phone-link wire protocol version matching `shared/phone-link/PROTOCOL`.
-const protocolVersion = 1;
+const protocolVersion = linkProtocol;
 
 /// Short SHA of the pinned `shared/` submodule, passed via `--dart-define`.
 const sharedPin = String.fromEnvironment('SHARED_PIN', defaultValue: 'unknown');

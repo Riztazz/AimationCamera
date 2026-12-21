@@ -69,9 +69,16 @@ Result<ControlMessage> parseCue(Map<String, Object?> obj) {
 
 /// Parses a `calibrate` JSON object into [CalibrateMessage].
 Result<ControlMessage> parseCalibrate(Map<String, Object?> obj) {
+  final cmdId = requireCmdId(obj);
+  if (cmdId case final Err<Object?> err) return err.retype();
   final active = requireBool(obj, 'active');
   if (active case final Err<Object?> err) return err.retype();
-  return Ok(CalibrateMessage(active: (active as Ok<bool>).value));
+  return Ok(
+    CalibrateMessage(
+      cmdId: (cmdId as Ok<int>).value,
+      active: (active as Ok<bool>).value,
+    ),
+  );
 }
 
 /// Parses a `gyro` JSON object into [GyroMessage].
@@ -131,6 +138,8 @@ Result<ControlMessage> parseLog(Map<String, Object?> obj) {
 
 /// Parses an `error` JSON object into [ErrorMessage].
 Result<ControlMessage> parseError(Map<String, Object?> obj) {
+  final replyTo = requireReplyTo(obj);
+  if (replyTo case final Err<Object?> err) return err.retype();
   final id = requireString(obj, 'id');
   if (id case final Err<Object?> err) return err.retype();
   final msg = requireString(obj, 'message');
@@ -139,6 +148,7 @@ Result<ControlMessage> parseError(Map<String, Object?> obj) {
   if (fix case final Err<Object?> err) return err.retype();
   return Ok(
     ErrorMessage(
+      replyTo: (replyTo as Ok<int?>).value,
       id: (id as Ok<String>).value,
       message: (msg as Ok<String>).value,
       fix: (fix as Ok<String>).value,

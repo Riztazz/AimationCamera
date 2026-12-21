@@ -154,6 +154,14 @@ final class FrameHeader {
         fix: 'Update AImation or the phone app so their protocol versions match.',
       );
     }
+    final stream = data.getUint8(5);
+    if (stream > uploadMediaStream) {
+      return Err(
+        id: 'phone.header.stream',
+        message: 'Frame header stream $stream is unknown.',
+        fix: 'Update AImation or the phone app so their media streams match.',
+      );
+    }
     final rawKind = data.getUint8(6);
     final kind = FrameKind.fromWire(rawKind);
     if (kind == null) {

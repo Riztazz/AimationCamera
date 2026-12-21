@@ -21,6 +21,7 @@ Map<String, Object?> helloToJsonMap(HelloMessage msg) => <String, Object?>{
           'id': l.id,
           'label': l.label,
           'position': l.position,
+          'sensorOrientation_deg': l.sensorOrientationDeg,
           'focal35_mm': l.focal35Mm,
           'modes': l.modes
               .map(

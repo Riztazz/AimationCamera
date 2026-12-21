@@ -30,12 +30,19 @@ final class SyncedMessage extends ControlMessage {
   };
 }
 
-/// PC acknowledgement of media [seq].
+/// PC acknowledgement of media [seq] for [stream] and [take].
 final class AckMessage extends ControlMessage {
+  final int stream;
+  final String take;
   final int seq;
-  const AckMessage({required this.seq});
+  const AckMessage({this.stream = 0, this.take = '', required this.seq});
   @override
-  Map<String, Object?> toJson() => <String, Object?>{'type': 'ack', 'seq': seq};
+  Map<String, Object?> toJson() => <String, Object?>{
+    'type': 'ack',
+    'stream': stream,
+    'take': take,
+    'seq': seq,
+  };
 }
 
 /// Periodic phone telemetry message.
@@ -94,11 +101,13 @@ final class CueMessage extends ControlMessage {
 
 /// PC calibration toggle command.
 final class CalibrateMessage extends ControlMessage {
+  final int cmdId;
   final bool active;
-  const CalibrateMessage({required this.active});
+  const CalibrateMessage({this.cmdId = 1, required this.active});
   @override
   Map<String, Object?> toJson() => <String, Object?>{
     'type': 'calibrate',
+    'cmdId': cmdId,
     'active': active,
   };
 }

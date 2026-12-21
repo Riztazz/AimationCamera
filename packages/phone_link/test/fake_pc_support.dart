@@ -93,7 +93,7 @@ final class FakePc {
   }
 
   String get qrUrl =>
-      'https://127.0.0.1:47613/?key=$key&fp=$fingerprintHex&v=1';
+      'https://127.0.0.1:47613/?key=$key&fp=$fingerprintHex&v=$linkProtocol';
   Future<WebSocket> get controlSocket => _controlReady.future;
   Stream<WebSocket> get controlSocketStream => _controlConnections.stream;
   Future<void> get mediaDone => _mediaDone.future;

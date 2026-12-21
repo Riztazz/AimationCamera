@@ -1,5 +1,11 @@
 /// Wire protocol version shared with AimationShared/phone-link/PROTOCOL.
-const int linkProtocol = 1;
+const int linkProtocol = 2;
+
+/// Binary frame header and ack stream id for live camera media.
+const int liveMediaStream = 0;
+
+/// Binary frame header and ack stream id for offline take upload media.
+const int uploadMediaStream = 1;
 
 /// Fixed byte length of the little-endian binary frame header on `/media`.
 const int frameHeaderBytes = 96;

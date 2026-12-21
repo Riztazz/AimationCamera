@@ -42,7 +42,7 @@ final class _LoopbackDropPc {
   String? activeTake;
 
   String get qrUrl =>
-      'https://127.0.0.1:47613/?key=$key&fp=$fingerprintHex&v=1';
+      'https://127.0.0.1:47613/?key=$key&fp=$fingerprintHex&v=${pl.linkProtocol}';
 
   static Future<_LoopbackDropPc> start(Directory certDir) async {
     final certPath = '${certDir.path}/cert.pem';
@@ -223,10 +223,12 @@ void main() {
     ctrl1.add(
       jsonEncode(<String, Object?>{
         'type': 'welcome',
-        'protocol': 1,
+        'protocol': pl.linkProtocol,
         'shared': 'a1b2c3d',
+        'session': '0123456789abcdef0123456789abcdef',
         'ackSeq': 0,
         'take': null,
+        'savedTakes': <String>[],
       }),
     );
     pc.activeTake = 'take-drop-real';

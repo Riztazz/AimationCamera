@@ -31,7 +31,7 @@ final class _LoopbackPc {
   Stream<WebSocket> get controlSockets => _controlSockets.stream;
   Future<WebSocket> get controlSocket => _controlReady.future;
   String get qrUrl =>
-      'https://127.0.0.1:47613/?key=$key&fp=$fingerprintHex&v=1';
+      'https://127.0.0.1:47613/?key=$key&fp=$fingerprintHex&v=${pl.linkProtocol}';
 
   static Future<_LoopbackPc> start(Directory certDir) async {
     final certPath = '${certDir.path}/cert.pem';
@@ -201,10 +201,12 @@ void main() {
     ctrl.add(
       jsonEncode(<String, Object?>{
         'type': 'welcome',
-        'protocol': 1,
+        'protocol': pl.linkProtocol,
         'shared': 'a1b2c3d',
+        'session': '0123456789abcdef0123456789abcdef',
         'ackSeq': 0,
         'take': null,
+        'savedTakes': <String>[],
       }),
     );
     ctrl.add(jsonEncode(<String, Object?>{'type': 'sync', 't0_ns': 42000}));
@@ -295,10 +297,12 @@ void main() {
       ctrl.add(
         jsonEncode(<String, Object?>{
           'type': 'welcome',
-          'protocol': 1,
+          'protocol': pl.linkProtocol,
           'shared': 'a1b2c3d',
+          'session': '0123456789abcdef0123456789abcdef',
           'ackSeq': 0,
           'take': null,
+          'savedTakes': <String>[],
         }),
       );
 
@@ -422,14 +426,21 @@ void main() {
     ctrl.add(
       jsonEncode(<String, Object?>{
         'type': 'welcome',
-        'protocol': 1,
+        'protocol': pl.linkProtocol,
         'shared': 'a1b2c3d',
+        'session': '0123456789abcdef0123456789abcdef',
         'ackSeq': 0,
         'take': null,
+        'savedTakes': <String>[],
       }),
     );
     ctrl.add(
-      jsonEncode(<String, Object?>{'type': 'record', 'take': 'take-sp'}),
+      jsonEncode(<String, Object?>{
+        'type': 'record',
+        'cmdId': 1,
+        'take': 'take-sp',
+        'autoLock': false,
+      }),
     );
     await Future<void>.delayed(const Duration(milliseconds: 50));
     repo.beginTake('take-sp');
@@ -513,10 +524,12 @@ void main() {
       ws.add(
         jsonEncode(<String, Object?>{
           'type': 'welcome',
-          'protocol': 1,
+          'protocol': pl.linkProtocol,
           'shared': 'a1b2c3d',
+          'session': '0123456789abcdef0123456789abcdef',
           'ackSeq': 0,
           'take': null,
+          'savedTakes': <String>[],
         }),
       );
     });
@@ -584,10 +597,12 @@ void main() {
     ctrl.add(
       jsonEncode(<String, Object?>{
         'type': 'welcome',
-        'protocol': 1,
+        'protocol': pl.linkProtocol,
         'shared': 'a1b2c3d',
+        'session': '0123456789abcdef0123456789abcdef',
         'ackSeq': 0,
         'take': null,
+        'savedTakes': <String>[],
       }),
     );
     await Future<void>.delayed(const Duration(milliseconds: 50));

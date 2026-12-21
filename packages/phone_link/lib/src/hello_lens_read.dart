@@ -12,6 +12,12 @@ Result<Lens> parseLens(Object? raw, String path) {
   if (label case final Err<Object?> err) return err.retype();
   final position = requireString(raw, 'position', path);
   if (position case final Err<Object?> err) return err.retype();
+  final sensorOrientation = requireSensorOrientation(
+    raw,
+    'sensorOrientation_deg',
+    path,
+  );
+  if (sensorOrientation case final Err<Object?> err) return err.retype();
   final focal = requireInt32(raw, 'focal35_mm', path);
   if (focal case final Err<Object?> err) return err.retype();
 
@@ -86,6 +92,7 @@ Result<Lens> parseLens(Object? raw, String path) {
       id: (id as Ok<String>).value,
       label: (label as Ok<String>).value,
       position: (position as Ok<String>).value,
+      sensorOrientationDeg: (sensorOrientation as Ok<int>).value,
       focal35Mm: (focal as Ok<int>).value,
       modes: modes,
       shutterNs: shutter,

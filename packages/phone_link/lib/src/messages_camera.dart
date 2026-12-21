@@ -2,6 +2,7 @@ part of 'messages.dart';
 
 /// PC command selecting lens, resolution, frame rate, bitrate, and key interval.
 final class ConfigureMessage extends ControlMessage {
+  final int cmdId;
   final String lens;
   final int widthPx;
   final int heightPx;
@@ -10,6 +11,7 @@ final class ConfigureMessage extends ControlMessage {
   final int keyIntervalS;
 
   const ConfigureMessage({
+    this.cmdId = 1,
     required this.lens,
     required this.widthPx,
     required this.heightPx,
@@ -21,6 +23,7 @@ final class ConfigureMessage extends ControlMessage {
   @override
   Map<String, Object?> toJson() => <String, Object?>{
     'type': 'configure',
+    'cmdId': cmdId,
     'lens': lens,
     'w': widthPx,
     'h': heightPx,
@@ -32,6 +35,7 @@ final class ConfigureMessage extends ControlMessage {
 
 /// PC command updating live camera controls.
 final class SetMessage extends ControlMessage {
+  final int cmdId;
   final double? zoom;
   final SetFocus? focus;
   final SetShutter? shutter;
@@ -40,6 +44,7 @@ final class SetMessage extends ControlMessage {
   final bool? torch;
 
   const SetMessage({
+    this.cmdId = 1,
     this.zoom,
     this.focus,
     this.shutter,
@@ -51,6 +56,7 @@ final class SetMessage extends ControlMessage {
   @override
   Map<String, Object?> toJson() => <String, Object?>{
     'type': 'set',
+    'cmdId': cmdId,
     if (zoom != null) 'zoom': zoom,
     if (focus != null) 'focus': focus!.toJson(),
     if (shutter != null) 'shutter': shutter!.toJson(),
@@ -63,6 +69,7 @@ final class SetMessage extends ControlMessage {
 
 /// Phone report of applied settings and any refused fields.
 final class SettingsMessage extends ControlMessage {
+  final int? replyTo;
   final String lens;
   final int widthPx;
   final int heightPx;
@@ -79,6 +86,7 @@ final class SettingsMessage extends ControlMessage {
   final List<RefusedSetting> refused;
 
   const SettingsMessage({
+    this.replyTo,
     required this.lens,
     required this.widthPx,
     required this.heightPx,
@@ -98,6 +106,7 @@ final class SettingsMessage extends ControlMessage {
   @override
   Map<String, Object?> toJson() => <String, Object?>{
     'type': 'settings',
+    'replyTo': replyTo,
     'lens': lens,
     'w': widthPx,
     'h': heightPx,

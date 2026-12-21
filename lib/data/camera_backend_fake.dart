@@ -85,6 +85,7 @@ final class FakeCameraBackend implements CameraBackend {
           'id': 'back-wide',
           'label': 'Wide 1x',
           'position': 'back',
+          'sensorOrientation_deg': 90,
           'focal35_mm': 26,
           'modes': <Object?>[
             <String, Object?>{

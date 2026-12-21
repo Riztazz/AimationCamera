@@ -20,7 +20,7 @@ void main() {
       final res = FrameHeader.decode(raw);
       expect(res, isA<Ok<FrameHeader>>());
       final h = (res as Ok<FrameHeader>).value;
-      expect(h.version, 1);
+      expect(h.version, 2);
       expect(h.stream, 0);
       expect(h.kind, FrameKind.delta);
       expect(h.flags, 0x37);
@@ -82,7 +82,23 @@ void main() {
     },
   );
 
-  test('decode refuses short buffer, wrong magic, wrong version, bad kind, and reserved flags', () {
+  test(
+    'header-upload.bin decodes as stream 1 and encodes back identically',
+    () {
+      final raw = goldenFile('header-upload.bin').readAsBytesSync();
+      final h = (FrameHeader.decode(raw) as Ok<FrameHeader>).value;
+      expect(h.version, 2);
+      expect(h.stream, uploadMediaStream);
+      expect(h.kind, FrameKind.key);
+      expect(h.flags, 0x3F);
+      expect(h.seq, 1);
+      expect(h.frameIndex, 0);
+      expect(h.payloadBytes, 412000);
+      expect(h.encode(), orderedEquals(raw));
+    },
+  );
+
+  test('decode refuses short buffer, wrong magic, wrong version, bad stream, bad kind, and reserved flags', () {
     final valid = const FrameHeader(
       kind: FrameKind.delta,
       flags: 0,
@@ -117,10 +133,16 @@ void main() {
       'phone.header.magic',
     );
 
-    final badVer = Uint8List.fromList(valid)..[4] = 2;
+    final badVer = Uint8List.fromList(valid)..[4] = 1;
     expect(
       (FrameHeader.decode(badVer) as Err<FrameHeader>).id,
       'phone.header.version',
+    );
+
+    final badStream = Uint8List.fromList(valid)..[5] = 2;
+    expect(
+      (FrameHeader.decode(badStream) as Err<FrameHeader>).id,
+      'phone.header.stream',
     );
 
     final badKind = Uint8List.fromList(valid)..[6] = 4;

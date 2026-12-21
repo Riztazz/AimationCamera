@@ -5,6 +5,7 @@ import 'messages_hello.dart';
 import 'messages_read_controls.dart';
 import 'messages_read_session.dart';
 import 'messages_read_telemetry.dart';
+import 'messages_read_upload.dart';
 import 'result.dart';
 
 /// Parses raw JSON [text] into a [ControlMessage].
@@ -40,10 +41,11 @@ Result<ControlMessage> parseControlMessageText(String text) {
     'configure' => parseConfigure(decoded),
     'set' => parseSetMessage(decoded),
     'settings' => parseSettingsMessage(decoded),
-    'record' => parseTakeOnly(decoded, (t) => RecordMessage(take: t)),
-    'stop' => parseTakeOnly(decoded, (t) => StopMessage(take: t)),
+    'cmdAck' => parseCmdAck(decoded),
+    'record' => parseRecord(decoded),
+    'stop' => parseStop(decoded),
     'stopped' => parseStopped(decoded),
-    'saved' => parseTakeOnly(decoded, (t) => SavedMessage(take: t)),
+    'saved' => parseSaved(decoded),
     'sync' => parseSync(decoded),
     'synced' => parseSynced(decoded),
     'ack' => parseAck(decoded),
@@ -53,6 +55,11 @@ Result<ControlMessage> parseControlMessageText(String text) {
     'gyro' => parseGyro(decoded),
     'log' => parseLog(decoded),
     'error' => parseError(decoded),
+    'takesList' => parseTakesList(decoded),
+    'uploadRequest' => parseUploadRequest(decoded),
+    'uploadStart' => parseUploadStart(decoded),
+    'uploadMeta' => parseUploadMeta(decoded),
+    'uploadAbort' => parseUploadAbort(decoded),
     _ => Err(
       id: 'phone.message.type',
       message: "Unknown control message type '$type'.",
