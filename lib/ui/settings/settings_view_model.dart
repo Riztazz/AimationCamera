@@ -1,9 +1,10 @@
 import 'package:flutter/foundation.dart';
-import 'package:phone_link/phone_link.dart' show Ok;
+import 'package:phone_link/phone_link.dart' show Ok, Result, SettingsMessage;
 
 import '../../data/camera_api.g.dart';
 import '../../data/camera_backend.dart';
 import '../../data/camera_models.dart';
+import '../../data/capture_controller.dart';
 import '../../data/link_client.dart';
 import '../../data/pairing_store.dart';
 
@@ -62,11 +63,13 @@ final class SettingsViewModel extends ChangeNotifier {
     required this._camera,
     required this._link,
     required this._store,
+    this._capture,
   });
 
   final CameraBackend _camera;
   final LinkClient _link;
   final PairingStore _store;
+  final CaptureController? _capture;
 
   SettingsState _state = const SettingsState();
   CapabilityReport? _report;
@@ -75,11 +78,14 @@ final class SettingsViewModel extends ChangeNotifier {
   /// Current immutable screen state.
   SettingsState get state => _state;
 
-  /// Loads saved switches and scans device capabilities.
+  /// Loads saved switches and reads cached or scanned device capabilities.
   Future<void> init() async {
     final prefs = await _store.loadPrefs();
     if (_disposed) return;
-    final scanResult = await _camera.scan();
+    final cached = _capture?.lastReport;
+    final scanResult = cached != null
+        ? Ok<CapabilityReport>(cached)
+        : await _camera.scan();
     if (_disposed) return;
     if (scanResult case Ok(:final value)) {
       _report = value;
@@ -111,13 +117,22 @@ final class SettingsViewModel extends ChangeNotifier {
   Future<void> setAllowTorch(bool value) async {
     await _updatePrefs(_state.prefs.copyWith(allowTorch: value), true);
     if (_disposed || value) return;
-    final reply = await _camera.set(CameraControls(torch: false));
+    final reply = await _disableHardwareTorch();
     if (_disposed) return;
     if (_link.isConnected) {
       if (reply case Ok(value: final settings)) {
         await _link.sendSettings(settings, replyTo: null);
       }
     }
+  }
+
+  Future<Result<SettingsMessage>> _disableHardwareTorch() {
+    final controls = CameraControls(torch: false);
+    final capture = _capture;
+    if (capture != null) {
+      return capture.setControlsQueued(controls);
+    }
+    return _camera.set(controls);
   }
 
   /// Toggles "Dim screen while recording".

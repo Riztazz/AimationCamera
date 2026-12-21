@@ -57,7 +57,11 @@ final class LinkRepository implements LinkClient {
       unawaited(sendTakesList());
     });
     _lowStorageSub = _takeStore.lowStorageStops.listen((_) {
+      final active = _client != null ? _takes.take : null;
       stopLocalAndSave();
+      if (active != null) {
+        _emit(LinkStop(active));
+      }
     });
   }
 
@@ -289,6 +293,7 @@ final class LinkRepository implements LinkClient {
             expiresDays: _expiresDays,
             onStatus: (status) {
               _takeStore.updateFreeStorageBytes(_poller.freeStorageBytes);
+              _takeStore.store.checkStorage();
               _emit(status);
             },
             onWarn: _log.warn,

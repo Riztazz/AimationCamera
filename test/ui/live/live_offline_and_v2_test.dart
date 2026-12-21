@@ -513,6 +513,66 @@ void main() {
         0,
       );
     });
+
+    testWidgets(
+      'LiveAimBox rotates portrait back (1 turn) and unmirrored front (3 turns + flipX)',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: LiveAimBox(
+                state: LiveState(
+                  aimTextureId: 1,
+                  lensFacing: 'back',
+                  sensorOrientationDeg: 90,
+                  width: 1920,
+                  height: 1080,
+                ),
+              ),
+            ),
+          ),
+        );
+        final backRotated = tester.widget<RotatedBox>(find.byType(RotatedBox));
+        expect(backRotated.quarterTurns, 1);
+        expect(
+          find.descendant(
+            of: find.byType(LiveAimBox),
+            matching: find.byType(Transform),
+          ),
+          findsNothing,
+        );
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: LiveAimBox(
+                state: LiveState(
+                  aimTextureId: 2,
+                  lensFacing: 'front',
+                  sensorOrientationDeg: 270,
+                  width: 1920,
+                  height: 1080,
+                ),
+              ),
+            ),
+          ),
+        );
+        final frontRotated = tester.widget<RotatedBox>(find.byType(RotatedBox));
+        expect(frontRotated.quarterTurns, 3);
+        expect(
+          find.descendant(
+            of: find.byType(LiveAimBox),
+            matching: find.byType(Transform),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }
 

@@ -21,16 +21,14 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     encoder: encoder,
     log: { [logStream] level, message in logStream.emit(level, message) }
   )
-  /// The first scan made with the camera permission. Touched only on scanQueue.
+  /// The first scan made with camera permission before capture starts. Touched only on scanQueue.
   private var scanReport: String?
+  private let activeLock = NSLock()
+  private var captureActive = false
 
-  init() {
-    frameStream.onDrop = { [encoder] in encoder.requestKeyFrame() }
-  }
+  init() { frameStream.onDrop = { [encoder] in encoder.requestKeyFrame() } }
 
-  func registerTexture(with registry: FlutterTextureRegistry) {
-    aimTexture.register(with: registry)
-  }
+  func registerTexture(with registry: FlutterTextureRegistry) { aimTexture.register(with: registry) }
 
   /// Scans physical lenses once after camera permission is granted and caches the report.
   func scan() async throws -> String {
@@ -43,9 +41,12 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
           cont.resume(returning: kept)
           return
         }
+        let probeAllowed = !self.isCaptureActive()
         let report = Self.encodeJson(
-          CapabilityScan.scan(systemVersion: systemVersion, model: model, deviceName: name))
-        if AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
+          CapabilityScan.scan(
+            systemVersion: systemVersion, model: model, deviceName: name,
+            allowSessionProbe: probeAllowed))
+        if probeAllowed && AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
           self.scanReport = report
         }
         cont.resume(returning: report)
@@ -64,6 +65,7 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   func configure(config: CameraConfig) async throws -> String {
     try await withCheckedThrowingContinuation { cont in
       queue.async {
+        self.setCaptureActive(true)
         do {
           try self.capture.configure(config: config) { report in
             cont.resume(returning: Self.encodeJson(report))
@@ -93,6 +95,7 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     )
     try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
       queue.async {
+        self.setCaptureActive(true)
         cont.resume(with: Result { try self.capture.start(sink: sink) })
       }
     }
@@ -102,6 +105,7 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
       queue.async {
         self.capture.stop()
+        self.setCaptureActive(false)
         NSLog(
           "%@",
           "camera: stopped; \(self.capture.cameraDrops) frames dropped by the camera, "
@@ -137,9 +141,7 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     }
   }
 
-  func setCalibrationGyro(enabled: Bool) async throws {
-    sensors.setCalibrationGyro(enabled: enabled)
-  }
+  func setCalibrationGyro(enabled: Bool) async throws { sensors.setCalibrationGyro(enabled: enabled) }
 
   func excludeFromBackup(path: String) async throws {
     var url = URL(fileURLWithPath: path)
@@ -149,18 +151,14 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   }
 
   /// The encoder takes the request under its own lock, so it is safe from Pigeon's thread.
-  func requestKeyFrame() throws {
-    encoder.requestKeyFrame()
-  }
+  func requestKeyFrame() throws { encoder.requestKeyFrame() }
 
   func hostTimeNs() throws -> Int64 {
     let t = CMClockGetTime(CMClockGetHostTimeClock())
     return CMTimeConvertScale(t, timescale: 1_000_000_000, method: .default).value
   }
 
-  func aimTextureId() throws -> Int64? {
-    aimTexture.textureId >= 0 ? aimTexture.textureId : nil
-  }
+  func aimTextureId() throws -> Int64? { aimTexture.textureId >= 0 ? aimTexture.textureId : nil }
 
   func deviceStatus() async throws -> DeviceStatus {
     let (batteryPercent, charging) = await MainActor.run { () -> (Int64?, Bool) in
@@ -217,16 +215,16 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     return max(Int64(0), Int64(floor(expiry.timeIntervalSince(now) / 86400.0)))
   }
 
-  func frames() -> AsyncThrowingStream<EncodedFrame, Error> {
-    frameStream.open()
+  func frames() -> AsyncThrowingStream<EncodedFrame, Error> { frameStream.open() }
+  func calibrationGyro() -> AsyncThrowingStream<CalibrationGyroBatch, Error> { sensors.openCalibrationStream() }
+  func logs() -> AsyncThrowingStream<String, Error> { logStream.open() }
+
+  private func isCaptureActive() -> Bool {
+    activeLock.lock(); defer { activeLock.unlock() }; return captureActive
   }
 
-  func calibrationGyro() -> AsyncThrowingStream<CalibrationGyroBatch, Error> {
-    sensors.openCalibrationStream()
-  }
-
-  func logs() -> AsyncThrowingStream<String, Error> {
-    logStream.open()
+  private func setCaptureActive(_ active: Bool) {
+    activeLock.lock(); captureActive = active; activeLock.unlock()
   }
 
   private static func encodeJson(_ object: [String: Any]) -> String {

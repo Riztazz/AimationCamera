@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/camera_backend.dart';
 import 'package:aimation_camera/data/camera_models.dart';
+import 'package:aimation_camera/data/capture_controller.dart';
 import 'package:aimation_camera/data/link_repository.dart';
 import 'package:aimation_camera/data/pairing_store.dart';
+import 'package:aimation_camera/data/take_store_repository.dart';
 import 'package:aimation_camera/ui/settings/settings_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phone_link/phone_link.dart' show Result, SettingsMessage;
@@ -112,6 +115,95 @@ void main() {
     vm.dispose();
     await camera.dispose();
     await link.dispose();
+  });
+
+  test('SettingsViewModel reuses cached CaptureController scan and routes setAllowTorch(false) through CaptureController queue', () async {
+    final dir = Directory.systemTemp.createTempSync('aimcam_settings_cap_');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final takeStore = TakeStoreRepository.open(takesDir: dir);
+    addTearDown(takeStore.close);
+    final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+    addTearDown(camera.dispose);
+    final link = FakeLinkClient();
+    addTearDown(link.dispose);
+    final store = MemoryPairingStore();
+    final capture = CaptureController(
+      camera: camera,
+      link: link,
+      takeStore: takeStore,
+    );
+    addTearDown(capture.dispose);
+
+    // Pre-scan before capture starts, matching LiveView.start().
+    await capture.scanCapabilities();
+    expect(camera.scanCalls, 1);
+
+    final vm = SettingsViewModel(
+      camera: camera,
+      link: link,
+      store: store,
+      capture: capture,
+    );
+    addTearDown(vm.dispose);
+
+    // Opening Settings reuses CaptureController.lastReport without re-probing.
+    await vm.init();
+    expect(
+      camera.scanCalls,
+      1,
+      reason: 'opening Settings while capture exists does not re-call scan()',
+    );
+
+    await capture.setControls(CameraControls(torch: true));
+    expect(capture.lastSettings?.torch, isTrue);
+    final pairing = PairingRecord(
+      address: 'https://192.168.1.20:47613/?key=k&fp=${'0' * 64}&v=2',
+      pcName: 'DESKTOP',
+      host: '192.168.1.20',
+      key: 'k',
+      fingerprint: '0' * 64,
+    );
+    await link.connect(pairing, const <String, Object?>{});
+
+    // Gate an in-flight configure on CaptureController to prove serialization.
+    final gate = Completer<void>();
+    camera.configureGate = gate;
+    final cfgFuture = capture.enqueue(
+      () => capture.configure(
+        CameraConfig(
+          lens: 'back-wide',
+          width: 1920,
+          height: 1080,
+          fps: 60,
+          mbps: 24,
+          keyIntervalS: 1,
+        ),
+      ),
+    );
+    camera.calls.clear();
+    final torchFuture = vm.setAllowTorch(false);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(
+      camera.torchOn,
+      isTrue,
+      reason:
+          'setAllowTorch(false) waits behind in-flight CaptureController work',
+    );
+
+    gate.complete();
+    await Future.wait<void>(<Future<void>>[cfgFuture, torchFuture]);
+    expect(camera.torchOn, isFalse);
+    expect(
+      capture.lastSettings?.torch,
+      isFalse,
+      reason:
+          'CaptureController.lastSettings stays in sync after torch opt-out',
+    );
+    expect(link.sentSettings, hasLength(1));
+    expect(link.sentSettings.single.replyTo, isNull);
+    expect(link.sentSettings.single.torch, isFalse);
   });
 
   test(

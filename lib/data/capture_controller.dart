@@ -130,6 +130,20 @@ final class CaptureController {
     return res;
   }
 
+  /// Serializes a [setControls] call through this controller's camera queue.
+  Future<Result<pl.SettingsMessage>> setControlsQueued(
+    CameraControls controls,
+  ) {
+    final completer = Completer<Result<pl.SettingsMessage>>();
+    unawaited(
+      enqueue(() async {
+        final res = await setControls(controls);
+        if (!completer.isCompleted) completer.complete(res);
+      }),
+    );
+    return completer.future;
+  }
+
   /// Starts frame capture, delivering masked frames to [onFrame] and errors to [onError].
   Future<Result<void>> startFrames({
     required void Function(EncodedFrame frame) onFrame,

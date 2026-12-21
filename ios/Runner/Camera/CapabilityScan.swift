@@ -8,6 +8,8 @@ import UIKit
 /// Builds a capability report in the exact golden `hello-iphone.json` shape.
 enum CapabilityScan {
   private static let phoneIdKey = "aimation.camera.phoneId"
+  private static let cacheLock = NSLock()
+  private static var cachedScan: [String: Any]?
 
   static func listLenses() -> [LensInfo] {
     CaptureFormat.discoveredLenses().map { device in
@@ -21,16 +23,30 @@ enum CapabilityScan {
     }
   }
 
-  static func scan(systemVersion: String, model: String, deviceName: String) -> [String: Any] {
+  static func scan(
+    systemVersion: String,
+    model: String,
+    deviceName: String,
+    allowSessionProbe: Bool = true
+  ) -> [String: Any] {
+    cacheLock.lock()
+    if let cached = cachedScan {
+      cacheLock.unlock()
+      return cached
+    }
+    cacheLock.unlock()
+
     let discovery = CaptureFormat.lensDiscovery()
-    let lenses = CaptureFormat.discoveredLenses().map { buildLensEntry($0) }
+    let lenses = CaptureFormat.discoveredLenses().map {
+      buildLensEntry($0, allowSessionProbe: allowSessionProbe)
+    }
     let notUsed = buildNotUsedYet(discovery: discovery)
     let motion = CMMotionManager()
     let hasImu = motion.isDeviceMotionAvailable
 
-    return [
+    let report: [String: Any] = [
       "type": "hello",
-      "app": "0.2.0",
+      "app": "0.3.0",
       "protocol": 2,
       "shared": "unknown",
       "phoneId": stablePhoneId(),
@@ -57,6 +73,12 @@ enum CapabilityScan {
       ],
       "status": ["thermal", "battery", "storage"],
     ]
+    if allowSessionProbe && AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
+      cacheLock.lock()
+      cachedScan = report
+      cacheLock.unlock()
+    }
+    return report
   }
 
   private static func lensLabelAndFocal(for device: AVCaptureDevice) -> (String, Int) {
@@ -71,7 +93,10 @@ enum CapabilityScan {
     }
   }
 
-  private static func buildLensEntry(_ device: AVCaptureDevice) -> [String: Any] {
+  private static func buildLensEntry(
+    _ device: AVCaptureDevice,
+    allowSessionProbe: Bool
+  ) -> [String: Any] {
     let id = CaptureFormat.lensId(for: device)
     let (label, focal) = lensLabelAndFocal(for: device)
     let modes = supportedModes(for: device)
@@ -86,7 +111,7 @@ enum CapabilityScan {
     if device.isWhiteBalanceModeSupported(.locked) { wbModes.append("locked") }
 
     let stabOff = device.formats.contains { $0.isVideoStabilizationModeSupported(.off) }
-    let intrinsics = supportsIntrinsics(device: device) ? "per-frame" : "none"
+    let intrinsics = allowSessionProbe && supportsIntrinsics(device: device) ? "per-frame" : "none"
 
     return [
       "id": id,

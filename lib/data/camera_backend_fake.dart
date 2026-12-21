@@ -32,6 +32,9 @@ final class FakeCameraBackend implements CameraBackend {
   /// Whether synthetic frame capture is currently running.
   bool get isRunning => _timer != null;
 
+  /// Count of [scan] calls received.
+  int scanCalls = 0;
+
   /// Count of [configure] calls received.
   int configureCalls = 0;
 
@@ -89,6 +92,7 @@ final class FakeCameraBackend implements CameraBackend {
 
   @override
   Future<Result<CapabilityReport>> scan() async {
+    scanCalls++;
     final hello = <String, Object?>{
       'type': 'hello',
       'app': appVersion,
@@ -121,7 +125,7 @@ final class FakeCameraBackend implements CameraBackend {
                 <String, Object?>{
                   'w': 3840,
                   'h': 2160,
-                  'fps': <int>[30, 60],
+                  'fps': <int>[30],
                 },
               ],
               'shutter_ns': <int>[20000, 333333333],
@@ -141,7 +145,7 @@ final class FakeCameraBackend implements CameraBackend {
           'max': <String, Object?>{
             'w': 3840,
             'h': 2160,
-            'fps': 60,
+            'fps': 30,
             'mbps': 120,
           },
         },

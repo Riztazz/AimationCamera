@@ -141,6 +141,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
       camera: _camera,
       link: _link,
       store: _store,
+      capture: _capture,
     );
     _probeVm = ProbeViewModel(
       repository: ProbeRepository(gateway: probeGateway),
