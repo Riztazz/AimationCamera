@@ -34,7 +34,38 @@ void main() {
       final event = mapControlMessage(msg, pcName: 'STUDIO')! as LinkWelcome;
       expect(event.pcName, 'STUDIO');
       expect(event.activeTake, 'take-7');
+      expect(event.configure, isNull);
     });
+
+    test(
+      'a welcome message with configure maps ConfigureParams to CameraConfig',
+      () {
+        const msg = pl.WelcomeMessage(
+          protocol: 2,
+          shared: 'abc1234',
+          session: '0123456789abcdef0123456789abcdef',
+          ackSeq: 12,
+          take: 'take-resume',
+          configure: pl.ConfigureParams(
+            lens: 'back-wide',
+            widthPx: 1920,
+            heightPx: 1080,
+            fps: 60,
+            mbps: 24,
+            keyIntervalS: 1,
+          ),
+        );
+        final event = mapControlMessage(msg, pcName: 'STUDIO')! as LinkWelcome;
+        expect(event.activeTake, 'take-resume');
+        expect(event.configure, isA<CameraConfig>());
+        expect(event.configure!.lens, 'back-wide');
+        expect(event.configure!.width, 1920);
+        expect(event.configure!.height, 1080);
+        expect(event.configure!.fps, 60);
+        expect(event.configure!.mbps, 24);
+        expect(event.configure!.keyIntervalS, 1);
+      },
+    );
 
     test('a configure message maps to LinkConfigure with camera config', () {
       const msg = pl.ConfigureMessage(

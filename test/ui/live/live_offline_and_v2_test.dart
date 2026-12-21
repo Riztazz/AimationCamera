@@ -405,6 +405,146 @@ void main() {
       expect(capture.isStreamingPaused, isFalse);
       expect(camera.streamingPaused, isFalse);
     });
+
+    test('LinkWelcome applies welcome.configure on unconfigured reconnect (cached or live) and skips reconfigure once already configured', () async {
+      final resumeCfg = CameraConfig(
+        lens: 'back-wide',
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        mbps: 24,
+        keyIntervalS: 1,
+      );
+
+      // Case 1: welcome.configure cached before LiveViewModel.start().
+      {
+        final camera = FakeCameraBackend(
+          frameInterval: const Duration(hours: 1),
+        );
+        addTearDown(camera.dispose);
+        final link = FakeLinkClient();
+        addTearDown(link.dispose);
+        final vm = LiveViewModel(
+          camera: camera,
+          link: link,
+          store: MemoryPairingStore(),
+        );
+        addTearDown(vm.dispose);
+
+        link.emit(
+          LinkWelcome(
+            pcName: 'PC',
+            activeTake: 'take-resumed',
+            configure: resumeCfg,
+          ),
+        );
+        await vm.start();
+        await _settle();
+
+        expect(camera.configureCalls, 1);
+        expect(camera.calls, <String>['configure', 'start', 'keyFrame']);
+        expect(vm.state.isRecording, isTrue);
+        expect(vm.state.width, 1920);
+        expect(vm.state.height, 1080);
+        expect(vm.state.fps, 60);
+        expect(link.sentSettings, hasLength(1));
+      }
+
+      // Case 2: welcome.configure arrives after start() before any configure,
+      // then a second welcome on auto-reconnect skips duplicate reconfigure.
+      {
+        final camera = FakeCameraBackend(
+          frameInterval: const Duration(hours: 1),
+        );
+        addTearDown(camera.dispose);
+        final link = FakeLinkClient();
+        addTearDown(link.dispose);
+        final vm = LiveViewModel(
+          camera: camera,
+          link: link,
+          store: MemoryPairingStore(),
+        );
+        addTearDown(vm.dispose);
+
+        await vm.start();
+        expect(camera.configureCalls, 0);
+
+        link.emit(
+          LinkWelcome(
+            pcName: 'PC',
+            activeTake: 'take-live-resume',
+            configure: resumeCfg,
+          ),
+        );
+        await _settle();
+        expect(camera.configureCalls, 1);
+        expect(vm.state.isRecording, isTrue);
+        expect(vm.state.width, 1920);
+        expect(vm.state.fps, 60);
+
+        // Second welcome after camera is already configured must not reconfigure.
+        link.emit(
+          LinkWelcome(
+            pcName: 'PC',
+            activeTake: 'take-live-resume',
+            configure: resumeCfg,
+          ),
+        );
+        await _settle();
+        expect(camera.configureCalls, 1);
+      }
+    });
+
+    test('LinkWelcome ignores activeTake already finalized locally (complete: true) so Disconnect stays enabled and future Configure works', () async {
+      final dir = Directory.systemTemp.createTempSync('aimcam_done_take_');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final takeStore = TakeStoreRepository.open(takesDir: dir);
+      addTearDown(takeStore.close);
+      takeStore.store.startTake('take-saved-local', isLive: false);
+      takeStore.store.finishTake('take-saved-local', complete: true);
+
+      final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+      addTearDown(camera.dispose);
+      final link = FakeLinkClient();
+      addTearDown(link.dispose);
+      final vm = LiveViewModel(
+        camera: camera,
+        link: link,
+        store: MemoryPairingStore(),
+        takeStore: takeStore,
+      );
+      addTearDown(vm.dispose);
+
+      await vm.start();
+      link.emit(
+        const LinkWelcome(pcName: 'PC', activeTake: 'take-saved-local'),
+      );
+      await _settle();
+
+      expect(vm.state.isRecording, isFalse);
+      expect(vm.state.canDisconnect, isTrue);
+
+      // Future Configure must succeed instead of failing with camera.configure.recording.
+      link.emit(
+        LinkConfigure(
+          CameraConfig(
+            lens: 'back-wide',
+            width: 1280,
+            height: 720,
+            fps: 30,
+            mbps: 12,
+            keyIntervalS: 1,
+          ),
+          cmdId: 55,
+        ),
+      );
+      await _settle();
+      expect(camera.configureCalls, 1);
+      expect(link.sentErrors, isEmpty);
+      expect(link.sentSettings, hasLength(1));
+    });
   });
 
   group('Stop & Save Locally and Disconnect guard (#7950)', () {

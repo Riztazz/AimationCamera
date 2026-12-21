@@ -217,13 +217,9 @@ final class TakesViewModel extends ChangeNotifier {
           ),
         );
       case LinkUploadProgress(:final take, :final ackSeq, :final totalSeq):
-        if (_state.uploadingTake == null || _state.uploadingTake == take) {
+        if (_state.uploadingTake == take) {
           _setState(
-            _state.copyWith(
-              uploadingTake: take,
-              uploadAckSeq: ackSeq,
-              uploadTotalSeq: totalSeq,
-            ),
+            _state.copyWith(uploadAckSeq: ackSeq, uploadTotalSeq: totalSeq),
           );
         }
       case LinkUploadEnded(:final take, :final aborted):

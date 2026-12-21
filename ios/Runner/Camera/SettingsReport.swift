@@ -115,6 +115,7 @@ enum SettingsReport {
 
     return [
       "type": "settings",
+      "replyTo": NSNull(),
       "lens": stream.lens,
       "w": Int(stream.width),
       "h": Int(stream.height),

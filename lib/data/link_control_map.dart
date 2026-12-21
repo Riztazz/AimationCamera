@@ -13,7 +13,16 @@ LinkEvent? mapControlMessage(
     LinkWelcome(
       pcName: pcName,
       activeTake: take,
-      configure: configure,
+      configure: configure == null
+          ? null
+          : CameraConfig(
+              lens: configure.lens,
+              width: configure.widthPx,
+              height: configure.heightPx,
+              fps: configure.fps,
+              mbps: configure.mbps,
+              keyIntervalS: configure.keyIntervalS,
+            ),
       savedTakes: savedTakes,
     ),
   pl.ConfigureMessage() => LinkConfigure(

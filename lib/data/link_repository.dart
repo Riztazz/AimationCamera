@@ -219,6 +219,14 @@ final class LinkRepository implements LinkClient {
     _errorSub = link.client.errors.listen((err) {
       _lastClientError = err;
       _log.warn('link: error (${err.id}): ${err.message}');
+      if (_uploadingTake != null &&
+          (!link.client.isUploading ||
+              err.id.startsWith('link.spool.') ||
+              err.id.startsWith('phone.upload.') ||
+              err.id == 'link.media.stall' ||
+              err.id == 'link.send')) {
+        _finishActiveUpload(aborted: true);
+      }
       _emit(LinkError(id: err.id, message: err.message, fix: err.fix));
     });
     _sub = link.client.incoming.listen(
@@ -241,6 +249,7 @@ final class LinkRepository implements LinkClient {
     switch (state) {
       case pl.LinkConnectionState.reconnecting:
         _wasReconnecting = true;
+        _finishActiveUpload(aborted: true);
         _log.warn('link: reconnecting to $_pcName');
       case pl.LinkConnectionState.connected:
         if (_wasReconnecting) {
@@ -249,27 +258,31 @@ final class LinkRepository implements LinkClient {
         }
       case pl.LinkConnectionState.closed:
         _wasReconnecting = false;
+        _finishActiveUpload(aborted: true);
         _poller.stop();
     }
   }
 
   void _onUploadStateChanged(bool uploading) {
     if (uploading) {
-      final take = _pendingUploadTake ?? '';
+      final take = _client?.client.activeUploadTake ?? _pendingUploadTake ?? '';
+      final ackSeq = _client?.client.activeUploadAckSeq ?? _pendingUploadAckSeq;
       _uploadingTake = take;
       _uploadAborted = false;
       final manifest = _takeStore.manifestFor(take);
       _emit(
         LinkUploadStarted(
           take: take,
-          ackSeq: _pendingUploadAckSeq,
+          ackSeq: ackSeq,
           totalSeq: manifest?.lastSeq ?? 0,
           totalBytes: manifest?.bytes ?? 0,
         ),
       );
       return;
     }
-    _finishActiveUpload(aborted: _uploadAborted);
+    if (_uploadAborted) {
+      _finishActiveUpload(aborted: true);
+    }
   }
 
   void _finishActiveUpload({required bool aborted}) {
@@ -303,12 +316,15 @@ final class LinkRepository implements LinkClient {
         _pendingUploadTake = take;
         _pendingUploadAckSeq = ackSeq;
         _uploadAborted = false;
-      case pl.UploadAbortMessage():
+      case pl.UploadAbortMessage(:final take):
         _uploadAborted = true;
+        if (_uploadingTake == null || _uploadingTake == take) {
+          _finishActiveUpload(aborted: true);
+        }
       case pl.AckMessage(:final stream, :final take, :final seq)
           when stream == pl.uploadMediaStream:
-        final active = take.isNotEmpty ? take : (_uploadingTake ?? '');
-        if (active.isNotEmpty) {
+        final active = _uploadingTake;
+        if (active != null && (take.isEmpty || take == active)) {
           final totalSeq = _takeStore.manifestFor(active)?.lastSeq ?? 0;
           _emit(
             LinkUploadProgress(take: active, ackSeq: seq, totalSeq: totalSeq),

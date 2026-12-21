@@ -144,4 +144,53 @@ void main() {
     await camera.dispose();
     await link.dispose();
   });
+
+  testWidgets(
+    'LiveView wraps root in PopScope(canPop: false) so back/swipe pop cannot bypass Disconnect',
+    (WidgetTester tester) async {
+      final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+      final link = FakeLinkClient();
+      final vm = LiveViewModel(
+        camera: camera,
+        link: link,
+        store: MemoryPairingStore(),
+      );
+      await vm.start();
+
+      final navKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navKey,
+          home: const Scaffold(body: Text('Pair root')),
+        ),
+      );
+      navKey.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => LiveView(
+            viewModel: vm,
+            onOpenSettings: () {},
+            onDisconnected: () => navKey.currentState!.pop(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final popScope = tester.widget<PopScope>(find.byType(PopScope));
+      expect(popScope.canPop, isFalse);
+
+      await navKey.currentState!.maybePop();
+      await tester.pumpAndSettle();
+      expect(
+        navKey.currentState!.canPop(),
+        isTrue,
+        reason: 'LiveView route stays on the stack when maybePop is invoked',
+      );
+      expect(find.byType(LiveView), findsOneWidget);
+
+      await vm.disconnect();
+      vm.dispose();
+      await camera.dispose();
+      await link.dispose();
+    },
+  );
 }

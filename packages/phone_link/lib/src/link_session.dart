@@ -394,6 +394,8 @@ extension _PhoneLinkSession on PhoneLinkClient {
         _welcomed = true;
         _attemptWelcomed = true;
         _outbox.store?.reconcileSavedTakes(savedTakes);
+        _outbox.store?.reconcileActiveTake(take);
+        _outbox.pruneLiveRecordedCache();
         if (take != null) {
           final existing = _outbox.store?.manifestFor(take);
           if (existing == null || !existing.complete) {

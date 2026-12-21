@@ -55,6 +55,9 @@ final class UploadEngine {
   /// Take ID currently uploading, or null.
   String? get activeTake => _activeTake;
 
+  /// Highest acknowledged sequence number for the active upload.
+  int get ackedSeq => _ackedSeq;
+
   /// Current bytes sent on `stream=1` awaiting `ack(stream=1)`.
   int get inFlightBytes => _inFlightBytes;
 

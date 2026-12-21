@@ -93,6 +93,7 @@ void main() {
     addTearDown(client.close);
 
     final ctrl = await pc.controlSocket;
+    final welcomed = client.incoming.firstWhere((m) => m is WelcomeMessage);
     ctrl.add(
       const WelcomeMessage(
         protocol: 1,
@@ -101,6 +102,7 @@ void main() {
         take: null,
       ).toJsonString(),
     );
+    await welcomed.timeout(const Duration(seconds: 2));
 
     final payload = Uint8List(4096);
     client.sendMediaFrame(

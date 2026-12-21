@@ -113,7 +113,10 @@ final class LiveViewModel extends ChangeNotifier {
       Err() => null,
     };
     if (!_isLive(session)) return;
-    final initialLens = _link.lastConfigure?.config.lens ?? 'back-wide';
+    final initialLens =
+        _link.lastConfigure?.config.lens ??
+        _link.lastWelcome?.configure?.lens ??
+        'back-wide';
     final orient = _capture.lensOrientation(initialLens);
     _setState(
       LiveState(
@@ -143,31 +146,40 @@ final class LiveViewModel extends ChangeNotifier {
     final record = _link.lastRecord;
     final calibrate = _link.lastCalibrate;
     final activeUpload = _link.activeUpload;
-    if (welcome != null) _onLinkEvent(welcome);
+    if (welcome != null) _handleWelcome(welcome, applyConfigure: false);
     if (status != null) _onLinkEvent(status);
     if (linkError != null) _onLinkEvent(linkError);
     if (disconnected != null) {
       _onLinkEvent(disconnected);
       return;
     }
-    if (configure != null) {
-      final cfgOrient = _capture.lensOrientation(configure.config.lens);
+    final initialConfig = configure?.config ?? welcome?.configure;
+    if (initialConfig != null) {
+      final cfgOrient = _capture.lensOrientation(initialConfig.lens);
       _setState(
         _state.copyWith(
-          lensId: configure.config.lens,
+          lensId: initialConfig.lens,
           lensFacing: cfgOrient.facing,
           sensorOrientationDeg: cfgOrient.orientationDeg,
-          width: configure.config.width,
-          height: configure.config.height,
-          fps: configure.config.fps,
+          width: initialConfig.width,
+          height: initialConfig.height,
+          fps: initialConfig.fps,
         ),
       );
     }
     final opened = _capture.enqueue(
-      () => configure != null
-          ? _applyConfigure(configure.config, configure.cmdId, session)
+      () => initialConfig != null
+          ? _applyConfigure(initialConfig, configure?.cmdId, session)
           : _startCapture(session),
     );
+    if (_recordingTake != null && record == null) {
+      unawaited(
+        _capture.enqueue(() async {
+          if (!_isLive(session)) return;
+          await _askKeyFrame();
+        }),
+      );
+    }
     if (set != null) _onLinkEvent(set);
     if (record != null) _onLinkEvent(record);
     if (calibrate != null) _onLinkEvent(calibrate);
@@ -519,7 +531,7 @@ final class LiveViewModel extends ChangeNotifier {
 
   Future<void> _applyConfigure(
     CameraConfig config,
-    int cmdId,
+    int? cmdId,
     int session,
   ) async {
     final reply = await _capture.configure(config);

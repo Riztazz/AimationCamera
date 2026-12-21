@@ -256,5 +256,29 @@ void main() {
       expect(settings.fps, 60);
       expect(settings.refused.single.field, 'fps');
     });
+
+    test('native settings with replyTo null parse cleanly', () {
+      final map =
+          jsonDecode(_golden('control-settings.json')) as Map<String, Object?>;
+      map['replyTo'] = null;
+      final result = settingsFromNative(jsonEncode(map), 'camera.configure');
+      expect(result, isA<Ok<SettingsMessage>>());
+      expect((result as Ok<SettingsMessage>).value.replyTo, isNull);
+    });
+
+    test('native settings omitting replyTo default replyTo to null and parse cleanly', () {
+      final text = _withoutField(_golden('control-settings.json'), 'replyTo');
+      final cfgRes = settingsFromNative(text, 'camera.configure');
+      expect(
+        cfgRes,
+        isA<Ok<SettingsMessage>>(),
+        reason: 'missing replyTo from native Swift defaults to null',
+      );
+      expect((cfgRes as Ok<SettingsMessage>).value.replyTo, isNull);
+
+      final setRes = settingsFromNative(text, 'camera.set');
+      expect(setRes, isA<Ok<SettingsMessage>>());
+      expect((setRes as Ok<SettingsMessage>).value.replyTo, isNull);
+    });
   });
 }

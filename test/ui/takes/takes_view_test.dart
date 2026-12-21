@@ -195,4 +195,55 @@ void main() {
     expect(camera.streamingPaused, isFalse);
     expect(find.byKey(const Key('takes.uploadingCard')), findsNothing);
   });
+
+  test('TakesViewModel ignores trailing LinkUploadProgress when idle or for another take', () async {
+    final dir = Directory.systemTemp.createTempSync('aimcam_takes_ack_');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final takeStore = TakeStoreRepository.open(takesDir: dir);
+    addTearDown(takeStore.close);
+    _seedTake(takeStore, 'take-a', complete: true);
+    _seedTake(takeStore, 'take-b', complete: true);
+
+    final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+    addTearDown(camera.dispose);
+    final link = FakeLinkClient();
+    addTearDown(link.dispose);
+    final vm = TakesViewModel(takeStore: takeStore, link: link, camera: camera);
+    addTearDown(vm.dispose);
+
+    // Trailing progress while idle must NOT resurrect stuck uploading state.
+    link.emit(
+      const LinkUploadProgress(take: 'take-a', ackSeq: 10, totalSeq: 10),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(vm.state.isUploading, isFalse);
+    expect(vm.state.uploadingTake, isNull);
+
+    // Progress for a different take during active upload is ignored.
+    link.emit(const LinkUploadStarted(take: 'take-a', ackSeq: 0, totalSeq: 10));
+    link.emit(
+      const LinkUploadProgress(take: 'take-b', ackSeq: 9, totalSeq: 10),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(vm.state.uploadingTake, 'take-a');
+    expect(vm.state.uploadAckSeq, 0);
+
+    // Matching take updates progress cleanly.
+    link.emit(
+      const LinkUploadProgress(take: 'take-a', ackSeq: 6, totalSeq: 10),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(vm.state.uploadAckSeq, 6);
+
+    // After Saved clears upload state, another trailing progress is ignored.
+    link.emit(const LinkSaved('take-a', cmdId: 2));
+    link.emit(
+      const LinkUploadProgress(take: 'take-a', ackSeq: 10, totalSeq: 10),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(vm.state.isUploading, isFalse);
+    expect(vm.state.uploadingTake, isNull);
+  });
 }

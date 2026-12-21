@@ -227,6 +227,12 @@ final class PhoneLinkClient {
   /// Whether a `stream=1` offline take upload is currently active.
   bool get isUploading => _uploadEngine?.isUploading ?? false;
 
+  /// Take ID currently uploading on `stream=1`, or null.
+  String? get activeUploadTake => _uploadEngine?.activeTake;
+
+  /// Highest acknowledged sequence number for the active `stream=1` upload.
+  int get activeUploadAckSeq => _uploadEngine?.ackedSeq ?? 0;
+
   /// Completes when the link permanently closes.
   Future<void> get done => _done.future;
 

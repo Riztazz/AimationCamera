@@ -43,6 +43,7 @@ final class CaptureController {
   StreamSubscription<CalibrationGyroBatch>? _gyroSub;
   StreamSubscription<String>? _cameraLogSub;
 
+  CameraConfig? _lastConfigure;
   pl.SettingsMessage? _lastSettings;
   CapabilityReport? _lastReport;
   List<LensInfo> _lenses = const <LensInfo>[];
@@ -53,6 +54,9 @@ final class CaptureController {
   int _fallbackCaptureTimeNs = 0;
   bool _streamingPaused = false;
   bool _disposed = false;
+
+  /// Most recently applied camera stream configuration, if any.
+  CameraConfig? get lastConfigure => _lastConfigure;
 
   /// Most recently applied camera settings snapshot, if any.
   pl.SettingsMessage? get lastSettings => _lastSettings;
@@ -114,6 +118,7 @@ final class CaptureController {
   Future<Result<pl.SettingsMessage>> configure(CameraConfig config) async {
     final res = await _camera.configure(config);
     if (res case Ok(:final value)) {
+      _lastConfigure = config;
       _lastSettings = value;
     }
     return res;
@@ -360,6 +365,7 @@ final class CaptureController {
   /// [TakeStoreRepository] (`complete: true`) so it appears in `TakesView`.
   Future<String?> stopAndSaveLocally(String? activeTake) async {
     final fallback = _disconnectedFallbackTake;
+    _lastConfigure = null;
     _disconnectedFallbackTake = null;
     final take = fallback ?? activeTake;
     if (take == null) return null;
@@ -400,6 +406,7 @@ final class CaptureController {
     stopFrames();
     stopCameraLogs();
     stopCalibrationGyro();
+    _lastConfigure = null;
     _disconnectedFallbackTake = null;
     _activeOfflineTake = null;
     if (_streamingPaused) {

@@ -6,6 +6,22 @@ batch, and MAJOR stays `0` during the prototype. `ios.yml` passes the semver as
 `--build-name` and `--dart-define=APP_VERSION`, and `$GITHUB_RUN_NUMBER` as
 `--build-number`.
 
+## 0.3.1
+
+- Issues:
+  - `#8072` Cold-audit bugfix pass on `0.3.0`:
+    - `SettingsReport.swift` and `camera_native_json.dart`: emit `"replyTo": NSNull()` in Swift and default missing `replyTo` to `null` in Dart so real iOS `configure`/`set` replies parse cleanly under Protocol v2.
+    - `LinkWelcome` and `LiveViewModel`: map `WelcomeMessage.configure` to `CameraConfig` and apply it when reconnecting during an active take before capture starts; skip resuming `activeTake` when already finalized locally (`complete: true`).
+    - `PhoneLinkClient` and `TakeStore`: on `welcome`, finish stale live takes as interrupted (`complete: false`), evict unacknowledged frames of other takes so `spoolSeconds` drops to `0.0` and abandoned frames never drain onto `stream=0`, then send `takesList`.
+    - `LinkRepository` and `TakesViewModel`: hold active `stream=1` upload state across pump EOF until PC `saved`, explicit abort, error, or disconnect; ignore trailing `ack(stream=1)` outside an active upload and guard `TakesViewModel` progress strictly on `uploadingTake == take`.
+    - `LiveView`: wrap root in `PopScope(canPop: false)` so iOS left-edge back swipe cannot bypass the guarded Disconnect / Done button.
+- What to test:
+  - Real iOS `configure` and `set` commands succeed without `camera.configure.shape` or `camera.set.shape`.
+  - Reconnecting from PairView into an active take applies `welcome.configure` and streams frames; reconnecting after Stop & Save Locally keeps Disconnect/Takes enabled.
+  - Abandoned live takes after reconnect appear in Saved Takes and PC `takesList` with `spool_s = 0.0`.
+  - Offline upload stays in Uploading state until PC `saved` and ignores trailing `ack(stream=1)` packets.
+  - iOS left-edge swipe on LiveView does not pop the screen.
+
 ## 0.3.0
 
 - Design: 460 (Protocol v2, offline capture, persistent TakeStore, and reliability hardening)

@@ -448,4 +448,34 @@ void main() {
     }
     expect(seqs, <int>[3, 4]);
   });
+
+  test('reconcileActiveTake finishes stale live takes as incomplete and evicts only other takes from unacked', () {
+    final store = TakeStore.open(tempDir);
+    addTearDown(store.close);
+    store.startTake('take-old', isLive: true);
+    final payload = Uint8List(32);
+    for (var seq = 1; seq <= 3; seq++) {
+      store.record(
+        testFrameHeader(
+          kind: seq == 1 ? FrameKind.key : FrameKind.delta,
+          seq: seq,
+          frameIndex: seq - 1,
+          captureTimeNs: seq * 1_000_000_000,
+          payloadBytes: payload.length,
+        ),
+        payload,
+      );
+    }
+    expect(store.listTakes(), isEmpty, reason: 'live take hidden while live');
+    expect(store.spoolSeconds, closeTo(2.0, 1e-6));
+
+    final stale = store.reconcileActiveTake(null);
+    expect(stale, <String>['take-old']);
+    expect(store.spoolSeconds, 0.0);
+    expect(store.isEmpty, isTrue);
+    final listed = store.listTakes();
+    expect(listed, hasLength(1));
+    expect(listed.single.take, 'take-old');
+    expect(listed.single.complete, isFalse);
+  });
 }

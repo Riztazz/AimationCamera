@@ -6,24 +6,8 @@ extension _LiveLinkEvents on LiveViewModel {
   void _onLinkEvent(LinkEvent event) {
     if (_disposed || _stopped) return;
     switch (event) {
-      case LinkWelcome(:final pcName, :final activeTake):
-        _recordingTake = activeTake;
-        if (activeTake != null) {
-          if (_recTimer == null || !_recTimer!.isActive) {
-            _startRecTimer();
-          }
-          unawaited(_askKeyFrame());
-        } else {
-          _cancelRecTimer();
-        }
-        _setState(
-          _state.copyWith(
-            pcName: pcName,
-            isRecording: activeTake != null,
-            canStopAndSaveLocally: false,
-            recordingSeconds: activeTake == null ? 0 : _state.recordingSeconds,
-          ),
-        );
+      case final LinkWelcome welcome:
+        _handleWelcome(welcome, applyConfigure: true);
       case LinkConfigure(:final config, :final cmdId):
         if (_recordingTake != null) {
           _refuseConfigureWhileRecording(config, cmdId);
@@ -138,14 +122,9 @@ extension _LiveLinkEvents on LiveViewModel {
           }),
         );
       case LinkUploadProgress(:final take, :final ackSeq, :final totalSeq):
-        if (_state.isUploading &&
-            (_state.uploadingTake == null || _state.uploadingTake == take)) {
+        if (_state.isUploading && _state.uploadingTake == take) {
           _setState(
-            _state.copyWith(
-              uploadingTake: take,
-              uploadAckSeq: ackSeq,
-              uploadTotalSeq: totalSeq,
-            ),
+            _state.copyWith(uploadAckSeq: ackSeq, uploadTotalSeq: totalSeq),
           );
         }
       case LinkUploadEnded():
@@ -239,6 +218,67 @@ extension _LiveLinkEvents on LiveViewModel {
             disconnectedReason: reason,
           ),
         );
+    }
+  }
+
+  /// Applies a [LinkWelcome] event: skips resuming a take already finalized
+  /// locally (`complete: true`), and applies `welcome.configure` when the
+  /// camera has not yet been configured for this session.
+  void _handleWelcome(LinkWelcome event, {required bool applyConfigure}) {
+    final activeTake = event.activeTake;
+    final completedLocally =
+        activeTake != null &&
+        (_takeStore.manifestFor(activeTake)?.complete ?? false);
+    final effectiveTake = completedLocally ? null : activeTake;
+    _recordingTake = effectiveTake;
+    if (effectiveTake != null) {
+      if (_recTimer == null || !_recTimer!.isActive) {
+        _startRecTimer();
+      }
+    } else {
+      _cancelRecTimer();
+    }
+    final resumeConfig =
+        applyConfigure &&
+            event.configure != null &&
+            _capture.lastConfigure == null &&
+            _link.lastConfigure == null
+        ? event.configure
+        : null;
+    final orient = resumeConfig == null
+        ? null
+        : _capture.lensOrientation(resumeConfig.lens);
+    _setState(
+      _state.copyWith(
+        pcName: event.pcName,
+        isRecording: effectiveTake != null,
+        canStopAndSaveLocally: false,
+        recordingSeconds: effectiveTake == null ? 0 : _state.recordingSeconds,
+        lensId: resumeConfig?.lens,
+        lensFacing: orient?.facing,
+        sensorOrientationDeg: orient?.orientationDeg,
+        width: resumeConfig?.width,
+        height: resumeConfig?.height,
+        fps: resumeConfig?.fps,
+      ),
+    );
+    final session = _session;
+    if (resumeConfig != null) {
+      unawaited(
+        _capture.enqueue(() async {
+          if (!_isLive(session)) return;
+          await _applyConfigure(resumeConfig, null, session);
+          if (!_isLive(session) || effectiveTake == null) return;
+          await _askKeyFrame();
+        }),
+      );
+    } else if (applyConfigure && effectiveTake != null) {
+      unawaited(
+        _capture.enqueue(() async {
+          if (!_isLive(session)) return;
+          await _askKeyFrame();
+        }),
+      );
     }
   }
 

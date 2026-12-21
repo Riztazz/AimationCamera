@@ -51,7 +51,11 @@ Result<pl.SettingsMessage> settingsFromNative(String text, String callId) {
   if (decoded case final Err<Map<String, Object?>> err) {
     return err.retype();
   }
-  return switch (pl.ControlMessage.parse(text)) {
+  final normalized = <String, Object?>{
+    'replyTo': null,
+    ...(decoded as Ok<Map<String, Object?>>).value,
+  };
+  return switch (pl.ControlMessage.parse(jsonEncode(normalized))) {
     Ok(value: final pl.SettingsMessage settings) => switch (_missingModeValue(
       settings,
     )) {

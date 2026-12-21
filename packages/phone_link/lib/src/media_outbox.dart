@@ -108,6 +108,20 @@ final class MediaOutbox {
     _buffering = true;
   }
 
+  /// Drops cached live packets that were evicted from [store] during `welcome` reconciliation.
+  void pruneLiveRecordedCache() {
+    final activeStore = store;
+    if (activeStore == null || _liveRecordedCache.isEmpty) return;
+    _liveRecordedCache.removeWhere((seq, packet) {
+      if (activeStore.containsSeq(seq)) return false;
+      _liveRecordedCacheBytes = (_liveRecordedCacheBytes - packet.length).clamp(
+        0,
+        _liveRecordedCacheBytes,
+      );
+      return true;
+    });
+  }
+
   /// Applies [ackSeq] to [store] and drains stored + preview packets in ascending `seq` order with backpressure.
   Future<Result<void>> drainOnWelcome(
     int ackSeq, {

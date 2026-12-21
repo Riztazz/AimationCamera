@@ -1,5 +1,3 @@
-import 'package:phone_link/phone_link.dart' as pl;
-
 import 'camera_api.g.dart';
 
 /// Visual cue requested by AImation (`cue` control message).
@@ -62,7 +60,7 @@ final class LinkWelcome extends LinkEvent {
   final String? activeTake;
 
   /// Optional camera configuration carried on take resume.
-  final pl.ConfigureParams? configure;
+  final CameraConfig? configure;
 
   /// Take IDs confirmed saved on the PC for local reconciliation.
   final List<String> savedTakes;

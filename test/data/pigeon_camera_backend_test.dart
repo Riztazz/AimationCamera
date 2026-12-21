@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:aimation_camera/data/camera_api.g.dart';
@@ -21,10 +22,15 @@ String _golden(String name) {
 
 /// Answers each call with the golden bytes, or throws [scanError] on scan.
 final class _GoldenCameraApi extends CameraApi {
-  _GoldenCameraApi({this.scanError, this.frameStream});
+  _GoldenCameraApi({
+    this.scanError,
+    this.frameStream,
+    this.omitSettingsReplyTo = false,
+  });
 
   final PlatformException? scanError;
   final Stream<EncodedFrame>? frameStream;
+  final bool omitSettingsReplyTo;
   CameraConfig? lastConfig;
   CameraControls? lastControls;
   int startCalls = 0;
@@ -51,16 +57,24 @@ final class _GoldenCameraApi extends CameraApi {
     ),
   ];
 
+  String _settingsJson() {
+    final text = _golden('control-settings.json');
+    if (!omitSettingsReplyTo) return text;
+    final map = jsonDecode(text) as Map<String, Object?>;
+    map.remove('replyTo');
+    return jsonEncode(map);
+  }
+
   @override
   Future<String> configure(CameraConfig config) async {
     lastConfig = config;
-    return _golden('control-settings.json');
+    return _settingsJson();
   }
 
   @override
   Future<String> set(CameraControls controls) async {
     lastControls = controls;
-    return _golden('control-settings.json');
+    return _settingsJson();
   }
 
   @override
@@ -238,4 +252,29 @@ void main() {
     expect(err.message, 'Gone', reason: 'preserves platform error message');
     expect(err.fix, 'Grant camera permission and retry.');
   });
+
+  test(
+    'configure and set parse native settings JSON omitting replyTo',
+    () async {
+      final backend = PigeonCameraBackend(
+        api: _GoldenCameraApi(omitSettingsReplyTo: true),
+      );
+      final cfgRes = await backend.configure(
+        CameraConfig(
+          lens: 'back-wide',
+          width: 1920,
+          height: 1080,
+          fps: 60,
+          mbps: 24,
+          keyIntervalS: 1,
+        ),
+      );
+      expect(cfgRes, isA<Ok<SettingsMessage>>());
+      expect((cfgRes as Ok<SettingsMessage>).value.replyTo, isNull);
+
+      final setRes = await backend.set(CameraControls(torch: false));
+      expect(setRes, isA<Ok<SettingsMessage>>());
+      expect((setRes as Ok<SettingsMessage>).value.replyTo, isNull);
+    },
+  );
 }

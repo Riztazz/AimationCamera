@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -927,5 +928,246 @@ void main() {
     );
     expect(calOffAck.ok, isTrue);
     expect(camera.calibrationGyroEnabled, isFalse);
+  });
+
+  test('5. Upload holds isUploading across pump EOF until PC Saved, ignores trailing Ack(stream=1), and ends cleanly on PC UploadAbort', () async {
+    final pc = await _ProtocolV2MockPc.start(certDir);
+    addTearDown(pc.close);
+    final storeDir = Directory.systemTemp.createTempSync('aimcam_e2e_5_');
+    addTearDown(() {
+      if (storeDir.existsSync()) storeDir.deleteSync(recursive: true);
+    });
+
+    final takeStore = TakeStoreRepository.open(takesDir: storeDir);
+    addTearDown(takeStore.close);
+    final camera = FakeCameraBackend(frameInterval: const Duration(hours: 1));
+    addTearDown(camera.dispose);
+    final repo = LinkRepository(
+      takeStore: takeStore,
+      wsPort: pc.server.port,
+      statusInterval: const Duration(milliseconds: 50),
+      readDeviceStatus: camera.deviceStatus,
+      readHostTimeNs: camera.hostTimeNs,
+    );
+    addTearDown(repo.dispose);
+    final capture = CaptureController(
+      camera: camera,
+      link: repo,
+      takeStore: takeStore,
+    );
+    addTearDown(capture.dispose);
+    final liveVm = LiveViewModel(
+      camera: camera,
+      link: repo,
+      store: MemoryPairingStore(),
+      takeStore: takeStore,
+      capture: capture,
+    );
+    addTearDown(liveVm.dispose);
+    final takesVm = TakesViewModel(
+      takeStore: takeStore,
+      link: repo,
+      capture: capture,
+    );
+    addTearDown(takesVm.dispose);
+
+    final scan = (await camera.scan() as Ok<CapabilityReport>).value;
+    final helloMap = scan.toFilteredHello(const PhoneSendPrefs());
+    final parsedHello =
+        (pl.ControlMessage.parse(
+              jsonEncode(helloMap),
+            ) as Ok<pl.ControlMessage>).value
+            as pl.HelloMessage;
+    const settings = pl.SettingsMessage(
+      lens: 'back-wide',
+      widthPx: 1920,
+      heightPx: 1080,
+      fps: 60,
+      mbps: 24,
+      keyIntervalS: 1,
+      zoom: 1.0,
+      focus: pl.FocusControl(mode: pl.FocusMode.auto),
+      shutter: pl.ShutterControl(mode: pl.ShutterMode.auto),
+      iso: pl.IsoControl(mode: pl.IsoMode.auto),
+      whiteBalance: pl.WhiteBalanceMode.auto,
+      stabilization: 'off',
+      torch: false,
+      refused: <pl.RefusedSetting>[],
+    );
+    void seedSmallTake(String takeId) {
+      takeStore.store.startTake(
+        takeId,
+        hello: parsedHello,
+        settings: settings,
+        lens: 'back-wide',
+        facing: 'back',
+        sensorOrientationDeg: 90,
+        widthPx: 1920,
+        heightPx: 1080,
+        fps: 60,
+        isLive: false,
+      );
+      final payload = Uint8List(128);
+      for (var seq = 1; seq <= 2; seq++) {
+        takeStore.store.record(
+          pl.FrameHeader(
+            kind: seq == 1 ? pl.FrameKind.key : pl.FrameKind.delta,
+            flags: pl.FrameFlag.recorded,
+            seq: seq,
+            frameIndex: seq - 1,
+            captureTimeNs: seq * 16_000_000,
+            exposureNs: 4_000_000,
+            iso: 200.0,
+            lensPosition: 0.5,
+            fx: 1400.0,
+            fy: 1400.0,
+            cx: 960.0,
+            cy: 540.0,
+            zoom: 1.0,
+            widthPx: 1920,
+            heightPx: 1080,
+            gravity: (0.0, -1.0, 0.0),
+            rotationRateRadPerS: (0.0, 0.0, 0.0),
+            payloadBytes: payload.length,
+          ),
+          payload,
+        );
+      }
+      takeStore.store.record(
+        const pl.FrameHeader(
+          kind: pl.FrameKind.endOfTake,
+          flags: pl.FrameFlag.recorded,
+          seq: 3,
+          frameIndex: 2,
+          captureTimeNs: 48_000_000,
+          exposureNs: 0,
+          iso: 0.0,
+          lensPosition: 0.0,
+          fx: 0.0,
+          fy: 0.0,
+          cx: 0.0,
+          cy: 0.0,
+          zoom: 0.0,
+          widthPx: 0,
+          heightPx: 0,
+          gravity: (0.0, 0.0, 0.0),
+          rotationRateRadPerS: (0.0, 0.0, 0.0),
+          payloadBytes: 0,
+        ),
+        Uint8List(0),
+      );
+      takeStore.store.ack(3, take: takeId);
+      takeStore.store.finishTake(takeId, complete: true);
+    }
+
+    seedSmallTake('take-eof-wait');
+    seedSmallTake('take-pc-abort');
+
+    final pairing =
+        (PairingRecord.parseQrUrl(pc.qrUrl) as Ok<PairingRecord>).value;
+    expect(await repo.connect(pairing, helloMap), isA<Ok<void>>());
+    final hello = await pc.waitForControl<pl.HelloMessage>((_) => true);
+    await liveVm.start();
+    pc.send(
+      pl.WelcomeMessage(
+        protocol: pl.linkProtocol,
+        shared: hello.shared,
+        session: pc.controlSessions.single!,
+        ackSeq: 0,
+        take: null,
+      ),
+    );
+    await pc.waitForControl<pl.TakesListMessage>(
+      (m) => m.takes.any((t) => t.take == 'take-eof-wait'),
+    );
+
+    final progressEvents = <LinkUploadProgress>[];
+    final progressSub = repo.events.listen((e) {
+      if (e is LinkUploadProgress) progressEvents.add(e);
+    });
+    addTearDown(progressSub.cancel);
+
+    // Large window: all 3 packets pump immediately to EOF BEFORE any Saved!
+    pc.send(
+      const pl.UploadStartMessage(
+        cmdId: 100,
+        take: 'take-eof-wait',
+        ackSeq: 0,
+        windowBytes: 65536,
+      ),
+    );
+    await _waitUntil(
+      () => pc.uploadMedia.any((h) => h.kind == pl.FrameKind.endOfTake),
+      reason: 'upload pump reaches EOF before PC sends Saved',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    // Pump reached EOF, but PC has NOT sent Saved yet -> upload MUST stay active!
+    expect(
+      repo.isUploading,
+      isTrue,
+      reason: 'LinkRepository holds _uploadingTake across pump EOF until Saved',
+    );
+    expect(liveVm.state.isUploading, isTrue);
+    expect(takesVm.state.isUploading, isTrue);
+    expect(camera.streamingPaused, isTrue);
+
+    // Late window Ack before Saved still updates progress.
+    pc.send(
+      const pl.AckMessage(
+        stream: pl.uploadMediaStream,
+        take: 'take-eof-wait',
+        seq: 3,
+      ),
+    );
+    await _waitUntil(() => takesVm.state.uploadAckSeq == 3);
+
+    // PC confirms Saved -> upload ends cleanly and live capture resumes.
+    pc.send(const pl.SavedMessage(cmdId: 101, take: 'take-eof-wait'));
+    await _waitUntil(
+      () =>
+          !repo.isUploading &&
+          !liveVm.state.isUploading &&
+          !takesVm.state.isUploading &&
+          !camera.streamingPaused,
+      reason: 'Saved clears upload state and resumes live capture',
+    );
+
+    // Trailing Ack(stream=1) after Saved MUST be ignored by both LinkRepository and TakesViewModel!
+    final progressCountBeforeTrailing = progressEvents.length;
+    pc.send(
+      const pl.AckMessage(
+        stream: pl.uploadMediaStream,
+        take: 'take-eof-wait',
+        seq: 3,
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(
+      progressEvents.length,
+      progressCountBeforeTrailing,
+      reason: 'LinkRepository drops Ack(stream=1) when no upload is active',
+    );
+    expect(takesVm.state.isUploading, isFalse);
+    expect(takesVm.state.uploadingTake, isNull);
+
+    // PC UploadAbort on a paused/finished pump ends the upload cleanly.
+    pc.send(
+      const pl.UploadStartMessage(
+        cmdId: 102,
+        take: 'take-pc-abort',
+        ackSeq: 0,
+        windowBytes: 65536,
+      ),
+    );
+    await _waitUntil(() => repo.isUploading && takesVm.state.isUploading);
+    pc.send(const pl.UploadAbortMessage(cmdId: 103, take: 'take-pc-abort'));
+    await _waitUntil(
+      () =>
+          !repo.isUploading &&
+          !takesVm.state.isUploading &&
+          !camera.streamingPaused,
+      reason: 'UploadAbort clears uploading state and resumes streaming',
+    );
   });
 }

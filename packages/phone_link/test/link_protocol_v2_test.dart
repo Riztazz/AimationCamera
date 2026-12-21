@@ -733,4 +733,108 @@ void main() {
       reason: 'packets queued during upload drain once upload finishes',
     );
   });
+
+  test('welcome(take: null) finishes stale live takes as interrupted, evicts unacked frames, drops spoolSeconds to 0, and announces salvaged takes in takesList', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+    final storeDir = Directory.systemTemp.createTempSync('phone_link_stale_');
+    addTearDown(() {
+      if (storeDir.existsSync()) storeDir.deleteSync(recursive: true);
+    });
+    final store = TakeStore.open(storeDir);
+    addTearDown(store.close);
+
+    final secondCtrl = Completer<WebSocket>();
+    pc.onControl = (ws, msg) {
+      if (msg is HelloMessage && pc.controlConnections >= 2) {
+        if (!secondCtrl.isCompleted) secondCtrl.complete(ws);
+      }
+    };
+
+    final target = (parseLinkAddress(
+      pc.qrUrl,
+      wsPort: pc.server.port,
+    ) as Ok<LinkTarget>).value;
+    final client = (await PhoneLinkClient.connect(
+      target: target,
+      hello: goldenIphoneHello(),
+      takeStore: store,
+      reconnect: const ReconnectConfig(
+        retryEvery: Duration(milliseconds: 40),
+        retryFor: Duration(seconds: 3),
+      ),
+    ) as Ok<PhoneLinkClient>).value;
+    addTearDown(client.close);
+
+    final ctrl1 = await pc.controlSocket;
+    ctrl1.add(
+      WelcomeMessage(
+        protocol: linkProtocol,
+        shared: 'a1b2c3d',
+        session: client.sessionId,
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+
+    // Start a live take and drop the link while unacked frames are spooled.
+    store.startTake('take-abandoned', hello: goldenIphoneHello(), isLive: true);
+    final reconnecting = client.connectionStates.firstWhere(
+      (s) => s == LinkConnectionState.reconnecting,
+    );
+    await pc.dropMediaSocket();
+    await reconnecting.timeout(const Duration(seconds: 3));
+    final payload = Uint8List(64);
+    for (var seq = 1; seq <= 3; seq++) {
+      client.sendMediaFrame(
+        testFrameHeader(
+          kind: seq == 1 ? FrameKind.key : FrameKind.delta,
+          seq: seq,
+          frameIndex: seq - 1,
+          captureTimeNs: seq * 1_000_000_000,
+          payloadBytes: payload.length,
+        ),
+        payload,
+      );
+    }
+    expect(client.spoolSeconds, closeTo(2.0, 1e-6));
+    expect(store.listTakes(), isEmpty);
+
+    final mediaBeforeWelcome = pc.mediaHeaders.length;
+    final ctrl2 = await secondCtrl.future.timeout(const Duration(seconds: 3));
+    ctrl2.add(
+      WelcomeMessage(
+        protocol: linkProtocol,
+        shared: 'a1b2c3d',
+        session: client.sessionId,
+        ackSeq: 0,
+        take: null,
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(
+      client.spoolSeconds,
+      0.0,
+      reason: 'evicting abandoned take frames clears spoolSeconds immediately',
+    );
+    expect(
+      pc.mediaHeaders.length,
+      mediaBeforeWelcome,
+      reason: 'abandoned live frames do not drain onto stream=0 on welcome(take: null)',
+    );
+    final salvaged = store.listTakes();
+    expect(salvaged.map((t) => t.take), contains('take-abandoned'));
+    expect(
+      salvaged.singleWhere((t) => t.take == 'take-abandoned').complete,
+      isFalse,
+    );
+    final latestList = pc.controlMessages.whereType<TakesListMessage>().last;
+    expect(
+      latestList.takes.any((t) => t.take == 'take-abandoned' && !t.complete),
+      isTrue,
+      reason: 'takesList immediately advertises the salvaged interrupted take',
+    );
+  });
 }

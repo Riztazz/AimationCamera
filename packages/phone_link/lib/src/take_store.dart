@@ -477,6 +477,24 @@ final class TakeStore {
     return res;
   }
 
+  /// Reconciles live takes against the PC's [activeTake] from `welcome`.
+  ///
+  /// Finishes any other active live take as interrupted (`complete: false`) so
+  /// it becomes visible in [listTakes], and evicts unacknowledged live packets
+  /// belonging to takes other than [activeTake] so abandoned frames do not
+  /// drain onto `stream=0` or pin [spoolSeconds].
+  List<String> reconcileActiveTake(String? activeTake) {
+    final stale = _takes.values
+        .where((t) => t.isLive && t.manifest.take != activeTake)
+        .map((t) => t.manifest.take)
+        .toList(growable: false);
+    for (final id in stale) {
+      finishTake(id, complete: false);
+    }
+    _unacked.removeWhere((_, entry) => entry.take != activeTake);
+    return stale;
+  }
+
   /// Marks [take] saved on the PC, closes its handles, and deletes `<root>/<take>/`.
   Result<void> markSaved(String take) {
     _unacked.removeWhere((_, entry) => entry.take == take);
