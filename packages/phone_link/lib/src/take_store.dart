@@ -410,6 +410,10 @@ final class TakeStore {
       return const Ok(false);
     }
     if (header.kind == FrameKind.depth) {
+      final stored = _takes[_activeTake];
+      if (stored == null || stored.manifest.frames == 0) {
+        return const Ok(false);
+      }
       if (_append(header, payload) case final Err<void> err) {
         return err.retype();
       }

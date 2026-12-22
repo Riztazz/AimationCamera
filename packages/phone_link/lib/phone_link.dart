@@ -2,6 +2,7 @@
 library;
 
 export 'src/aimd_frame.dart';
+export 'src/aimd_header.dart';
 export 'src/annexb.dart';
 export 'src/camera_controls.dart';
 export 'src/capabilities.dart';

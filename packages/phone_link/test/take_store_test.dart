@@ -536,7 +536,8 @@ void main() {
       ) as Ok<bool>).value,
       isFalse,
     );
-    // Recorded depth before keyframe MUST NOT consume cached SPS/PPS.
+    // Recorded depth before first keyframe (frames == 0) is dropped cleanly and
+    // MUST NOT consume cached SPS/PPS or create non-monotonic .aimf seqs.
     expect(
       (store.record(
         testFrameHeader(
@@ -554,7 +555,7 @@ void main() {
         ),
         depthPayload,
       ) as Ok<bool>).value,
-      isTrue,
+      isFalse,
     );
     // Recorded keyframe flushes the cached SPS/PPS (seq 1) then itself (seq 4).
     expect(
@@ -633,31 +634,30 @@ void main() {
       reason: 'depth dimensions must not overwrite RGB height',
     );
     expect(m.frames, 2, reason: 'only key + delta count as RGB video frames');
-    expect(m.depthFrames, 2);
+    expect(m.depthFrames, 1);
     expect(m.depthKind, 'lidar');
 
     final summary = store.buildTakesList().takes.single;
-    expect(summary.depthFrames, 2);
+    expect(summary.depthFrames, 1);
     expect(summary.depthKind, 'lidar');
 
     final meta =
         (store.buildUploadMeta('take-depth') as Ok<UploadMetaMessage>).value;
-    expect(meta.depthFrames, 2);
+    expect(meta.depthFrames, 1);
     expect(meta.depthKind, 'lidar');
 
-    // Verify stream=1 upload yields all recorded packets including SPS/PPS and both depth packets.
+    // Verify stream=1 upload yields strictly ascending seqs including SPS/PPS and recorded depth.
     final upload = (store.readUploadPackets(
       'take-depth',
     ) as Ok<List<StoredUploadPacket>>).value;
     expect(upload.map((p) => (p.seq, p.kind)).toList(), <(int, FrameKind)>[
-      (3, FrameKind.depth),
       (1, FrameKind.parameterSets),
       (4, FrameKind.key),
       (5, FrameKind.delta),
       (6, FrameKind.depth),
       (7, FrameKind.endOfTake),
     ]);
-    final depthPkt = upload.first.packet;
+    final depthPkt = upload.firstWhere((p) => p.kind == FrameKind.depth).packet;
     expect(
       (FrameHeader.decode(depthPkt) as Ok<FrameHeader>).value.stream,
       uploadMediaStream,
@@ -674,7 +674,7 @@ void main() {
     addTearDown(reopened.close);
     final recovered = reopened.manifestFor('take-depth')!;
     expect(recovered.frames, 2);
-    expect(recovered.depthFrames, 2);
+    expect(recovered.depthFrames, 1);
     expect(recovered.depthKind, 'lidar');
     expect(recovered.widthPx, 1920);
     expect(recovered.heightPx, 1080);

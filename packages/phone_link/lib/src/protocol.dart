@@ -19,6 +19,9 @@ const int aimdHeaderBytes = 16;
 /// Four-byte ASCII magic prefix at offset 0 of every AIMD depth subheader.
 const List<int> aimdHeaderMagic = <int>[0x41, 0x49, 0x4D, 0x44];
 
+/// Hard cap in bytes for one uncompressed AIMD depth payload (8 MiB, covers up to 1080p uint16+conf).
+const int maxAimdUncompressedBytes = 8 * 1024 * 1024;
+
 /// TLS WebSocket port on the PC for `/control` and `/media`.
 const int nativeLinkPort = 47614;
 

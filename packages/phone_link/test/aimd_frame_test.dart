@@ -170,4 +170,48 @@ void main() {
       'phone.depth.size',
     );
   });
+
+  test('AimdCodec refuses oversized headers above 8 MiB and aborts zlib decompression bombs', () {
+    const oversized = AimdHeader(
+      format: AimdFormat.uint16Mm,
+      compression: AimdCompression.zlib,
+      depthFlags: 0,
+      sourceKind: AimdSourceKind.lidar,
+      widthPx: 4096,
+      heightPx: 2048,
+      uncompressedBytes: 4096 * 2048 * 2,
+    );
+    expect(
+      (AimdHeader.decode(oversized.encode()) as Err<AimdHeader>).id,
+      'phone.depth.size',
+    );
+
+    final valid = goldenFile('depth-payload.bin').readAsBytesSync();
+    expect(
+      (AimdCodec.decompressZlib(
+        Uint8List.sublistView(valid, aimdHeaderBytes),
+        maxAimdUncompressedBytes + 1,
+      ) as Err<Uint8List>).id,
+      'phone.depth.size',
+    );
+
+    final bomb =
+        (AimdCodec.compressZlib(Uint8List(64 * 1024)) as Ok<Uint8List>).value;
+    const smallHdr = AimdHeader(
+      format: AimdFormat.uint16Mm,
+      compression: AimdCompression.zlib,
+      depthFlags: 0,
+      sourceKind: AimdSourceKind.lidar,
+      widthPx: 4,
+      heightPx: 2,
+      uncompressedBytes: 16,
+    );
+    final payload = Uint8List(aimdHeaderBytes + bomb.length)
+      ..setRange(0, aimdHeaderBytes, smallHdr.encode())
+      ..setRange(aimdHeaderBytes, aimdHeaderBytes + bomb.length, bomb);
+    expect(
+      (AimdCodec.decode(payload) as Err<AimdFrame>).id,
+      'phone.depth.size',
+    );
+  });
 }

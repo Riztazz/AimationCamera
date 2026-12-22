@@ -104,6 +104,9 @@ final class MediaOutbox {
     }
     final packet = encodeMediaPacket(header, payload);
     if ((header.flags & FrameFlag.recorded) != 0) {
+      if (activeStore != null && header.kind == FrameKind.depth) {
+        return;
+      }
       _unspooledRecorded.addLast((seq: header.seq, packet: packet));
     } else if (header.kind == FrameKind.depth) {
       if (_latestPreviewDepth != null) {

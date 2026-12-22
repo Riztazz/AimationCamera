@@ -551,4 +551,85 @@ void main() {
         .toList();
     expect(recordedDepth.length, greaterThanOrEqualTo(5));
   });
+
+  test('bin/sim.dart --depth --loop stops emitting depth frames after configure(depth: false)', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+
+    final proc = await Process.start(Platform.resolvedExecutable, <String>[
+      'run',
+      'bin/sim.dart',
+      '--link',
+      pc.qrUrl,
+      '--port',
+      '${pc.server.port}',
+      '--clip',
+      'test/fixtures/clip_360p30.h264',
+      '--report',
+      '../../shared/phone-link/hello-iphone.json',
+      '--fps',
+      '60',
+      '--loop',
+      '--depth',
+    ]);
+    final stderrBuf = StringBuffer();
+    unawaited(proc.stderr.transform(utf8.decoder).forEach(stderrBuf.write));
+    final serverControl = await pc.controlSocket.timeout(
+      const Duration(seconds: 5),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final depthBeforeOff = pc.mediaHeaders
+        .where((h) => h.kind == FrameKind.depth)
+        .length;
+    expect(depthBeforeOff, greaterThanOrEqualTo(1));
+
+    serverControl.add(
+      const ConfigureMessage(
+        cmdId: 1,
+        lens: 'back-wide',
+        widthPx: 640,
+        heightPx: 360,
+        fps: 60,
+        mbps: 80,
+        keyIntervalS: 1,
+        depth: false,
+      ).toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    final depthAtOff = pc.mediaHeaders
+        .where((h) => h.kind == FrameKind.depth)
+        .length;
+    final videoAtOff = pc.mediaHeaders
+        .where((h) => h.kind == FrameKind.key || h.kind == FrameKind.delta)
+        .length;
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    final depthAfterOff = pc.mediaHeaders
+        .where((h) => h.kind == FrameKind.depth)
+        .length;
+    final videoAfterOff = pc.mediaHeaders
+        .where((h) => h.kind == FrameKind.key || h.kind == FrameKind.delta)
+        .length;
+
+    await pc.closeClients();
+    expect(
+      await proc.exitCode.timeout(const Duration(seconds: 5)),
+      0,
+      reason: 'sim stderr: $stderrBuf',
+    );
+    expect(
+      videoAfterOff,
+      greaterThan(videoAtOff),
+      reason: 'video keeps streaming after depth is disabled',
+    );
+    expect(
+      depthAfterOff,
+      depthAtOff,
+      reason: 'no depth frames are emitted after configure(depth: false)',
+    );
+    final settingsReply = pc.controlMessages
+        .whereType<SettingsMessage>()
+        .firstWhere((m) => m.replyTo == 1);
+    expect(settingsReply.depth, isFalse);
+    expect(settingsReply.depthFps, 0);
+  });
 }

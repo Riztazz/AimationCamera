@@ -154,7 +154,6 @@ final class SimSession {
   final Duration? _dropFor;
   final SimImuConfig _imu;
   final int _freeStorageMb;
-  final bool _enableDepth;
   final SimSettingsState _settings;
   final TakeRecorder _takes = TakeRecorder(startsAtKeyFrame: false);
   int _frameIndex = 0;
@@ -180,7 +179,6 @@ final class SimSession {
     this._freeStorageMb = 50000,
     bool enableDepth = false,
   }) : _t0Ns = _clock.nowNs(),
-       _enableDepth = enableDepth,
        _settings =
            settings ??
            SimSettingsState.fromHello(
@@ -282,7 +280,7 @@ final class SimSession {
     final rgbIndex = _frameIndex;
     final rgbCaptureNs = _captureTimeNs;
     _frameIndex++;
-    if (_enableDepth || _settings.depthEnabled) {
+    if (_settings.depthEnabled) {
       if (!_maybeSendDepth(rgbIndex, rgbCaptureNs)) {
         return false;
       }

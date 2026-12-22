@@ -1,253 +1,14 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'aimd_header.dart';
 import 'protocol.dart';
 import 'result.dart';
 
-/// Pixel encoding carried in byte 4 of the 16-byte AIMD depth payload subheader.
-enum AimdFormat {
-  /// Row-major `uint16_le` millimetres (`0` = invalid).
-  uint16Mm(1, 2),
+export 'aimd_header.dart';
 
-  /// Planar `uint16_le` millimetres followed by `uint8` confidence (`0..255`).
-  uint16MmConfU8(2, 3);
-
-  /// Wire byte value.
-  final int wire;
-
-  /// Bytes per pixel in uncompressed storage.
-  final int bytesPerPixel;
-
-  const AimdFormat(this.wire, this.bytesPerPixel);
-
-  /// Decodes a wire byte into an [AimdFormat], or null when unknown.
-  static AimdFormat? fromWire(int value) => switch (value) {
-    1 => AimdFormat.uint16Mm,
-    2 => AimdFormat.uint16MmConfU8,
-    _ => null,
-  };
-}
-
-/// Payload compression carried in byte 5 of the 16-byte AIMD subheader.
-enum AimdCompression {
-  /// Uncompressed little-endian depth bytes.
-  raw(0),
-
-  /// RFC 1950 zlib-compressed depth bytes.
-  zlib(1);
-
-  /// Wire byte value.
-  final int wire;
-
-  const AimdCompression(this.wire);
-
-  /// Decodes a wire byte into an [AimdCompression], or null when unknown.
-  static AimdCompression? fromWire(int value) => switch (value) {
-    0 => AimdCompression.raw,
-    1 => AimdCompression.zlib,
-    _ => null,
-  };
-}
-
-/// Bit masks carried in byte 6 of the 16-byte AIMD subheader; bits 2-7 are zero.
-abstract final class AimdDepthFlag {
-  /// Depth grid is temporally or spatially filtered (`0` = raw/unfiltered).
-  static const int filtered = 1 << 0;
-
-  /// Depth grid is aligned to the active RGB crop and field of view.
-  static const int alignedToRgb = 1 << 1;
-
-  /// Reserved bits 2-7 that must be zero.
-  static const int reservedMask = 0xFC;
-}
-
-/// Depth sensor source kind carried in byte 7 of the 16-byte AIMD subheader.
-enum AimdSourceKind {
-  /// LiDAR scanner.
-  lidar(1, 'lidar'),
-
-  /// Time-of-flight depth camera.
-  tof(2, 'tof'),
-
-  /// Stereo or multi-view stereo depth.
-  stereoMvs(3, 'stereo_mvs');
-
-  /// Wire byte value.
-  final int wire;
-
-  /// Canonical wire string name (`lidar`, `tof`, or `stereo_mvs`).
-  final String nameWire;
-
-  const AimdSourceKind(this.wire, this.nameWire);
-
-  /// Decodes a wire byte into an [AimdSourceKind], or null when unknown.
-  static AimdSourceKind? fromWire(int value) => switch (value) {
-    1 => AimdSourceKind.lidar,
-    2 => AimdSourceKind.tof,
-    3 => AimdSourceKind.stereoMvs,
-    _ => null,
-  };
-}
-
-/// Decoded 16-byte little-endian AIMD depth payload subheader.
-final class AimdHeader {
-  /// Pixel encoding.
-  final AimdFormat format;
-
-  /// Payload compression mode.
-  final AimdCompression compression;
-
-  /// Bit mask of [AimdDepthFlag] bits.
-  final int depthFlags;
-
-  /// Depth sensor source kind.
-  final AimdSourceKind sourceKind;
-
-  /// Depth grid width in pixels.
-  final int widthPx;
-
-  /// Depth grid height in pixels.
-  final int heightPx;
-
-  /// Uncompressed payload byte length (`widthPx * heightPx * format.bytesPerPixel`).
-  final int uncompressedBytes;
-
-  /// Creates an AIMD subheader.
-  const AimdHeader({
-    required this.format,
-    required this.compression,
-    required this.depthFlags,
-    required this.sourceKind,
-    required this.widthPx,
-    required this.heightPx,
-    required this.uncompressedBytes,
-  });
-
-  /// Encodes this subheader into its 16-byte little-endian wire layout.
-  Uint8List encode() {
-    final out = Uint8List(aimdHeaderBytes);
-    final data = ByteData.sublistView(out);
-    for (var i = 0; i < aimdHeaderMagic.length; i++) {
-      out[i] = aimdHeaderMagic[i];
-    }
-    data.setUint8(4, format.wire);
-    data.setUint8(5, compression.wire);
-    data.setUint8(6, depthFlags);
-    data.setUint8(7, sourceKind.wire);
-    data.setUint16(8, widthPx, Endian.little);
-    data.setUint16(10, heightPx, Endian.little);
-    data.setUint32(12, uncompressedBytes, Endian.little);
-    return out;
-  }
-
-  /// Decodes and validates a 16-byte little-endian AIMD subheader.
-  static Result<AimdHeader> decode(Uint8List bytes) {
-    if (bytes.length < aimdHeaderBytes) {
-      return Err(
-        id: 'phone.depth.short',
-        message:
-            'AIMD subheader has ${bytes.length} bytes; expected at least $aimdHeaderBytes.',
-        fix: 'Send a complete 16-byte AIMD subheader followed by depth bytes.',
-      );
-    }
-    for (var i = 0; i < aimdHeaderMagic.length; i++) {
-      if (bytes[i] != aimdHeaderMagic[i]) {
-        return const Err(
-          id: 'phone.depth.magic',
-          message: 'AIMD subheader magic does not match AIMD.',
-          fix: 'Check FrameKind.depth payload framing on the sender.',
-        );
-      }
-    }
-    final data = ByteData.sublistView(bytes, 0, aimdHeaderBytes);
-    final rawFormat = data.getUint8(4);
-    final format = AimdFormat.fromWire(rawFormat);
-    if (format == null) {
-      return Err(
-        id: 'phone.depth.format',
-        message: 'AIMD depth format $rawFormat is unknown.',
-        fix: 'Use format 1 (uint16_le mm) or 2 (uint16_le mm + uint8 conf).',
-      );
-    }
-    final rawComp = data.getUint8(5);
-    final compression = AimdCompression.fromWire(rawComp);
-    if (compression == null) {
-      return Err(
-        id: 'phone.depth.compression',
-        message: 'AIMD compression $rawComp is unknown.',
-        fix: 'Use compression 0 (raw) or 1 (zlib RFC 1950).',
-      );
-    }
-    final depthFlags = data.getUint8(6);
-    if ((depthFlags & AimdDepthFlag.reservedMask) != 0) {
-      return Err(
-        id: 'phone.depth.flags',
-        message:
-            'AIMD depthFlags has reserved bits set (0x${depthFlags.toRadixString(16)}).',
-        fix: 'Clear reserved bits 2-7 of AIMD depthFlags.',
-      );
-    }
-    final rawSource = data.getUint8(7);
-    final sourceKind = AimdSourceKind.fromWire(rawSource);
-    if (sourceKind == null) {
-      return Err(
-        id: 'phone.depth.source',
-        message: 'AIMD sourceKind $rawSource is unknown.',
-        fix: 'Use sourceKind 1 (lidar), 2 (tof), or 3 (stereo_mvs).',
-      );
-    }
-    final widthPx = data.getUint16(8, Endian.little);
-    final heightPx = data.getUint16(10, Endian.little);
-    final uncompressedBytes = data.getUint32(12, Endian.little);
-    final header = AimdHeader(
-      format: format,
-      compression: compression,
-      depthFlags: depthFlags,
-      sourceKind: sourceKind,
-      widthPx: widthPx,
-      heightPx: heightPx,
-      uncompressedBytes: uncompressedBytes,
-    );
-    if (validateAimdHeader(header) case final Err<void> err) {
-      return err.retype();
-    }
-    return Ok(header);
-  }
-}
-
-/// Validates [header] dimensions, flags, and `uncompressedBytes` invariants.
-Result<void> validateAimdHeader(AimdHeader header) {
-  if ((header.depthFlags & AimdDepthFlag.reservedMask) != 0) {
-    return Err(
-      id: 'phone.depth.flags',
-      message:
-          'AIMD depthFlags has reserved bits set (0x${header.depthFlags.toRadixString(16)}).',
-      fix: 'Clear reserved bits 2-7 of AIMD depthFlags.',
-    );
-  }
-  if (header.widthPx <= 0 ||
-      header.heightPx <= 0 ||
-      header.widthPx > 0xFFFF ||
-      header.heightPx > 0xFFFF) {
-    return Err(
-      id: 'phone.depth.dims',
-      message:
-          'AIMD depth dimensions ${header.widthPx}x${header.heightPx} must be positive 16-bit integers.',
-      fix: 'Send a non-empty depth grid matching FrameHeader width and height.',
-    );
-  }
-  final expected =
-      header.widthPx * header.heightPx * header.format.bytesPerPixel;
-  if (header.uncompressedBytes != expected) {
-    return Err(
-      id: 'phone.depth.size',
-      message:
-          'AIMD uncompressedBytes is ${header.uncompressedBytes}, expected $expected for ${header.widthPx}x${header.heightPx} format ${header.format.wire}.',
-      fix: 'Set uncompressedBytes to width * height * bytesPerPixel.',
-    );
-  }
-  return const Ok(null);
-}
+const int _zlibChunkBytes = 4096;
 
 /// Decoded AIMD depth payload carrying its validated subheader and uncompressed bytes.
 final class AimdFrame {
@@ -296,11 +57,21 @@ abstract final class AimdCodec {
     }
   }
 
-  /// Decompresses an RFC 1950 zlib stream and checks exact length [expectedBytes].
+  /// Stream-decompresses an RFC 1950 zlib payload into at most [expectedBytes] bytes,
+  /// aborting immediately on expansion past [expectedBytes] or [maxAimdUncompressedBytes].
   static Result<Uint8List> decompressZlib(
     Uint8List compressed,
     int expectedBytes,
   ) {
+    if (expectedBytes <= 0 || expectedBytes > maxAimdUncompressedBytes) {
+      return Err(
+        id: 'phone.depth.size',
+        message:
+            'Depth decompression size $expectedBytes is empty or exceeds the $maxAimdUncompressedBytes byte limit.',
+        fix:
+            'Send a valid RFC 1950 zlib stream within the protocol size limit.',
+      );
+    }
     if (compressed.isEmpty) {
       return const Err(
         id: 'phone.depth.zlib',
@@ -308,17 +79,27 @@ abstract final class AimdCodec {
         fix: 'Send a valid RFC 1950 zlib stream for compressed depth frames.',
       );
     }
+    final outSink = _BoundedBytesSink(expectedBytes);
+    final inSink = zlib.decoder.startChunkedConversion(outSink);
     try {
-      final decoded = zlib.decode(compressed);
-      if (decoded.length != expectedBytes) {
-        return Err(
-          id: 'phone.depth.size',
-          message:
-              'Decompressed depth payload is ${decoded.length} bytes; expected $expectedBytes.',
-          fix: 'Ensure compressed depth bytes expand to uncompressedBytes.',
-        );
+      for (
+        var offset = 0;
+        offset < compressed.length;
+        offset += _zlibChunkBytes
+      ) {
+        final end = offset + _zlibChunkBytes < compressed.length
+            ? offset + _zlibChunkBytes
+            : compressed.length;
+        inSink.addSlice(compressed, offset, end, false);
       }
-      return Ok(decoded is Uint8List ? decoded : Uint8List.fromList(decoded));
+      inSink.close();
+    } on _DecompressOverflow {
+      return Err(
+        id: 'phone.depth.size',
+        message:
+            'Decompressed depth payload exceeded the expected $expectedBytes bytes.',
+        fix: 'Ensure compressed depth bytes expand to uncompressedBytes.',
+      );
     } on Object catch (error) {
       return Err(
         id: 'phone.depth.zlib',
@@ -326,6 +107,15 @@ abstract final class AimdCodec {
         fix: 'Send a complete RFC 1950 zlib stream matching uncompressedBytes.',
       );
     }
+    if (outSink.written != expectedBytes) {
+      return Err(
+        id: 'phone.depth.size',
+        message:
+            'Decompressed depth payload is ${outSink.written} bytes; expected $expectedBytes.',
+        fix: 'Ensure compressed depth bytes expand to uncompressedBytes.',
+      );
+    }
+    return Ok(outSink.buffer);
   }
 
   /// Encodes [header] and [uncompressedData] into one `FrameKind.depth` wire payload.
@@ -391,4 +181,32 @@ abstract final class AimdCodec {
       ),
     );
   }
+}
+
+final class _DecompressOverflow implements Exception {
+  const _DecompressOverflow();
+}
+
+final class _BoundedBytesSink extends ByteConversionSinkBase {
+  final Uint8List buffer;
+  int written = 0;
+
+  _BoundedBytesSink(int maxBytes) : buffer = Uint8List(maxBytes);
+
+  @override
+  void add(List<int> chunk) => addSlice(chunk, 0, chunk.length, false);
+
+  @override
+  void addSlice(List<int> chunk, int start, int end, bool isLast) {
+    final count = end - start;
+    if (count <= 0) return;
+    if (written + count > buffer.length) {
+      throw const _DecompressOverflow();
+    }
+    buffer.setRange(written, written + count, chunk, start);
+    written += count;
+  }
+
+  @override
+  void close() {}
 }
