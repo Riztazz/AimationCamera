@@ -220,4 +220,61 @@ void main() {
       expect(takesTapped, isTrue);
     },
   );
+
+  testWidgets(
+    'PairView unmounts MobileScanner when covered by another route and remounts on return',
+    (WidgetTester tester) async {
+      final observer = RouteObserver<ModalRoute<void>>();
+      final camera = FakeCameraBackend();
+      addTearDown(camera.dispose);
+      final link = FakeLinkClient();
+      addTearDown(link.dispose);
+      final vm = PairViewModel(
+        camera: camera,
+        link: link,
+        store: MemoryPairingStore(),
+      );
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorObservers: <NavigatorObserver>[observer],
+          home: PairView(
+            viewModel: vm,
+            useQrScanner: true,
+            routeObserver: observer,
+            onPaired: () {},
+            onOpenSettings: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.byType(MobileScanner),
+        findsOneWidget,
+        reason: 'MobileScanner is mounted while PairView is the top route',
+      );
+
+      final nav = tester.state<NavigatorState>(find.byType(Navigator));
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('Covered')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(MobileScanner),
+        findsNothing,
+        reason: 'MobileScanner unmounts while another route covers PairView',
+      );
+
+      nav.pop();
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(MobileScanner),
+        findsOneWidget,
+        reason: 'MobileScanner remounts once PairView returns to the top route',
+      );
+    },
+  );
 }

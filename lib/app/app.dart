@@ -34,6 +34,7 @@ final class AimationCameraApp extends StatefulWidget {
     this.probeGateway,
     this.takesDir,
     this.takeStore,
+    this.useQrScanner,
   });
 
   /// Optional camera backend override.
@@ -58,12 +59,18 @@ final class AimationCameraApp extends StatefulWidget {
   /// Optional pre-opened [TakeStoreRepository] override (owned by the caller).
   final TakeStoreRepository? takeStore;
 
+  /// Optional override forwarded to [PairView.useQrScanner] for widget tests.
+  @visibleForTesting
+  final bool? useQrScanner;
+
   @override
   State<AimationCameraApp> createState() => _AimationCameraAppState();
 }
 
 final class _AimationCameraAppState extends State<AimationCameraApp> {
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+  final RouteObserver<ModalRoute<void>> _routeObserver =
+      RouteObserver<ModalRoute<void>>();
   late final CameraBackend _camera;
   late final TakeStoreRepository _takeStore;
   late final LinkClient _link;
@@ -190,6 +197,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
     return MaterialApp(
       title: 'AImation Camera',
       navigatorKey: _navKey,
+      navigatorObservers: <NavigatorObserver>[_routeObserver],
       theme: ThemeData.dark(useMaterial3: true),
       home: PairView(
         viewModel: _pairVm,
@@ -197,12 +205,13 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
         onRecordOffline: _openLiveOffline,
         onOpenTakes: _openTakes,
         onOpenSettings: _openSettings,
+        useQrScanner: widget.useQrScanner,
+        routeObserver: _routeObserver,
       ),
     );
   }
 
   void _openLive() {
-    unawaited(_liveVm.start());
     unawaited(
       _navKey.currentState?.push(
         MaterialPageRoute<void>(
@@ -218,10 +227,10 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
         ),
       ),
     );
+    unawaited(_liveVm.start());
   }
 
   void _openLiveOffline() {
-    unawaited(_liveVm.startOffline());
     unawaited(
       _navKey.currentState?.push(
         MaterialPageRoute<void>(
@@ -237,6 +246,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
         ),
       ),
     );
+    unawaited(_liveVm.startOffline());
   }
 
   void _openTakes() {

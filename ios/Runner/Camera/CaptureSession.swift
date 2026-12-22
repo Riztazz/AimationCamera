@@ -92,6 +92,16 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
       width: stream.width, height: stream.height, fps: stream.fps,
       mbps: stream.mbps, keyIntervalS: stream.keyIntervalS
     ))
+    if sink != nil, !streamingPaused {
+      if !session.isRunning, !session.isInterrupted {
+        session.startRunning()
+        _ = lockAndApply(controls.asControls, syncOnRefusal: true)
+      }
+      if session.isInterrupted || !session.isRunning {
+        interrupted = true
+        log("warn", "camera: configure left capture inactive (running=\(session.isRunning), interrupted=\(session.isInterrupted))")
+      }
+    }
     deliverSettings(refused: refused, asked: nil, completion: completion)
   }
 
@@ -112,6 +122,10 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     cameraDrops = 0
     sensors.start()
     if !session.isRunning { session.startRunning() }
+    if session.isInterrupted || !session.isRunning {
+      interrupted = true
+      log("warn", "camera: capture session inactive after start (running=\(session.isRunning), interrupted=\(session.isInterrupted))")
+    }
     if device != nil { _ = lockAndApply(controls.asControls, syncOnRefusal: true) }
   }
 
@@ -156,6 +170,10 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
       try encoder.reopenIfClosed()
       streamingPaused = false
       if !session.isRunning { session.startRunning() }
+      if session.isInterrupted || !session.isRunning {
+        interrupted = true
+        log("warn", "camera: capture session inactive after unpause (running=\(session.isRunning), interrupted=\(session.isInterrupted))")
+      }
       if device != nil { _ = lockAndApply(controls.asControls, syncOnRefusal: true) }
       encoder.requestKeyFrame()
     } else {
@@ -236,8 +254,13 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   private func resumeAfterInterruption(trigger: String) {
     guard !streamingPaused, sink != nil, !session.isInterrupted else { return }
     guard !session.isRunning || interrupted else { return }
-    interrupted = false
     if !session.isRunning { session.startRunning() }
+    if session.isInterrupted || !session.isRunning {
+      interrupted = true
+      log("warn", "camera: capture session resume deferred (\(trigger), running=\(session.isRunning), interrupted=\(session.isInterrupted))")
+      return
+    }
+    interrupted = false
     try? encoder.reopenIfClosed()
     if device != nil { _ = lockAndApply(controls.asControls, syncOnRefusal: true) }
     encoder.requestKeyFrame()

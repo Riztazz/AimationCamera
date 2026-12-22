@@ -18,6 +18,7 @@ final class PairView extends StatefulWidget {
     this.onRecordOffline,
     this.onOpenTakes,
     this.useQrScanner,
+    this.routeObserver,
   });
 
   /// ViewModel holding pair state and commands.
@@ -38,12 +39,17 @@ final class PairView extends StatefulWidget {
   /// Optional override for tests; defaults to true on iOS only.
   final bool? useQrScanner;
 
+  /// Optional route observer that unmounts the QR camera while another route covers Pair.
+  final RouteObserver<ModalRoute<void>>? routeObserver;
+
   @override
   State<PairView> createState() => _PairViewState();
 }
 
-final class _PairViewState extends State<PairView> {
+final class _PairViewState extends State<PairView> with RouteAware {
   final TextEditingController _urlController = TextEditingController();
+  ModalRoute<void>? _subscribedRoute;
+  bool _isRouteActive = true;
   bool _scanConsumed = false;
 
   @override
@@ -53,15 +59,41 @@ final class _PairViewState extends State<PairView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != _subscribedRoute) {
+      if (_subscribedRoute != null) {
+        widget.routeObserver?.unsubscribe(this);
+      }
+      _subscribedRoute = route;
+      if (route != null) {
+        widget.routeObserver?.subscribe(this, route);
+        _isRouteActive = route.isCurrent;
+      }
+    }
+  }
+
+  @override
   void didUpdateWidget(PairView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.viewModel != widget.viewModel) {
       oldWidget.viewModel.removeListener(_onViewModelChanged);
       widget.viewModel.addListener(_onViewModelChanged);
     }
+    if (oldWidget.routeObserver != widget.routeObserver) {
+      oldWidget.routeObserver?.unsubscribe(this);
+      final route = _subscribedRoute;
+      if (route != null) {
+        widget.routeObserver?.subscribe(this, route);
+        _isRouteActive = route.isCurrent;
+      }
+    }
   }
 
-  void _onViewModelChanged() {
+  void _onViewModelChanged() => _rearmIfIdle();
+
+  void _rearmIfIdle() {
     // Re-arm the QR scanner once pairing ends and no attempt is in flight.
     final state = widget.viewModel.state;
     if (!state.isPaired && !state.isConnecting) {
@@ -70,7 +102,34 @@ final class _PairViewState extends State<PairView> {
   }
 
   @override
+  void didPush() {
+    if (!mounted) return;
+    _rearmIfIdle();
+    setState(() => _isRouteActive = true);
+  }
+
+  @override
+  void didPushNext() {
+    if (!mounted) return;
+    setState(() => _isRouteActive = false);
+  }
+
+  @override
+  void didPopNext() {
+    if (!mounted) return;
+    _rearmIfIdle();
+    setState(() => _isRouteActive = true);
+  }
+
+  @override
+  void didPop() {
+    if (!mounted) return;
+    setState(() => _isRouteActive = false);
+  }
+
+  @override
   void dispose() {
+    widget.routeObserver?.unsubscribe(this);
     widget.viewModel.removeListener(_onViewModelChanged);
     _urlController.dispose();
     super.dispose();
@@ -112,7 +171,10 @@ final class _PairViewState extends State<PairView> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              if (showScanner) _buildScannerBox() else _buildPasteBox(state),
+              if (showScanner)
+                _buildScannerBox(active: _isRouteActive && !state.isPaired)
+              else
+                _buildPasteBox(state),
               const SizedBox(height: 20),
               const Text(
                 'Open Record in AImation and point the phone at the code.',
@@ -169,7 +231,7 @@ final class _PairViewState extends State<PairView> {
     );
   }
 
-  Widget _buildScannerBox() {
+  Widget _buildScannerBox({required bool active}) {
     return Container(
       height: 220,
       decoration: BoxDecoration(
@@ -181,15 +243,16 @@ final class _PairViewState extends State<PairView> {
       child: Stack(
         alignment: Alignment.center,
         children: <Widget>[
-          MobileScanner(
-            onDetect: (BarcodeCapture capture) {
-              if (_scanConsumed || widget.viewModel.state.isPaired) return;
-              final raw = capture.barcodes.firstOrNull?.rawValue;
-              if (raw == null || raw.isEmpty) return;
-              _scanConsumed = true;
-              unawaited(_pairWith(raw));
-            },
-          ),
+          if (active)
+            MobileScanner(
+              onDetect: (BarcodeCapture capture) {
+                if (_scanConsumed || widget.viewModel.state.isPaired) return;
+                final raw = capture.barcodes.firstOrNull?.rawValue;
+                if (raw == null || raw.isEmpty) return;
+                _scanConsumed = true;
+                unawaited(_pairWith(raw));
+              },
+            ),
           const Text('scan the QR code'),
         ],
       ),
