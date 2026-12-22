@@ -442,7 +442,13 @@ void main() {
         await _settle();
 
         expect(camera.configureCalls, 1);
-        expect(camera.calls, <String>['configure', 'start', 'keyFrame']);
+        expect(camera.calls, <String>[
+          'configure',
+          'start',
+          'startRecording',
+          'keyFrame',
+        ]);
+        expect(camera.lastAutoLock, isFalse);
         expect(vm.state.isRecording, isTrue);
         expect(vm.state.width, 1920);
         expect(vm.state.height, 1080);

@@ -8,6 +8,7 @@ import 'package:phone_link/phone_link.dart' show Ok, Result;
 import 'camera_api.g.dart';
 import 'camera_backend.dart';
 import 'camera_models.dart';
+import 'fake_camera_fixtures.dart';
 
 /// Fake camera backend for Windows desktop preview and unit tests.
 final class FakeCameraBackend implements CameraBackend {
@@ -99,95 +100,10 @@ final class FakeCameraBackend implements CameraBackend {
   @override
   Future<Result<CapabilityReport>> scan() async {
     scanCalls++;
-    final hello = <String, Object?>{
-      'type': 'hello',
-      'app': appVersion,
-      'protocol': protocolVersion,
-      'shared': sharedPin,
-      'phoneId': '6f1c2a4e-8b3d-4f6a-9c2e-1d7b5a3e9f10',
-      'device': <String, Object?>{
-        'platform': 'ios',
-        'model': 'Fake-iPhone14,2',
-        'os': '26.1',
-        'name': 'Fake iPhone',
-      },
-      'clock': 'sensor',
-      'expires_days': expiresDaysValue,
-      'lenses':
-          customLenses ??
-          <Object?>[
-            <String, Object?>{
-              'id': 'back-wide',
-              'label': 'Wide 1x',
-              'position': 'back',
-              'sensorOrientation_deg': 90,
-              'focal35_mm': 26,
-              'modes': <Object?>[
-                <String, Object?>{
-                  'w': 1920,
-                  'h': 1080,
-                  'fps': <int>[30, 60, 120],
-                },
-                <String, Object?>{
-                  'w': 3840,
-                  'h': 2160,
-                  'fps': <int>[30],
-                },
-              ],
-              'shutter_ns': <int>[20000, 333333333],
-              'iso': <int>[32, 3072],
-              'focus': <String>['auto', 'locked', 'position'],
-              'whiteBalance': <String>['auto', 'locked'],
-              'stabilizationOff': true,
-              'intrinsics': 'per-frame',
-              'distortion': false,
-              'torch': true,
-              'depth': <String, Object?>{
-                'kind': 'lidar',
-                'modes': <Object?>[
-                  <String, Object?>{
-                    'w': 1920,
-                    'h': 1080,
-                    'fps': <int>[30],
-                    'depthW': 320,
-                    'depthH': 180,
-                    'maxDepthFps': 30,
-                  },
-                  <String, Object?>{
-                    'w': 3840,
-                    'h': 2160,
-                    'fps': <int>[30],
-                    'depthW': 320,
-                    'depthH': 180,
-                    'maxDepthFps': 30,
-                  },
-                ],
-              },
-            },
-          ],
-      'encoders': <Object?>[
-        <String, Object?>{
-          'codec': 'h264',
-          'profile': 'high',
-          'max': <String, Object?>{
-            'w': 3840,
-            'h': 2160,
-            'fps': 30,
-            'mbps': 120,
-          },
-        },
-      ],
-      'notUsedYet': <String, Object?>{
-        'encoders': <Object?>[
-          <String, Object?>{'codec': 'hevc', 'profile': 'main'},
-        ],
-        'multiCamera': <Object?>[
-          <String>['back-wide', 'back-tele'],
-        ],
-      },
-      'imu': <String, Object?>{'gravity': true, 'gyro_hz': 100},
-      'status': <String>['thermal', 'battery', 'storage'],
-    };
+    final hello = buildFakeHelloJson(
+      expiresDays: expiresDaysValue,
+      customLenses: customLenses,
+    );
     return Ok<CapabilityReport>(CapabilityReport.fromHelloJson(hello));
   }
 
@@ -421,65 +337,18 @@ final class FakeCameraBackend implements CameraBackend {
       ),
     );
     if (_config.depth && (_isRecording || idx.isEven)) {
-      const depthW = 320;
-      const depthH = 180;
-      final sx = _config.width > 0 ? depthW / _config.width : 1.0;
-      final sy = _config.height > 0 ? depthH / _config.height : 1.0;
       _frames.add(
         Ok<EncodedFrame>(
-          EncodedFrame(
-            stream: 0,
-            kind: pl.FrameKind.depth.wire,
-            flags: (_isRecording ? pl.FrameFlag.recorded : 0) | 0x3E,
+          buildFakeDepthFrame(
+            config: _config,
             frameIndex: idx,
             captureTimeNs: captureNs,
-            exposureNs: 0,
-            iso: 0.0,
-            lensPosition: 0.0,
-            fx: 2871.3 * sx,
-            fy: 2871.3 * sy,
-            cx: 1921.4 * sx,
-            cy: 1079.2 * sy,
-            zoom: 1.0,
-            width: depthW,
-            height: depthH,
-            gravityX: 0.01,
-            gravityY: -0.99,
-            gravityZ: 0.05,
-            rotationRateX: 0.001,
-            rotationRateY: 0.0,
-            rotationRateZ: -0.002,
-            bytes: _syntheticDepthPayload(depthW, depthH),
+            isRecording: _isRecording,
+            aimdPayload: _cachedDepthPayload ??= buildFakeAimdPayload(),
           ),
         ),
       );
     }
-  }
-
-  Uint8List _syntheticDepthPayload(int width, int height) {
-    final cached = _cachedDepthPayload;
-    if (cached != null) return cached;
-    final raw = Uint8List(width * height * 2);
-    final view = ByteData.sublistView(raw);
-    for (var y = 0; y < height; y++) {
-      final mm = 1500 + (y * 1000 ~/ height);
-      for (var x = 0; x < width; x++) {
-        view.setUint16((y * width + x) * 2, mm, Endian.little);
-      }
-    }
-    final header = pl.AimdHeader(
-      format: pl.AimdFormat.uint16Mm,
-      compression: pl.AimdCompression.zlib,
-      depthFlags: pl.AimdDepthFlag.alignedToRgb,
-      sourceKind: pl.AimdSourceKind.lidar,
-      widthPx: width,
-      heightPx: height,
-      uncompressedBytes: raw.length,
-    );
-    final encoded =
-        (pl.AimdCodec.encode(header, raw, zlibLevel: 1) as Ok<Uint8List>).value;
-    _cachedDepthPayload = encoded;
-    return encoded;
   }
 
   pl.SettingsMessage _settings({

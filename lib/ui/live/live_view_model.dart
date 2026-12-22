@@ -21,6 +21,7 @@ import 'live_state.dart';
 export 'live_state.dart';
 
 part 'live_link_events.dart';
+part 'live_offline_session.dart';
 
 const _defaultCueDuration = Duration(milliseconds: 600);
 const _defaultTelemetryInterval = Duration(milliseconds: 250);
@@ -184,6 +185,8 @@ final class LiveViewModel extends ChangeNotifier {
       unawaited(
         _capture.enqueue(() async {
           if (!_isLive(session)) return;
+          await _resumeNativeRecording();
+          if (!_isLive(session)) return;
           await _askKeyFrame();
         }),
       );
@@ -193,441 +196,6 @@ final class LiveViewModel extends ChangeNotifier {
     if (calibrate != null) _onLinkEvent(calibrate);
     if (activeUpload != null) _onLinkEvent(activeUpload);
     await opened;
-  }
-
-  /// Starts standalone offline capture ("in the wild") with Design 460 defaults.
-  Future<void> startOffline() async {
-    final session = ++_session;
-    _resetSessionCounters();
-    final prefs = await _store.loadPrefs();
-    if (!_isLive(session)) return;
-    _prefs = prefs;
-    final caps = await _capture.scanCapabilities();
-    if (!_isLive(session)) return;
-    final hello = parseFilteredHello(caps.report, prefs);
-    final lenses = hello?.lenses ?? const <pl.Lens>[];
-    final maxEncMbps = hello?.encoders.firstOrNull?.max.mbps ?? maxOfflineMbps;
-    final defaultLens = lenses.isNotEmpty
-        ? selectDefaultOfflineLens(lenses)
-        : null;
-    final modes = defaultLens != null
-        ? buildOfflineModes(defaultLens, maxEncoderMbps: maxEncMbps)
-        : const <OfflineModeOption>[];
-    final baseMode = selectDefaultOfflineMode(modes);
-    final hasDepth = lensSupportsDepth(defaultLens);
-    var activeMode = baseMode;
-    var depthEnabled = false;
-    var depthFps = 0;
-    _preDepthOfflineMode = null;
-    if (prefs.offlineDepth && hasDepth) {
-      final resolved = resolveOfflineModeForDepth(
-        lens: defaultLens!,
-        modes: modes,
-        current: baseMode,
-      );
-      if (resolved != null) {
-        activeMode = resolved.mode;
-        _preDepthOfflineMode = resolved.fallbackFrom;
-        depthEnabled = true;
-        depthFps = resolved.depthMode.maxDepthFps;
-      }
-    }
-    final lensId = defaultLens?.id ?? 'back-wide';
-    final orient = _capture.lensOrientation(lensId);
-    final texId = switch (await _camera.aimTextureId()) {
-      Ok(:final value) => value,
-      Err() => null,
-    };
-    if (!_isLive(session)) return;
-    _setState(
-      LiveState(
-        mode: CaptureMode.offline,
-        pcName: 'Offline',
-        aimTextureId: texId,
-        lensId: lensId,
-        lensFacing: defaultLens?.position ?? orient.facing,
-        sensorOrientationDeg:
-            defaultLens?.sensorOrientationDeg ?? orient.orientationDeg,
-        width: activeMode.width,
-        height: activeMode.height,
-        fps: activeMode.fps,
-        targetMbps: activeMode.mbps,
-        wifiState: 'offline',
-        allowTorch: prefs.allowTorch,
-        lensHasTorch: defaultLens?.torch ?? false,
-        lensHasDepth: hasDepth,
-        depthEnabled: depthEnabled,
-        depthFps: depthFps,
-        sendCameraMatrix: prefs.sendCameraMatrix,
-        sendImu: prefs.sendImu,
-        dimWhileRecording: prefs.dimWhileRecording,
-        flashOnCues: prefs.flashOnCues,
-        offlineLenses: lenses,
-        offlineModes: modes,
-        selectedOfflineMode: activeMode,
-      ),
-    );
-    _startTelemetryTimer(session);
-    _lowStorageSub = _takeStore.lowStorageStops.listen((_) {
-      if (_isLive(session) && _state.isRecording) {
-        unawaited(
-          stopOfflineRecording(reason: 'Stopped: storage below 512 MB.'),
-        );
-      }
-    });
-    _startOfflineStatusTimer(session);
-    await _capture.enqueue(() async {
-      if (!_isLive(session)) return;
-      final cfgReply = await _capture.configure(
-        toOfflineCameraConfig(
-          activeMode,
-          lensId,
-          depth: depthEnabled,
-          depthFps: depthEnabled ? depthFps : null,
-        ),
-      );
-      if (!_isLive(session)) return;
-      if (cfgReply case Ok(:final value)) {
-        _setState(
-          _state.copyWith(depthEnabled: value.depth, depthFps: value.depthFps),
-        );
-      } else if (cfgReply case Err(:final message, :final fix)) {
-        _setState(
-          _state.copyWith(
-            cameraError: (title: 'Mode refused', message: message, fix: fix),
-          ),
-        );
-      }
-      await _capture.setControls(
-        CameraControls(
-          focusMode: 'auto',
-          whiteBalanceMode: 'auto',
-          shutterMode: 'auto',
-          torch: false,
-        ),
-      );
-      if (!_isLive(session)) return;
-      await _startCapture(session);
-    });
-  }
-
-  /// Selects a new [lensId] in offline mode (ignored while recording).
-  Future<void> selectOfflineLens(String lensId) async {
-    if (_state.mode != CaptureMode.offline || _state.isRecording) return;
-    final lens = _state.offlineLenses.where((l) => l.id == lensId).firstOrNull;
-    if (lens == null) return;
-    final modes = buildOfflineModes(lens);
-    final baseMode = selectDefaultOfflineMode(modes);
-    final hasDepth = lensSupportsDepth(lens);
-    var mode = baseMode;
-    var depthEnabled = false;
-    var depthFps = 0;
-    _preDepthOfflineMode = null;
-    if (_prefs.offlineDepth && hasDepth) {
-      final resolved = resolveOfflineModeForDepth(
-        lens: lens,
-        modes: modes,
-        current: baseMode,
-      );
-      if (resolved != null) {
-        mode = resolved.mode;
-        _preDepthOfflineMode = resolved.fallbackFrom;
-        depthEnabled = true;
-        depthFps = resolved.depthMode.maxDepthFps;
-      }
-    }
-    final session = _session;
-    _setState(
-      _state.copyWith(
-        lensId: lens.id,
-        lensFacing: lens.position,
-        sensorOrientationDeg: lens.sensorOrientationDeg,
-        lensHasTorch: lens.torch,
-        lensHasDepth: hasDepth,
-        depthEnabled: depthEnabled,
-        depthFps: depthFps,
-        depthRateHz: 0,
-        depthWidth: 0,
-        depthHeight: 0,
-        offlineModes: modes,
-        selectedOfflineMode: mode,
-        width: mode.width,
-        height: mode.height,
-        fps: mode.fps,
-        targetMbps: mode.mbps,
-        torchOn: false,
-      ),
-    );
-    await _capture.enqueue(() async {
-      if (!_isLive(session)) return;
-      final reply = await _capture.configure(
-        toOfflineCameraConfig(
-          mode,
-          lens.id,
-          depth: depthEnabled,
-          depthFps: depthEnabled ? depthFps : null,
-        ),
-      );
-      if (!_isLive(session)) return;
-      if (reply case Ok(:final value)) {
-        _setState(
-          _state.copyWith(depthEnabled: value.depth, depthFps: value.depthFps),
-        );
-      }
-      await _capture.setControls(
-        CameraControls(
-          focusMode: 'auto',
-          whiteBalanceMode: 'auto',
-          torch: false,
-        ),
-      );
-    });
-    _recomputeRemainingStorage();
-  }
-
-  /// Selects a new resolution/fps [option] in offline mode (ignored while recording).
-  Future<void> selectOfflineMode(OfflineModeOption option) async {
-    if (_state.mode != CaptureMode.offline || _state.isRecording) return;
-    _preDepthOfflineMode = null;
-    final lens = _state.offlineLenses
-        .where((l) => l.id == _state.lensId)
-        .firstOrNull;
-    final matchedDepth = (_state.depthEnabled && lens != null)
-        ? matchingDepthMode(lens, option)
-        : null;
-    final keepDepth = matchedDepth != null;
-    final depthFps = keepDepth ? matchedDepth.maxDepthFps : 0;
-    if (_state.depthEnabled && !keepDepth) {
-      _prefs = _prefs.copyWith(offlineDepth: false);
-      await _store.savePrefs(_prefs);
-    }
-    final session = _session;
-    _setState(
-      _state.copyWith(
-        selectedOfflineMode: option,
-        width: option.width,
-        height: option.height,
-        fps: option.fps,
-        targetMbps: option.mbps,
-        depthEnabled: keepDepth,
-        depthFps: depthFps,
-        depthRateHz: keepDepth ? _state.depthRateHz : 0,
-        depthWidth: keepDepth ? _state.depthWidth : 0,
-        depthHeight: keepDepth ? _state.depthHeight : 0,
-      ),
-    );
-    await _capture.enqueue(() async {
-      if (!_isLive(session)) return;
-      final reply = await _capture.configure(
-        toOfflineCameraConfig(
-          option,
-          _state.lensId,
-          depth: keepDepth,
-          depthFps: keepDepth ? depthFps : null,
-        ),
-      );
-      if (!_isLive(session)) return;
-      if (reply case Ok(:final value)) {
-        _setState(
-          _state.copyWith(depthEnabled: value.depth, depthFps: value.depthFps),
-        );
-      }
-    });
-    _recomputeRemainingStorage();
-  }
-
-  /// Toggles offline LiDAR depth capture on `back-wide`.
-  Future<void> toggleOfflineDepth() => setOfflineDepth(!_state.depthEnabled);
-
-  /// Enables or disables offline LiDAR depth on `back-wide`, auto-switching
-  /// `1080p60 -> 1080p30` when required and restoring the prior mode on OFF.
-  Future<void> setOfflineDepth(bool enabled) async {
-    if (_state.mode != CaptureMode.offline ||
-        _state.isRecording ||
-        !_state.lensHasDepth) {
-      return;
-    }
-    final lens = _state.offlineLenses
-        .where((l) => l.id == _state.lensId)
-        .firstOrNull;
-    if (lens == null) return;
-    final current =
-        _state.selectedOfflineMode ??
-        selectDefaultOfflineMode(_state.offlineModes);
-    final session = _session;
-    if (enabled) {
-      final resolved = resolveOfflineModeForDepth(
-        lens: lens,
-        modes: _state.offlineModes,
-        current: current,
-      );
-      if (resolved == null) return;
-      if (resolved.fallbackFrom != null) {
-        _preDepthOfflineMode = resolved.fallbackFrom;
-      }
-      _prefs = _prefs.copyWith(offlineDepth: true);
-      await _store.savePrefs(_prefs);
-      if (!_isLive(session)) return;
-      final nextMode = resolved.mode;
-      final nextDepthFps = resolved.depthMode.maxDepthFps;
-      _setState(
-        _state.copyWith(
-          selectedOfflineMode: nextMode,
-          width: nextMode.width,
-          height: nextMode.height,
-          fps: nextMode.fps,
-          targetMbps: nextMode.mbps,
-          depthEnabled: true,
-          depthFps: nextDepthFps,
-        ),
-      );
-      await _capture.enqueue(() async {
-        if (!_isLive(session)) return;
-        final reply = await _capture.configure(
-          toOfflineCameraConfig(
-            nextMode,
-            lens.id,
-            depth: true,
-            depthFps: nextDepthFps,
-          ),
-        );
-        if (!_isLive(session)) return;
-        if (reply case Ok(:final value)) {
-          _setState(
-            _state.copyWith(
-              depthEnabled: value.depth,
-              depthFps: value.depthFps,
-            ),
-          );
-        }
-      });
-    } else {
-      final prior = _preDepthOfflineMode;
-      _preDepthOfflineMode = null;
-      final nextMode = (prior != null && _state.offlineModes.contains(prior))
-          ? prior
-          : current;
-      _prefs = _prefs.copyWith(offlineDepth: false);
-      await _store.savePrefs(_prefs);
-      if (!_isLive(session)) return;
-      _setState(
-        _state.copyWith(
-          selectedOfflineMode: nextMode,
-          width: nextMode.width,
-          height: nextMode.height,
-          fps: nextMode.fps,
-          targetMbps: nextMode.mbps,
-          depthEnabled: false,
-          depthFps: 0,
-          depthRateHz: 0,
-          depthWidth: 0,
-          depthHeight: 0,
-        ),
-      );
-      await _capture.enqueue(() async {
-        if (!_isLive(session)) return;
-        await _capture.configure(
-          toOfflineCameraConfig(nextMode, lens.id, depth: false),
-        );
-      });
-    }
-    _recomputeRemainingStorage();
-  }
-
-  /// Applies an offline shutter cap preset at [index].
-  Future<void> selectOfflineShutter(int index) async {
-    if (_state.mode != CaptureMode.offline) return;
-    if (index < 0 || index >= offlineShutterPresets.length) return;
-    final preset = offlineShutterPresets[index];
-    final session = _session;
-    _setState(_state.copyWith(selectedShutterIndex: index));
-    await _capture.enqueue(() async {
-      if (!_isLive(session)) return;
-      await _capture.setControls(
-        preset.capS == null
-            ? CameraControls(shutterMode: 'auto')
-            : CameraControls(shutterMode: 'cap', shutterCapS: preset.capS),
-      );
-    });
-  }
-
-  /// Toggles the hardware torch in offline mode when allowed by Settings.
-  Future<void> toggleOfflineTorch() async {
-    if (_state.mode != CaptureMode.offline) return;
-    if (!_state.allowTorch || !_state.lensHasTorch) return;
-    final next = !_state.torchOn;
-    final session = _session;
-    await _capture.enqueue(() async {
-      if (!_isLive(session)) return;
-      final res = await _capture.setControls(CameraControls(torch: next));
-      if (!_isLive(session)) return;
-      if (res case Ok(:final value)) {
-        _setState(_state.copyWith(torchOn: value.torch));
-      }
-    });
-  }
-
-  /// Starts or stops standalone offline recording into `TakeStore`.
-  Future<void> toggleOfflineRecording() async {
-    if (_state.mode != CaptureMode.offline || _state.isFinalizing) return;
-    if (_state.isRecording) {
-      await stopOfflineRecording();
-    } else {
-      await _startOfflineRecording();
-    }
-  }
-
-  Future<void> _startOfflineRecording() async {
-    final session = _session;
-    _setState(_state.copyWith(clearSavedLocallyNotice: true));
-    await _capture.enqueue(() async {
-      if (!_isLive(session)) return;
-      final res = await _capture.startOfflineRecording(
-        prefs: _prefs,
-        lensId: _state.lensId,
-        width: _state.width,
-        height: _state.height,
-        fps: _state.fps,
-      );
-      if (!_isLive(session)) return;
-      switch (res) {
-        case Ok(:final value):
-          _recordingTake = value;
-          _startRecTimer();
-          _setState(_state.copyWith(isRecording: true, recordingSeconds: 0));
-        case Err(:final message, :final fix):
-          _setState(
-            _state.copyWith(
-              cameraError: (
-                title: 'Record refused',
-                message: message,
-                fix: fix,
-              ),
-            ),
-          );
-      }
-    });
-  }
-
-  /// Stops an active offline recording, releases autoLock, and saves the take.
-  Future<void> stopOfflineRecording({String? reason}) async {
-    if (!_state.isRecording || _state.isFinalizing) return;
-    final session = _session;
-    _flushTelemetry(notify: false);
-    _setState(_state.copyWith(isFinalizing: true));
-    _cancelRecTimer();
-    final savedTake = await _capture.stopOfflineRecording();
-    _recordingTake = null;
-    if (_disposed || _session != session) return;
-    final notice =
-        reason ?? (savedTake != null ? 'Saved $savedTake locally.' : null);
-    _setState(
-      _state.copyWith(
-        isRecording: false,
-        isFinalizing: false,
-        savedLocallyNotice: notice,
-      ),
-    );
   }
 
   /// Stops an active linked/dropped take cleanly and saves it locally to `TakeStore`
@@ -753,27 +321,86 @@ final class LiveViewModel extends ChangeNotifier {
     if (!_isLive(session)) return;
     await _reportSettings('configure', reply, replyTo: cmdId);
     if (!_isLive(session)) return;
-    if (reply case Ok(:final value)) {
-      _setState(
-        _state.copyWith(
-          depthEnabled: value.depth,
-          depthFps: value.depthFps,
-          depthRateHz: value.depth ? _state.depthRateHz : 0,
-          depthWidth: value.depth ? _state.depthWidth : 0,
-          depthHeight: value.depth ? _state.depthHeight : 0,
-          clearCameraError: _state.cameraError != null,
-        ),
-      );
-    } else if (reply case Err(:final message, :final fix)) {
-      _setState(
-        _state.copyWith(
-          cameraError: (title: 'Mode refused', message: message, fix: fix),
-        ),
-      );
+    switch (reply) {
+      case Ok(:final value):
+        _reconcileStateFromSettings(value, clearError: true);
+      case Err(:final message, :final fix):
+        _handleConfigureError(message, fix);
     }
     if (!_capture.hasFrameSubscription) {
       await _startCapture(session);
     }
+  }
+
+  void _reconcileStateFromSettings(
+    SettingsMessage value, {
+    required bool clearError,
+  }) {
+    if (!value.depth) _clearDepthTelemetry();
+    final hasStream = value.widthPx > 0 && value.fps > 0;
+    final lensId = value.lens.isNotEmpty ? value.lens : _state.lensId;
+    final orient = hasStream && value.lens.isNotEmpty
+        ? _capture.lensOrientation(value.lens)
+        : null;
+    final matchedOfflineMode = hasStream && _state.mode == CaptureMode.offline
+        ? _state.offlineModes
+              .where(
+                (m) =>
+                    m.width == value.widthPx &&
+                    m.height == value.heightPx &&
+                    m.fps == value.fps,
+              )
+              .firstOrNull
+        : null;
+    _setState(
+      _state.copyWith(
+        lensId: hasStream ? lensId : _state.lensId,
+        lensFacing: orient?.facing,
+        sensorOrientationDeg: orient?.orientationDeg,
+        width: hasStream ? value.widthPx : _state.width,
+        height: hasStream ? value.heightPx : _state.height,
+        fps: hasStream ? value.fps : _state.fps,
+        targetMbps: hasStream && value.mbps > 0
+            ? value.mbps
+            : _state.targetMbps,
+        selectedOfflineMode: matchedOfflineMode,
+        depthEnabled: value.depth,
+        depthFps: value.depthFps,
+        depthRateHz: value.depth ? _state.depthRateHz : 0,
+        depthWidth: value.depth ? _state.depthWidth : 0,
+        depthHeight: value.depth ? _state.depthHeight : 0,
+        clearCameraError: clearError && _state.cameraError != null,
+      ),
+    );
+  }
+
+  void _handleConfigureError(String message, String fix) {
+    final prior = _capture.lastSettings;
+    if (prior != null) {
+      _reconcileStateFromSettings(prior, clearError: false);
+    } else {
+      _clearDepthTelemetry();
+      _setState(
+        _state.copyWith(
+          depthEnabled: false,
+          depthFps: 0,
+          depthRateHz: 0,
+          depthWidth: 0,
+          depthHeight: 0,
+        ),
+      );
+    }
+    _setState(
+      _state.copyWith(
+        cameraError: (title: 'Mode refused', message: message, fix: fix),
+      ),
+    );
+  }
+
+  void _clearDepthTelemetry() {
+    _pendingDepthWindowFrames = 0;
+    _pendingDepthWidth = 0;
+    _pendingDepthHeight = 0;
   }
 
   Future<void> _applySet(
@@ -888,6 +515,7 @@ final class LiveViewModel extends ChangeNotifier {
     );
     _capture.dispatchFrame(outbound, mode: _state.mode);
     if (frame.kind == pl.FrameKind.depth.wire) {
+      if (!_state.depthEnabled) return;
       _pendingDepthFrameCount++;
       _pendingDepthWindowFrames++;
       _pendingDepthWidth = frame.width;
@@ -930,7 +558,9 @@ final class LiveViewModel extends ChangeNotifier {
     } else if (waiting != null) {
       next = next.copyWith(waitingSeconds: waiting);
     }
-    if (_pendingDepthWindowFrames > 0 ||
+    if (!next.depthEnabled) {
+      _clearDepthTelemetry();
+    } else if (_pendingDepthWindowFrames > 0 ||
         _pendingDepthFrameCount != next.depthFrameCount) {
       final intervalMs = telemetryInterval.inMilliseconds > 0
           ? telemetryInterval.inMilliseconds
@@ -950,49 +580,6 @@ final class LiveViewModel extends ChangeNotifier {
     if (notify) {
       notifyListeners();
     }
-  }
-
-  void _startOfflineStatusTimer(int session) {
-    _offlineStatusTimer?.cancel();
-    unawaited(_sampleOfflineDeviceStatus(session));
-    _offlineStatusTimer = Timer.periodic(_offlineStatusInterval, (_) {
-      if (_isLive(session)) {
-        unawaited(_sampleOfflineDeviceStatus(session));
-      }
-    });
-  }
-
-  Future<void> _sampleOfflineDeviceStatus(int session) async {
-    final res = await _camera.deviceStatus();
-    if (!_isLive(session)) return;
-    if (res case Ok(:final value)) {
-      _takeStore.updateFreeStorageBytes(value.freeStorageMb * 1024 * 1024);
-      _takeStore.store.checkStorage();
-      final remSec = estimateRemainingRecordSeconds(
-        freeStorageMb: value.freeStorageMb,
-        mbps: _state.targetMbps,
-      );
-      _setState(
-        _state.copyWith(
-          batteryPercent: value.batteryPercent,
-          clearBattery: value.batteryPercent == null,
-          charging: value.charging,
-          heatState: value.thermalState,
-          freeStorageMb: value.freeStorageMb,
-          remainingRecordSeconds: remSec,
-        ),
-      );
-    }
-  }
-
-  void _recomputeRemainingStorage() {
-    final freeMb = _state.freeStorageMb;
-    if (freeMb == null) return;
-    final remSec = estimateRemainingRecordSeconds(
-      freeStorageMb: freeMb,
-      mbps: _state.targetMbps,
-    );
-    _setState(_state.copyWith(remainingRecordSeconds: remSec));
   }
 
   void _showCue(CueEvent cue) {

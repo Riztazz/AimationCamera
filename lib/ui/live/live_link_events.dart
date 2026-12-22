@@ -283,17 +283,37 @@ extension _LiveLinkEvents on LiveViewModel {
         _capture.enqueue(() async {
           if (!_isLive(session)) return;
           await _applyConfigure(resumeConfig, null, session);
-          if (!_isLive(session) || effectiveTake == null) return;
+          if (!_isLive(session) ||
+              effectiveTake == null ||
+              _recordingTake != effectiveTake) {
+            return;
+          }
+          await _resumeNativeRecording();
+          if (!_isLive(session) || _recordingTake != effectiveTake) return;
           await _askKeyFrame();
         }),
       );
     } else if (applyConfigure && effectiveTake != null) {
       unawaited(
         _capture.enqueue(() async {
-          if (!_isLive(session)) return;
+          if (!_isLive(session) || _recordingTake != effectiveTake) return;
+          await _resumeNativeRecording();
+          if (!_isLive(session) || _recordingTake != effectiveTake) return;
           await _askKeyFrame();
         }),
       );
+    }
+  }
+
+  /// Notifies the native capture session that a resumed welcome take is recording
+  /// (with `autoLock: false` so manual controls stay untouched) so depth runs at
+  /// its recording rate instead of staying throttled at 15 Hz idle preview.
+  Future<void> _resumeNativeRecording() async {
+    if (await _camera.startRecording(autoLock: false) case Err(
+      :final id,
+      :final message,
+    )) {
+      _link.logWarn('camera: resume startRecording refused ($id): $message');
     }
   }
 
