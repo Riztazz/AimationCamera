@@ -13,6 +13,7 @@ import '../result.dart';
 import '../status_meter.dart';
 import '../take_recorder.dart';
 import '../take_store.dart';
+import 'sim_depth.dart';
 import 'sim_frames.dart';
 import 'sim_settings.dart';
 
@@ -32,6 +33,7 @@ Result<void> seedOfflineTake({
   required int startTimeNs,
   required List<AnnexBAccessUnit> units,
   SimImuConfig imu = const SimImuConfig(),
+  bool enableDepth = false,
 }) {
   final started = store.startTake(
     takeId,
@@ -49,6 +51,9 @@ Result<void> seedOfflineTake({
 
   var seq = 0;
   var frameIndex = 0;
+  var depthFrameIndex = 0;
+  var nextDepthNs = startTimeNs;
+  final recordDepthStepNs = 1000000000 ~/ simRecordDepthFps;
   for (final unit in units) {
     final captureNs = startTimeNs + (frameIndex * 1000000000 / fps).round();
     final ps = unit.parameterSetsBytes;
@@ -84,6 +89,26 @@ Result<void> seedOfflineTake({
     );
     if (store.record(header, unit.bytes) case final Err<bool> err) {
       return err.retype();
+    }
+    if (enableDepth && captureNs >= nextDepthNs) {
+      final depthPayload = generateSyntheticDepthPayload(
+        depthFrameIndex: depthFrameIndex++,
+      );
+      final depthHeader = simDepthHeader(
+        protocol: hello.protocol,
+        flags:
+            FrameFlag.recorded | FrameFlag.intrinsicsValid | FrameFlag.imuValid,
+        seq: ++seq,
+        nearestRgbFrameIndex: frameIndex,
+        captureTimeNs: captureNs,
+        payloadBytes: depthPayload.length,
+        gravity: imu.gravity,
+        rotationRateRadPerS: imu.rotationRate,
+      );
+      if (store.record(depthHeader, depthPayload) case final Err<bool> err) {
+        return err.retype();
+      }
+      nextDepthNs = captureNs + recordDepthStepNs;
     }
     frameIndex++;
   }
@@ -129,9 +154,12 @@ final class SimSession {
   final Duration? _dropFor;
   final SimImuConfig _imu;
   final int _freeStorageMb;
+  final bool _enableDepth;
   final SimSettingsState _settings;
   final TakeRecorder _takes = TakeRecorder(startsAtKeyFrame: false);
   int _frameIndex = 0;
+  int _depthFrameIndex = 0;
+  int? _nextDepthEmitNs;
   bool _uploading = false;
   Completer<void>? _pacing;
   Timer? _pacingTimer;
@@ -150,7 +178,9 @@ final class SimSession {
     this._dropFor,
     this._imu = const SimImuConfig(),
     this._freeStorageMb = 50000,
+    bool enableDepth = false,
   }) : _t0Ns = _clock.nowNs(),
+       _enableDepth = enableDepth,
        _settings =
            settings ??
            SimSettingsState.fromHello(
@@ -159,6 +189,7 @@ final class SimSession {
              clipWidthPx: _video.widthPx,
              clipHeightPx: _video.heightPx,
              clipFps: _fps,
+             initialDepth: enableDepth,
            );
 
   /// Updates whether live camera emission is paused for exclusive `stream=1` upload.
@@ -248,8 +279,42 @@ final class SimSession {
     if (!_send(kind, flags, unit.bytes)) {
       return false;
     }
+    final rgbIndex = _frameIndex;
+    final rgbCaptureNs = _captureTimeNs;
     _frameIndex++;
+    if (_enableDepth || _settings.depthEnabled) {
+      if (!_maybeSendDepth(rgbIndex, rgbCaptureNs)) {
+        return false;
+      }
+    }
     return true;
+  }
+
+  bool _maybeSendDepth(int nearestRgbFrameIndex, int captureNs) {
+    final isRecording = _takes.take != null;
+    final targetFps = isRecording
+        ? (_settings.depthFps > 0 ? _settings.depthFps : simRecordDepthFps)
+        : simIdleDepthFps;
+    final periodNs = 1000000000 ~/ targetFps;
+    final nextNs = _nextDepthEmitNs;
+    if (nextNs != null && captureNs < nextNs) {
+      return true;
+    }
+    _nextDepthEmitNs = captureNs + periodNs;
+    final payload = generateSyntheticDepthPayload(
+      depthFrameIndex: _depthFrameIndex++,
+    );
+    final header = simDepthHeader(
+      protocol: _hello.protocol,
+      flags: FrameFlag.intrinsicsValid | FrameFlag.imuValid,
+      seq: 0,
+      nearestRgbFrameIndex: nearestRgbFrameIndex,
+      captureTimeNs: captureNs,
+      payloadBytes: payload.length,
+      gravity: _imu.gravity,
+      rotationRateRadPerS: _imu.rotationRate,
+    );
+    return _client.sendMediaFrame(_takes.stamp(header), payload) is Ok;
   }
 
   bool _send(FrameKind kind, int flags, Uint8List payload) {

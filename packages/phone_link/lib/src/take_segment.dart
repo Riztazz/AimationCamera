@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'aimd_frame.dart';
 import 'frame_header.dart';
 import 'protocol.dart';
 import 'result.dart';
@@ -23,7 +24,7 @@ int? parseTakeSegmentIndex(String fileName) {
   return int.tryParse(stem);
 }
 
-/// Index record of one verbatim AIMF v2 packet inside a `.aimf` segment file.
+/// Index record of one verbatim AIMF packet inside a `.aimf` segment file.
 typedef SegmentPacketEntry = ({
   int seq,
   int offset,
@@ -32,6 +33,7 @@ typedef SegmentPacketEntry = ({
   FrameKind kind,
   int widthPx,
   int heightPx,
+  String? depthKind,
 });
 
 /// Result of scanning and repairing one `.aimf` segment file on startup.
@@ -258,6 +260,14 @@ Result<SegmentScanResult> scanTakeSegment(
         torn = true;
         break;
       }
+      String? depthKind;
+      if (header.kind == FrameKind.depth &&
+          header.payloadBytes >= aimdHeaderBytes) {
+        final aimdBytes = raf.readSync(aimdHeaderBytes);
+        if (AimdHeader.decode(aimdBytes) case Ok(:final value)) {
+          depthKind = value.sourceKind.nameWire;
+        }
+      }
       entries.add((
         seq: header.seq,
         offset: offset,
@@ -266,6 +276,7 @@ Result<SegmentScanResult> scanTakeSegment(
         kind: header.kind,
         widthPx: header.widthPx,
         heightPx: header.heightPx,
+        depthKind: depthKind,
       ));
       offset += packetLen;
     }

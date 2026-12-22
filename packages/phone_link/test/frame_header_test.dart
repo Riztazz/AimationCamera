@@ -20,7 +20,7 @@ void main() {
       final res = FrameHeader.decode(raw);
       expect(res, isA<Ok<FrameHeader>>());
       final h = (res as Ok<FrameHeader>).value;
-      expect(h.version, 2);
+      expect(h.version, 3);
       expect(h.stream, 0);
       expect(h.kind, FrameKind.delta);
       expect(h.flags, 0x37);
@@ -87,7 +87,7 @@ void main() {
     () {
       final raw = goldenFile('header-upload.bin').readAsBytesSync();
       final h = (FrameHeader.decode(raw) as Ok<FrameHeader>).value;
-      expect(h.version, 2);
+      expect(h.version, 3);
       expect(h.stream, uploadMediaStream);
       expect(h.kind, FrameKind.key);
       expect(h.flags, 0x3F);
@@ -97,6 +97,31 @@ void main() {
       expect(h.encode(), orderedEquals(raw));
     },
   );
+
+  test('header-depth.bin decodes as kind depth (4) with depth-grid intrinsics and encodes back identically', () {
+    final raw = goldenFile('header-depth.bin').readAsBytesSync();
+    expect(raw.length, frameHeaderBytes);
+    final h = (FrameHeader.decode(raw) as Ok<FrameHeader>).value;
+    expect(h.version, 3);
+    expect(h.stream, liveMediaStream);
+    expect(h.kind, FrameKind.depth);
+    expect(h.flags, 0x31);
+    expect(h.seq, 1241);
+    expect(h.frameIndex, 1234);
+    expect(h.captureTimeNs, 8123456790123);
+    expect(h.exposureNs, 0);
+    expect(h.iso, 0.0);
+    expect(h.lensPosition, 0.0);
+    expect(h.fx, closeTo(239.275, 1e-3));
+    expect(h.fy, closeTo(239.275, 1e-3));
+    expect(h.cx, closeTo(160.117, 1e-3));
+    expect(h.cy, closeTo(89.933, 1e-3));
+    expect(h.zoom, closeTo(1.0, 1e-5));
+    expect(h.widthPx, 320);
+    expect(h.heightPx, 180);
+    expect(h.payloadBytes, 14832);
+    expect(h.encode(), orderedEquals(raw));
+  });
 
   test('decode refuses short buffer, wrong magic, wrong version, bad stream, bad kind, and reserved flags', () {
     final valid = const FrameHeader(
@@ -133,7 +158,7 @@ void main() {
       'phone.header.magic',
     );
 
-    final badVer = Uint8List.fromList(valid)..[4] = 1;
+    final badVer = Uint8List.fromList(valid)..[4] = 2;
     expect(
       (FrameHeader.decode(badVer) as Err<FrameHeader>).id,
       'phone.header.version',
@@ -145,7 +170,7 @@ void main() {
       'phone.header.stream',
     );
 
-    final badKind = Uint8List.fromList(valid)..[6] = 4;
+    final badKind = Uint8List.fromList(valid)..[6] = 5;
     expect(
       (FrameHeader.decode(badKind) as Err<FrameHeader>).id,
       'phone.header.kind',

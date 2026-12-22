@@ -21,6 +21,8 @@ final class TakeManifest {
   final int heightPx;
   final int fps;
   final int frames;
+  final int depthFrames;
+  final String? depthKind;
   final double durationS;
   final int bytes;
   final int lastSeq;
@@ -43,6 +45,8 @@ final class TakeManifest {
     required this.heightPx,
     required this.fps,
     required this.frames,
+    this.depthFrames = 0,
+    this.depthKind,
     required this.durationS,
     required this.bytes,
     required this.lastSeq,
@@ -64,6 +68,8 @@ final class TakeManifest {
     int? heightPx,
     int? fps,
     int? frames,
+    int? depthFrames,
+    String? depthKind,
     double? durationS,
     int? bytes,
     int? lastSeq,
@@ -84,6 +90,8 @@ final class TakeManifest {
     heightPx: heightPx ?? this.heightPx,
     fps: fps ?? this.fps,
     frames: frames ?? this.frames,
+    depthFrames: depthFrames ?? this.depthFrames,
+    depthKind: depthKind ?? this.depthKind,
     durationS: durationS ?? this.durationS,
     bytes: bytes ?? this.bytes,
     lastSeq: lastSeq ?? this.lastSeq,
@@ -107,6 +115,8 @@ final class TakeManifest {
     'h': heightPx,
     'fps': fps,
     'frames': frames,
+    if (depthFrames > 0) 'depthFrames': depthFrames,
+    if (depthKind != null) 'depthKind': depthKind,
     'duration_s': durationS,
     'bytes': bytes,
     'lastSeq': lastSeq,
@@ -132,6 +142,8 @@ final class TakeManifest {
     bytes: bytes,
     lastSeq: lastSeq,
     complete: complete,
+    depthFrames: depthFrames > 0 ? depthFrames : null,
+    depthKind: depthFrames > 0 ? depthKind : null,
   );
 
   /// Builds a Protocol v2 [UploadMetaMessage] using captured or fallback `hello` and `settings`.
@@ -160,6 +172,8 @@ final class TakeManifest {
         fps: fps,
         frames: frames,
         lastSeq: lastSeq,
+        depthFrames: depthFrames > 0 ? depthFrames : null,
+        depthKind: depthFrames > 0 ? depthKind : null,
         settings: resolvedSettings,
         hello: resolvedHello,
       ),
@@ -177,6 +191,8 @@ final class TakeManifest {
     final h = json['h'];
     final fps = json['fps'];
     final frames = json['frames'];
+    final rawDepthFrames = json['depthFrames'];
+    final rawDepthKind = json['depthKind'];
     final duration = json['duration_s'];
     final bytes = json['bytes'];
     final lastSeq = json['lastSeq'];
@@ -224,6 +240,21 @@ final class TakeManifest {
     if (hello case final Err<HelloMessage?> err) return err.retype();
     final settings = _parseEmbeddedSettings(json['settings']);
     if (settings case final Err<SettingsMessage?> err) return err.retype();
+    if (rawDepthFrames != null &&
+        (rawDepthFrames is! int || rawDepthFrames < 0)) {
+      return const Err(
+        id: 'phone.store.manifest',
+        message: 'Take manifest depthFrames field is invalid.',
+        fix: 'Remove or recover the corrupted take folder.',
+      );
+    }
+    if (rawDepthKind != null && rawDepthKind is! String) {
+      return const Err(
+        id: 'phone.store.manifest',
+        message: 'Take manifest depthKind field is invalid.',
+        fix: 'Remove or recover the corrupted take folder.',
+      );
+    }
     return Ok(
       TakeManifest(
         take: take,
@@ -235,6 +266,8 @@ final class TakeManifest {
         heightPx: h,
         fps: fps,
         frames: frames,
+        depthFrames: (rawDepthFrames as int?) ?? 0,
+        depthKind: rawDepthKind as String?,
         durationS: duration.toDouble(),
         bytes: bytes,
         lastSeq: lastSeq,

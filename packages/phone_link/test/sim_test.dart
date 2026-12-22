@@ -464,4 +464,91 @@ void main() {
       greaterThanOrEqualTo(60),
     );
   });
+
+  test('bin/sim.dart --depth streams valid 320x180 lidar AIMD zlib depth frames at decoupled 15 Hz idle / 30 Hz recording', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+
+    final proc = await Process.start(Platform.resolvedExecutable, <String>[
+      'run',
+      'bin/sim.dart',
+      '--link',
+      pc.qrUrl,
+      '--port',
+      '${pc.server.port}',
+      '--clip',
+      'test/fixtures/clip_360p30.h264',
+      '--report',
+      '../../shared/phone-link/hello-iphone.json',
+      '--fps',
+      '60',
+      '--depth',
+    ]);
+    final stderrText = await proc.stderr.transform(utf8.decoder).join();
+    expect(await proc.exitCode, 0, reason: 'sim --depth stderr: $stderrText');
+    await pc.mediaDone.timeout(const Duration(seconds: 5));
+
+    final depthHeaders = pc.mediaHeaders
+        .where((h) => h.kind == FrameKind.depth)
+        .toList();
+    // 60 frames at 60 fps = 1 second; decoupled 15 Hz idle preview emits ~15 depth frames.
+    expect(depthHeaders.length, inInclusiveRange(12, 18));
+    for (final h in depthHeaders) {
+      expect(h.version, 3);
+      expect(h.widthPx, 320);
+      expect(h.heightPx, 180);
+      expect(h.flags & FrameFlag.recorded, 0);
+      expect(h.flags & FrameFlag.intrinsicsValid, isNonZero);
+      expect(h.flags & FrameFlag.imuValid, isNonZero);
+      expect(h.payloadBytes, greaterThan(aimdHeaderBytes));
+    }
+  });
+
+  test('bin/sim.dart --depth --loop switches from 15 Hz idle to 30 Hz recorded depth frames', () async {
+    final pc = await FakePc.start(certDir);
+    addTearDown(pc.close);
+
+    final proc = await Process.start(Platform.resolvedExecutable, <String>[
+      'run',
+      'bin/sim.dart',
+      '--link',
+      pc.qrUrl,
+      '--port',
+      '${pc.server.port}',
+      '--clip',
+      'test/fixtures/clip_360p30.h264',
+      '--report',
+      '../../shared/phone-link/hello-iphone.json',
+      '--fps',
+      '60',
+      '--loop',
+      '--depth',
+    ]);
+    final stderrBuf = StringBuffer();
+    unawaited(proc.stderr.transform(utf8.decoder).forEach(stderrBuf.write));
+    final serverControl = await pc.controlSocket.timeout(
+      const Duration(seconds: 5),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    serverControl.add(
+      const RecordMessage(take: 'take-depth-sim').toJsonString(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    serverControl.add(const StopMessage(take: 'take-depth-sim').toJsonString());
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await pc.closeClients();
+    expect(
+      await proc.exitCode.timeout(const Duration(seconds: 5)),
+      0,
+      reason: 'sim stderr: $stderrBuf',
+    );
+
+    final recordedDepth = pc.mediaHeaders
+        .where(
+          (h) =>
+              h.kind == FrameKind.depth && (h.flags & FrameFlag.recorded) != 0,
+        )
+        .toList();
+    expect(recordedDepth.length, greaterThanOrEqualTo(5));
+  });
 }

@@ -13,6 +13,8 @@ final class TakeSummary {
   final int bytes;
   final int lastSeq;
   final bool complete;
+  final int? depthFrames;
+  final String? depthKind;
 
   const TakeSummary({
     required this.take,
@@ -26,6 +28,8 @@ final class TakeSummary {
     required this.bytes,
     required this.lastSeq,
     required this.complete,
+    this.depthFrames,
+    this.depthKind,
   });
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -40,6 +44,8 @@ final class TakeSummary {
     'bytes': bytes,
     'lastSeq': lastSeq,
     'complete': complete,
+    if (depthFrames != null) 'depthFrames': depthFrames,
+    if (depthKind != null) 'depthKind': depthKind,
   };
 }
 
@@ -105,6 +111,8 @@ final class UploadMetaMessage extends ControlMessage {
   final int fps;
   final int frames;
   final int lastSeq;
+  final int? depthFrames;
+  final String? depthKind;
   final SettingsMessage settings;
   final HelloMessage hello;
 
@@ -119,6 +127,8 @@ final class UploadMetaMessage extends ControlMessage {
     required this.fps,
     required this.frames,
     required this.lastSeq,
+    this.depthFrames,
+    this.depthKind,
     required this.settings,
     required this.hello,
   });
@@ -136,6 +146,8 @@ final class UploadMetaMessage extends ControlMessage {
     'fps': fps,
     'frames': frames,
     'lastSeq': lastSeq,
+    if (depthFrames != null) 'depthFrames': depthFrames,
+    if (depthKind != null) 'depthKind': depthKind,
     'settings': settings.toJson(),
     'hello': hello.toJson(),
   };

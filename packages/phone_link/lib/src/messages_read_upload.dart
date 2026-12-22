@@ -38,6 +38,10 @@ Result<ControlMessage> parseTakesList(Map<String, Object?> obj) {
     if (lastSeq case final Err<Object?> err) return err.retype();
     final complete = requireBool(entry, 'complete', path);
     if (complete case final Err<Object?> err) return err.retype();
+    final depthFrames = optionalNonNegativeInt(entry, 'depthFrames', path);
+    if (depthFrames case final Err<Object?> err) return err.retype();
+    final depthKind = optionalString(entry, 'depthKind', path);
+    if (depthKind case final Err<Object?> err) return err.retype();
     takes.add(
       TakeSummary(
         take: (take as Ok<String>).value,
@@ -51,6 +55,8 @@ Result<ControlMessage> parseTakesList(Map<String, Object?> obj) {
         bytes: (bytes as Ok<int>).value,
         lastSeq: (lastSeq as Ok<int>).value,
         complete: (complete as Ok<bool>).value,
+        depthFrames: (depthFrames as Ok<int?>).value,
+        depthKind: (depthKind as Ok<String?>).value,
       ),
     );
   }
@@ -109,6 +115,10 @@ Result<ControlMessage> parseUploadMeta(Map<String, Object?> obj) {
   if (frames case final Err<Object?> err) return err.retype();
   final lastSeq = requireNonNegativeInt(obj, 'lastSeq');
   if (lastSeq case final Err<Object?> err) return err.retype();
+  final depthFrames = optionalNonNegativeInt(obj, 'depthFrames');
+  if (depthFrames case final Err<Object?> err) return err.retype();
+  final depthKind = optionalString(obj, 'depthKind');
+  if (depthKind case final Err<Object?> err) return err.retype();
 
   final settingsObjRes = requireObject(obj, 'settings');
   if (settingsObjRes case final Err<Object?> err) return err.retype();
@@ -136,6 +146,8 @@ Result<ControlMessage> parseUploadMeta(Map<String, Object?> obj) {
       fps: (fps as Ok<int>).value,
       frames: (frames as Ok<int>).value,
       lastSeq: (lastSeq as Ok<int>).value,
+      depthFrames: (depthFrames as Ok<int?>).value,
+      depthKind: (depthKind as Ok<String?>).value,
       settings: (settingsRes as Ok<SettingsMessage>).value,
       hello: (helloRes as Ok<ControlMessage>).value as HelloMessage,
     ),

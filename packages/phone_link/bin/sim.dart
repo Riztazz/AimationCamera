@@ -69,6 +69,7 @@ Future<Result<void>> _run(SimArgs args) async {
     clipWidthPx: video.widthPx,
     clipHeightPx: video.heightPx,
     clipFps: args.fps,
+    initialDepth: args.depth,
   );
 
   PhoneLinkClient? clientRef;
@@ -92,6 +93,7 @@ Future<Result<void>> _run(SimArgs args) async {
         startTimeNs: clock.nowNs(),
         units: clip,
         imu: imu,
+        enableDepth: args.depth,
       );
       if (seeded case final Err<void> err) return err;
     }
@@ -121,6 +123,7 @@ Future<Result<void>> _run(SimArgs args) async {
       dropFor: args.dropFor,
       imu: imu,
       freeStorageMb: args.freeStorageMb,
+      enableDepth: args.depth,
     );
     sessionRef = session;
     await session.run(clip, loop: args.loop);
@@ -157,6 +160,7 @@ HelloMessage _normalizeLensOrientations(HelloMessage hello) {
           intrinsics: l.intrinsics,
           distortion: l.distortion,
           torch: l.torch,
+          depth: l.depth,
         ),
       )
       .toList(growable: false);

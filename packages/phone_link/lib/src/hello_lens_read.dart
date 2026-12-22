@@ -87,6 +87,13 @@ Result<Lens> parseLens(Object? raw, String path) {
   final torch = requireBool(raw, 'torch', path);
   if (torch case final Err<Object?> err) return err.retype();
 
+  LensDepthCapability? depth;
+  if (raw.containsKey('depth')) {
+    final parsedDepth = _parseLensDepth(raw['depth'], joinPath(path, 'depth'));
+    if (parsedDepth case final Err<Object?> err) return err.retype();
+    depth = (parsedDepth as Ok<LensDepthCapability>).value;
+  }
+
   return Ok(
     Lens(
       id: (id as Ok<String>).value,
@@ -103,6 +110,49 @@ Result<Lens> parseLens(Object? raw, String path) {
       intrinsics: (intrinsics as Ok<String>).value,
       distortion: (distortion as Ok<bool>).value,
       torch: (torch as Ok<bool>).value,
+      depth: depth,
     ),
+  );
+}
+
+Result<LensDepthCapability> _parseLensDepth(Object? raw, String path) {
+  if (raw is! Map<String, Object?>) return badField(path, 'an object');
+  final kind = requireString(raw, 'kind', path);
+  if (kind case final Err<Object?> err) return err.retype();
+  final modesPath = joinPath(path, 'modes');
+  final rawModes = raw['modes'];
+  if (rawModes is! List<Object?>) {
+    return badField(modesPath, 'an array of depth mode objects');
+  }
+  final modes = <DepthMode>[];
+  for (var i = 0; i < rawModes.length; i++) {
+    final modePath = '$modesPath[$i]';
+    final entry = rawModes[i];
+    if (entry is! Map<String, Object?>) return badField(modePath, 'an object');
+    final w = requireInt32(entry, 'w', modePath);
+    if (w case final Err<Object?> err) return err.retype();
+    final h = requireInt32(entry, 'h', modePath);
+    if (h case final Err<Object?> err) return err.retype();
+    final fps = requireInt32List(entry, 'fps', modePath);
+    if (fps case final Err<Object?> err) return err.retype();
+    final depthW = requireInt32(entry, 'depthW', modePath);
+    if (depthW case final Err<Object?> err) return err.retype();
+    final depthH = requireInt32(entry, 'depthH', modePath);
+    if (depthH case final Err<Object?> err) return err.retype();
+    final maxDepthFps = requireInt32(entry, 'maxDepthFps', modePath);
+    if (maxDepthFps case final Err<Object?> err) return err.retype();
+    modes.add(
+      DepthMode(
+        widthPx: (w as Ok<int>).value,
+        heightPx: (h as Ok<int>).value,
+        fps: (fps as Ok<List<int>>).value,
+        depthWidthPx: (depthW as Ok<int>).value,
+        depthHeightPx: (depthH as Ok<int>).value,
+        maxDepthFps: (maxDepthFps as Ok<int>).value,
+      ),
+    );
+  }
+  return Ok(
+    LensDepthCapability(kind: (kind as Ok<String>).value, modes: modes),
   );
 }

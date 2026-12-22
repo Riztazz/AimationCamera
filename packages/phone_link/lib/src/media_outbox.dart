@@ -20,8 +20,12 @@ final class MediaOutbox {
   /// Maximum bytes read from disk and held in flight per socket flush during drain.
   final int drainBudgetBytes;
 
-  /// Bounded ring buffer for unrecorded preview packets (default 4 frames).
+  /// Bounded ring buffer for unrecorded H.264 preview packets (default 4 frames).
   final LivePreviewRing previewRing;
+
+  /// Dedicated 1-slot drop-oldest buffer for idle preview depth packets so depth never evicts H.264 preview frames.
+  ({int seq, Uint8List packet})? _latestPreviewDepth;
+  int _droppedPreviewDepthCount = 0;
 
   /// Fallback FIFO for recorded packets when no [store] is attached.
   final ListQueue<({int seq, Uint8List packet})> _unspooledRecorded =
@@ -51,9 +55,16 @@ final class MediaOutbox {
   /// Total older preview packets evicted because [previewRing] was full.
   int get droppedPreviewCount => previewRing.droppedCount;
 
+  /// Total older idle preview depth packets replaced in the 1-slot depth buffer.
+  int get droppedPreviewDepthCount => _droppedPreviewDepthCount;
+
+  /// Whether an idle preview depth packet is currently queued.
+  bool get hasPreviewDepth => _latestPreviewDepth != null;
+
   /// Whether any recorded or preview packets are waiting to be flushed to `/media`.
   bool get hasPendingPackets =>
       previewRing.isNotEmpty ||
+      _latestPreviewDepth != null ||
       _unspooledRecorded.isNotEmpty ||
       (store?.firstSeqAfter(_lastSentSeq) != null);
 
@@ -94,6 +105,11 @@ final class MediaOutbox {
     final packet = encodeMediaPacket(header, payload);
     if ((header.flags & FrameFlag.recorded) != 0) {
       _unspooledRecorded.addLast((seq: header.seq, packet: packet));
+    } else if (header.kind == FrameKind.depth) {
+      if (_latestPreviewDepth != null) {
+        _droppedPreviewDepthCount++;
+      }
+      _latestPreviewDepth = (seq: header.seq, packet: packet);
     } else {
       previewRing.push(header.seq, packet);
     }
@@ -102,6 +118,7 @@ final class MediaOutbox {
   /// Drops queued unrecorded preview frames and holds sends until the next `welcome` drain finishes.
   void onDisconnected() {
     previewRing.clear();
+    _latestPreviewDepth = null;
     _unspooledRecorded.clear();
     _liveRecordedCache.clear();
     _liveRecordedCacheBytes = 0;
@@ -155,6 +172,10 @@ final class MediaOutbox {
     final budget = drainBudgetBytes > 0 ? drainBudgetBytes : 1;
     while (true) {
       previewRing.dropThrough(_lastSentSeq);
+      if (_latestPreviewDepth != null &&
+          _latestPreviewDepth!.seq <= _lastSentSeq) {
+        _latestPreviewDepth = null;
+      }
       while (_unspooledRecorded.isNotEmpty &&
           _unspooledRecorded.first.seq <= _lastSentSeq) {
         _unspooledRecorded.removeFirst();
@@ -164,17 +185,30 @@ final class MediaOutbox {
           ? null
           : _unspooledRecorded.first.seq;
       final nextPreviewSeq = previewRing.first?.seq;
+      final nextDepthSeq = _latestPreviewDepth?.seq;
 
-      final candidate = _minSeq(nextStoreSeq, nextRecSeq, nextPreviewSeq);
+      final candidate = _minSeq4(
+        nextStoreSeq,
+        nextRecSeq,
+        nextPreviewSeq,
+        nextDepthSeq,
+      );
       if (candidate == null) break;
 
       final fromStore = nextStoreSeq != null && nextStoreSeq == candidate;
       final fromRec =
           !fromStore && nextRecSeq != null && nextRecSeq == candidate;
+      final fromDepth =
+          !fromStore &&
+          !fromRec &&
+          nextDepthSeq != null &&
+          nextDepthSeq == candidate;
       final nextLength = fromStore
           ? (store!.packetLength(nextStoreSeq) ?? 0)
           : fromRec
           ? _unspooledRecorded.first.packet.length
+          : fromDepth
+          ? _latestPreviewDepth!.packet.length
           : previewRing.first!.packet.length;
       if (batch.isNotEmpty && batchBytes + nextLength > budget) {
         break;
@@ -182,6 +216,7 @@ final class MediaOutbox {
 
       if (fromStore) {
         if (nextPreviewSeq == nextStoreSeq) previewRing.removeFirst();
+        if (nextDepthSeq == nextStoreSeq) _latestPreviewDepth = null;
         if (nextRecSeq == nextStoreSeq) _unspooledRecorded.removeFirst();
         final cached = _liveRecordedCache.remove(nextStoreSeq);
         if (cached != null) {
@@ -206,6 +241,14 @@ final class MediaOutbox {
       } else if (fromRec) {
         final item = _unspooledRecorded.removeFirst();
         if (nextPreviewSeq == item.seq) previewRing.removeFirst();
+        if (nextDepthSeq == item.seq) _latestPreviewDepth = null;
+        _lastSentSeq = item.seq;
+        batch.add(item.packet);
+        batchBytes += item.packet.length;
+      } else if (fromDepth) {
+        final item = _latestPreviewDepth!;
+        _latestPreviewDepth = null;
+        if (nextPreviewSeq == item.seq) previewRing.removeFirst();
         _lastSentSeq = item.seq;
         batch.add(item.packet);
         batchBytes += item.packet.length;
@@ -223,10 +266,11 @@ final class MediaOutbox {
   }
 }
 
-int? _minSeq(int? a, int? b, int? c) {
+int? _minSeq4(int? a, int? b, int? c, int? d) {
   int? best;
   if (a != null) best = a;
   if (b != null && (best == null || b < best)) best = b;
   if (c != null && (best == null || c < best)) best = c;
+  if (d != null && (best == null || d < best)) best = d;
   return best;
 }

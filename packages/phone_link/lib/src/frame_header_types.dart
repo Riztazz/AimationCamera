@@ -10,7 +10,10 @@ enum FrameKind {
   delta(2),
 
   /// End-of-take sentinel with zero payload.
-  endOfTake(3);
+  endOfTake(3),
+
+  /// Depth frame carrying a 16-byte AIMD subheader plus raw or zlib depth bytes.
+  depth(4);
 
   /// Wire byte value.
   final int wire;
@@ -23,6 +26,7 @@ enum FrameKind {
     1 => FrameKind.key,
     2 => FrameKind.delta,
     3 => FrameKind.endOfTake,
+    4 => FrameKind.depth,
     _ => null,
   };
 }

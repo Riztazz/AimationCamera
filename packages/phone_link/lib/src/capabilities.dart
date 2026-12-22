@@ -38,6 +38,49 @@ final class VideoMode {
   });
 }
 
+/// One RGB video mode paired with its supported depth grid dimensions and max depth rate.
+final class DepthMode {
+  /// RGB width in pixels.
+  final int widthPx;
+
+  /// RGB height in pixels.
+  final int heightPx;
+
+  /// Supported RGB integer frame rates when depth is active.
+  final List<int> fps;
+
+  /// Depth grid width in pixels.
+  final int depthWidthPx;
+
+  /// Depth grid height in pixels.
+  final int depthHeightPx;
+
+  /// Maximum depth frame rate in Hz.
+  final int maxDepthFps;
+
+  /// Creates a lens depth mode entry.
+  const DepthMode({
+    required this.widthPx,
+    required this.heightPx,
+    required this.fps,
+    required this.depthWidthPx,
+    required this.depthHeightPx,
+    required this.maxDepthFps,
+  });
+}
+
+/// Depth sensor capabilities attached to a physical lens in `hello.lenses[i].depth`.
+final class LensDepthCapability {
+  /// Depth sensor kind (such as `lidar`, `tof`, or `stereo_mvs`).
+  final String kind;
+
+  /// Supported RGB+depth mode combinations.
+  final List<DepthMode> modes;
+
+  /// Creates a lens depth capability record.
+  const LensDepthCapability({required this.kind, required this.modes});
+}
+
 /// One physical camera lens reported in `hello.lenses`.
 final class Lens {
   /// Stable lens identifier.
@@ -82,6 +125,9 @@ final class Lens {
   /// Whether the lens has a torch.
   final bool torch;
 
+  /// Depth sensor capabilities on this lens, or null when unsupported.
+  final LensDepthCapability? depth;
+
   /// Creates a lens capability record.
   const Lens({
     required this.id,
@@ -98,6 +144,7 @@ final class Lens {
     required this.intrinsics,
     required this.distortion,
     required this.torch,
+    this.depth,
   });
 }
 

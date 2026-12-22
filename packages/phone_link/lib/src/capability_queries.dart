@@ -28,6 +28,9 @@ enum LensFeature {
 
   /// Torch control.
   torch,
+
+  /// Synchronized depth capture.
+  depth,
 }
 
 /// Whether [lens] advertises support for [feature].
@@ -41,6 +44,7 @@ bool supportsLensFeature(Lens lens, LensFeature feature) => switch (feature) {
   LensFeature.perFrameIntrinsics => lens.intrinsics == 'per-frame',
   LensFeature.distortion => lens.distortion,
   LensFeature.torch => lens.torch,
+  LensFeature.depth => lens.depth != null && lens.depth!.modes.isNotEmpty,
 };
 
 final List<(String, bool Function(NotUsedYet))> _unusedRows = [

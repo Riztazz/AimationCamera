@@ -32,7 +32,7 @@ void main() {
 
   test('parseLinkAddress parses valid QR URL and refuses invalid URLs with link.url', () {
     final fp = 'a' * 64;
-    final ok = parseLinkAddress('https://127.0.0.1:47613/?key=abc&fp=$fp&v=2');
+    final ok = parseLinkAddress('https://127.0.0.1:47613/?key=abc&fp=$fp&v=3');
     expect(ok, isA<Ok<LinkTarget>>());
     final target = (ok as Ok<LinkTarget>).value;
     expect(
@@ -51,25 +51,25 @@ void main() {
 
     expect(
       (parseLinkAddress(
-        'http://127.0.0.1:47613/?key=abc&fp=$fp&v=2',
+        'http://127.0.0.1:47613/?key=abc&fp=$fp&v=3',
       ) as Err<LinkTarget>).id,
       'link.url',
     );
     expect(
       (parseLinkAddress(
-        'https://127.0.0.1:47613/?fp=$fp&v=2',
+        'https://127.0.0.1:47613/?fp=$fp&v=3',
       ) as Err<LinkTarget>).id,
       'link.url',
     );
     expect(
       (parseLinkAddress(
-        'https://127.0.0.1:47613/?key=abc&fp=short&v=2',
+        'https://127.0.0.1:47613/?key=abc&fp=short&v=3',
       ) as Err<LinkTarget>).id,
       'link.url',
     );
     expect(
       (parseLinkAddress(
-        'https://127.0.0.1:47613/?key=abc&fp=$fp&v=1',
+        'https://127.0.0.1:47613/?key=abc&fp=$fp&v=2',
       ) as Err<LinkTarget>).id,
       'link.url',
     );

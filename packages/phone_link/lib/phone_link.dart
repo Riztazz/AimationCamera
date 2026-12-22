@@ -1,6 +1,7 @@
 /// Pure Dart native phone link protocol, codec, WebSocket client, persistent TakeStore, status, log, and Annex B utilities.
 library;
 
+export 'src/aimd_frame.dart';
 export 'src/annexb.dart';
 export 'src/camera_controls.dart';
 export 'src/capabilities.dart';

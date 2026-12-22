@@ -10,11 +10,20 @@ void main() {
     expect(res, isA<Ok<ControlMessage>>());
     final hello = (res as Ok<ControlMessage>).value as HelloMessage;
 
+    expect(hello.protocol, 3);
     expect(hello.device.platform, 'ios');
     expect(hello.clock, ClockKind.sensor);
     expect(hello.expiresDays, 6);
     expect(hello.lenses.length, 3);
     expect(hello.lenses.first.sensorOrientationDeg, 90);
+    expect(supportsLensFeature(hello.lenses.first, LensFeature.depth), isTrue);
+    expect(hello.lenses.first.depth?.kind, 'lidar');
+    expect(hello.lenses.first.depth?.modes.length, 2);
+    expect(hello.lenses.first.depth?.modes.first.depthWidthPx, 320);
+    expect(hello.lenses.first.depth?.modes.first.depthHeightPx, 180);
+    expect(hello.lenses.first.depth?.modes.first.maxDepthFps, 30);
+    expect(supportsLensFeature(hello.lenses[1], LensFeature.depth), isFalse);
+    expect(supportsLensFeature(hello.lenses[2], LensFeature.depth), isFalse);
     expect(
       supportsLensFeature(hello.lenses.first, LensFeature.manualShutter),
       isTrue,
@@ -102,5 +111,31 @@ void main() {
       final msg = (res as Ok<ControlMessage>).value;
       expect(msg.toJsonString(), text, reason: '$name text mismatch');
     }
+  });
+
+  test('configure depth defaults to false when omitted and omits depthFps when false', () {
+    final omitted =
+        (ControlMessage.parse(
+              '{"type":"configure","cmdId":2,"lens":"back-wide","w":1920,"h":1080,"fps":30,"mbps":40,"keyInterval_s":1}',
+            ) as Ok<ControlMessage>).value
+            as ConfigureMessage;
+    expect(omitted.depth, isFalse);
+    expect(omitted.depthFps, isNull);
+    expect(
+      omitted.toJsonString(),
+      '{"type":"configure","cmdId":2,"lens":"back-wide","w":1920,"h":1080,"fps":30,"mbps":40,"keyInterval_s":1,"depth":false}',
+    );
+
+    final enabled =
+        (ControlMessage.parse(
+              '{"type":"configure","cmdId":3,"lens":"back-wide","w":1920,"h":1080,"fps":30,"mbps":40,"keyInterval_s":1,"depth":true,"depthFps":30}',
+            ) as Ok<ControlMessage>).value
+            as ConfigureMessage;
+    expect(enabled.depth, isTrue);
+    expect(enabled.depthFps, 30);
+    expect(
+      enabled.toJsonString(),
+      '{"type":"configure","cmdId":3,"lens":"back-wide","w":1920,"h":1080,"fps":30,"mbps":40,"keyInterval_s":1,"depth":true,"depthFps":30}',
+    );
   });
 }

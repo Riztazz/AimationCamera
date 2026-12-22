@@ -1,8 +1,8 @@
-/// Command line of the Protocol v2 phone simulator.
+/// Command line of the Protocol v3 phone simulator.
 const String simUsage =
     'Usage: dart run bin/sim.dart --link "<qr url>" --clip <file.h264> '
     '--report <hello.json> [--fps 60] [--protocol N] [--shared <pin>] '
-    '[--loop] [--port N] [--drop-after <s> --drop-for <s>] '
+    '[--loop] [--depth] [--port N] [--drop-after <s> --drop-for <s>] '
     '[--gravity x,y,z] [--panning <rad_per_s>] '
     '[--seed-offline-take <takeId>] [--store-dir <path>] [--free-mb N]';
 
@@ -15,6 +15,7 @@ final class SimArgs {
   final int? protocol;
   final String? sharedPin;
   final bool loop;
+  final bool depth;
   final int? port;
   final Duration? dropAfter;
   final Duration? dropFor;
@@ -32,6 +33,7 @@ final class SimArgs {
     this.protocol,
     this.sharedPin,
     required this.loop,
+    this.depth = false,
     this.port,
     this.dropAfter,
     this.dropFor,
@@ -47,10 +49,15 @@ final class SimArgs {
 SimArgs? parseSimArgs(List<String> args) {
   final values = <String, String>{};
   var loop = false;
+  var depth = false;
   for (var i = 0; i < args.length; i++) {
     final flag = args[i];
     if (flag == '--loop') {
       loop = true;
+      continue;
+    }
+    if (flag == '--depth') {
+      depth = true;
       continue;
     }
     if (!_valueFlags.contains(flag) || i + 1 >= args.length) {
@@ -109,6 +116,7 @@ SimArgs? parseSimArgs(List<String> args) {
     protocol: _optionalInt(values['--protocol']),
     sharedPin: values['--shared'],
     loop: loop,
+    depth: depth,
     port: _optionalInt(values['--port']),
     dropAfter: dropAfter,
     dropFor: dropFor,

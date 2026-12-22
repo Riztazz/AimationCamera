@@ -478,4 +478,205 @@ void main() {
     expect(listed.single.take, 'take-old');
     expect(listed.single.complete, isFalse);
   });
+
+  test('TakeStore preserves pending SPS/PPS across depth frames, counts depthFrames/depthKind, recovers from .aimf, and uploads via stream=1', () {
+    final hello = goldenIphoneHello();
+    final settings = _sampleSettings();
+    final depthPayload = goldenFile('depth-payload.bin').readAsBytesSync();
+    final ps = Uint8List.fromList(<int>[0, 0, 0, 1, 0x67, 0x64]);
+    final key = Uint8List.fromList(<int>[0, 0, 0, 1, 0x65, 0x88, 0x01]);
+    final delta = Uint8List.fromList(<int>[0, 0, 0, 1, 0x41, 0x99]);
+
+    final store = TakeStore.open(
+      tempDir,
+      nowUtc: () => DateTime.utc(2026, 12, 22, 12, 0, 0),
+    );
+    store.startTake(
+      'take-depth',
+      hello: hello,
+      settings: settings,
+      lens: 'back-wide',
+      facing: 'back',
+      sensorOrientationDeg: 90,
+      widthPx: 1920,
+      heightPx: 1080,
+      fps: 30,
+      isLive: true,
+    );
+
+    // Unrecorded SPS/PPS cached before recording.
+    expect(
+      (store.record(
+        testFrameHeader(
+          kind: FrameKind.parameterSets,
+          flags: 0,
+          seq: 1,
+          frameIndex: 0,
+          captureTimeNs: 1_000_000_000,
+          payloadBytes: ps.length,
+        ),
+        ps,
+      ) as Ok<bool>).value,
+      isFalse,
+    );
+    // Unrecorded preview depth MUST NOT clear cached SPS/PPS.
+    expect(
+      (store.record(
+        testFrameHeader(
+          kind: FrameKind.depth,
+          flags: FrameFlag.intrinsicsValid | FrameFlag.imuValid,
+          seq: 2,
+          frameIndex: 0,
+          captureTimeNs: 1_010_000_000,
+          widthPx: 4,
+          heightPx: 2,
+          payloadBytes: depthPayload.length,
+        ),
+        depthPayload,
+      ) as Ok<bool>).value,
+      isFalse,
+    );
+    // Recorded depth before keyframe MUST NOT consume cached SPS/PPS.
+    expect(
+      (store.record(
+        testFrameHeader(
+          kind: FrameKind.depth,
+          flags:
+              FrameFlag.recorded |
+              FrameFlag.intrinsicsValid |
+              FrameFlag.imuValid,
+          seq: 3,
+          frameIndex: 0,
+          captureTimeNs: 1_020_000_000,
+          widthPx: 4,
+          heightPx: 2,
+          payloadBytes: depthPayload.length,
+        ),
+        depthPayload,
+      ) as Ok<bool>).value,
+      isTrue,
+    );
+    // Recorded keyframe flushes the cached SPS/PPS (seq 1) then itself (seq 4).
+    expect(
+      (store.record(
+        testFrameHeader(
+          kind: FrameKind.key,
+          seq: 4,
+          frameIndex: 0,
+          captureTimeNs: 1_030_000_000,
+          widthPx: 1920,
+          heightPx: 1080,
+          payloadBytes: key.length,
+        ),
+        key,
+      ) as Ok<bool>).value,
+      isTrue,
+    );
+    expect(
+      (store.record(
+        testFrameHeader(
+          kind: FrameKind.delta,
+          seq: 5,
+          frameIndex: 1,
+          captureTimeNs: 1_063_000_000,
+          widthPx: 1920,
+          heightPx: 1080,
+          payloadBytes: delta.length,
+        ),
+        delta,
+      ) as Ok<bool>).value,
+      isTrue,
+    );
+    expect(
+      (store.record(
+        testFrameHeader(
+          kind: FrameKind.depth,
+          flags:
+              FrameFlag.recorded |
+              FrameFlag.intrinsicsValid |
+              FrameFlag.imuValid,
+          seq: 6,
+          frameIndex: 1,
+          captureTimeNs: 1_064_000_000,
+          widthPx: 4,
+          heightPx: 2,
+          payloadBytes: depthPayload.length,
+        ),
+        depthPayload,
+      ) as Ok<bool>).value,
+      isTrue,
+    );
+    expect(
+      (store.record(
+        testFrameHeader(
+          kind: FrameKind.endOfTake,
+          seq: 7,
+          frameIndex: 2,
+          captureTimeNs: 1_096_000_000,
+          payloadBytes: 0,
+        ),
+        Uint8List(0),
+      ) as Ok<bool>).value,
+      isTrue,
+    );
+    store.finishTake('take-depth', complete: true);
+
+    final m = store.manifestFor('take-depth')!;
+    expect(
+      m.widthPx,
+      1920,
+      reason: 'depth dimensions must not overwrite RGB width',
+    );
+    expect(
+      m.heightPx,
+      1080,
+      reason: 'depth dimensions must not overwrite RGB height',
+    );
+    expect(m.frames, 2, reason: 'only key + delta count as RGB video frames');
+    expect(m.depthFrames, 2);
+    expect(m.depthKind, 'lidar');
+
+    final summary = store.buildTakesList().takes.single;
+    expect(summary.depthFrames, 2);
+    expect(summary.depthKind, 'lidar');
+
+    final meta =
+        (store.buildUploadMeta('take-depth') as Ok<UploadMetaMessage>).value;
+    expect(meta.depthFrames, 2);
+    expect(meta.depthKind, 'lidar');
+
+    // Verify stream=1 upload yields all recorded packets including SPS/PPS and both depth packets.
+    final upload = (store.readUploadPackets(
+      'take-depth',
+    ) as Ok<List<StoredUploadPacket>>).value;
+    expect(upload.map((p) => (p.seq, p.kind)).toList(), <(int, FrameKind)>[
+      (3, FrameKind.depth),
+      (1, FrameKind.parameterSets),
+      (4, FrameKind.key),
+      (5, FrameKind.delta),
+      (6, FrameKind.depth),
+      (7, FrameKind.endOfTake),
+    ]);
+    final depthPkt = upload.first.packet;
+    expect(
+      (FrameHeader.decode(depthPkt) as Ok<FrameHeader>).value.stream,
+      uploadMediaStream,
+    );
+    final decodedDepth = (AimdCodec.decode(
+      Uint8List.sublistView(depthPkt, frameHeaderBytes),
+    ) as Ok<AimdFrame>).value;
+    expect(decodedDepth.header.sourceKind, AimdSourceKind.lidar);
+    expect(decodedDepth.decodeDepthMmGrid().first, 1500);
+
+    // Close and re-open to verify .aimf recovery preserves depthFrames and depthKind.
+    store.close();
+    final reopened = TakeStore.open(tempDir);
+    addTearDown(reopened.close);
+    final recovered = reopened.manifestFor('take-depth')!;
+    expect(recovered.frames, 2);
+    expect(recovered.depthFrames, 2);
+    expect(recovered.depthKind, 'lidar');
+    expect(recovered.widthPx, 1920);
+    expect(recovered.heightPx, 1080);
+  });
 }

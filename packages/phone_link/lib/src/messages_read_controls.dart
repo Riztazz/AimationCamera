@@ -23,6 +23,18 @@ Result<ConfigureParams> parseConfigureParams(
   if (mbps case final Err<Object?> err) return err.retype();
   final keyInt = requireInt32(obj, 'keyInterval_s', prefix);
   if (keyInt case final Err<Object?> err) return err.retype();
+  final depthOpt = optionalBool(obj, 'depth', prefix);
+  if (depthOpt case final Err<Object?> err) return err.retype();
+  final depth = (depthOpt as Ok<bool?>).value ?? false;
+  final depthFpsRes = optionalInt32(obj, 'depthFps', prefix);
+  if (depthFpsRes case final Err<Object?> err) return err.retype();
+  final depthFps = (depthFpsRes as Ok<int?>).value;
+  if (depthFps != null && (!depth || depthFps <= 0)) {
+    return badField(
+      joinPath(prefix, 'depthFps'),
+      'an integer > 0 (omitted when depth is false)',
+    );
+  }
   return Ok(
     ConfigureParams(
       lens: (lens as Ok<String>).value,
@@ -31,6 +43,8 @@ Result<ConfigureParams> parseConfigureParams(
       fps: (fps as Ok<int>).value,
       mbps: (mbps as Ok<int>).value,
       keyIntervalS: (keyInt as Ok<int>).value,
+      depth: depth,
+      depthFps: depthFps,
     ),
   );
 }
@@ -51,6 +65,8 @@ Result<ControlMessage> parseConfigure(Map<String, Object?> obj) {
       fps: p.fps,
       mbps: p.mbps,
       keyIntervalS: p.keyIntervalS,
+      depth: p.depth,
+      depthFps: p.depthFps,
     ),
   );
 }
@@ -173,6 +189,18 @@ Result<SettingsMessage> parseSettingsValue(Map<String, Object?> obj) {
   if (stab case final Err<Object?> err) return err.retype();
   final torch = requireBool(obj, 'torch');
   if (torch case final Err<Object?> err) return err.retype();
+  final depth = requireBool(obj, 'depth');
+  if (depth case final Err<Object?> err) return err.retype();
+  final depthVal = (depth as Ok<bool>).value;
+  final depthFps = requireInt32(obj, 'depthFps');
+  if (depthFps case final Err<Object?> err) return err.retype();
+  final depthFpsVal = (depthFps as Ok<int>).value;
+  if (depthFpsVal < 0 || (!depthVal && depthFpsVal != 0)) {
+    return badField(
+      'depthFps',
+      'a non-negative integer (0 when depth is false)',
+    );
+  }
 
   final rawRefused = obj['refused'];
   if (rawRefused is! List<Object?>) return badField('refused', 'an array');
@@ -211,6 +239,8 @@ Result<SettingsMessage> parseSettingsValue(Map<String, Object?> obj) {
       whiteBalance: (wb as Ok<WhiteBalanceMode>).value,
       stabilization: (stab as Ok<String>).value,
       torch: (torch as Ok<bool>).value,
+      depth: depthVal,
+      depthFps: depthFpsVal,
       refused: refused,
     ),
   );

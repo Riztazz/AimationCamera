@@ -15,6 +15,7 @@ void main() {
     final plain = parseSimArgs(required)!;
     expect(plain.fps, 60, reason: 'fps defaults to 60');
     expect(plain.loop, isFalse, reason: 'loop is off unless asked');
+    expect(plain.depth, isFalse, reason: 'depth is off unless asked');
     expect(plain.port, isNull);
     expect(plain.dropAfter, isNull);
     expect(plain.dropFor, isNull);
@@ -44,6 +45,7 @@ void main() {
       '--free-mb',
       '1024',
       '--loop',
+      '--depth',
     ])!;
     expect(full.link, 'https://127.0.0.1:47613/?key=k');
     expect(full.clipPath, 'c.h264');
@@ -60,6 +62,7 @@ void main() {
     expect(full.storeDir, '/tmp/takes');
     expect(full.freeStorageMb, 1024);
     expect(full.loop, isTrue);
+    expect(full.depth, isTrue);
   });
 
   test('parseSimArgs refuses missing required flags, unknown flags, invalid fps, and unpaired or non-positive drop flags', () {

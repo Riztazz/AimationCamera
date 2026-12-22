@@ -96,7 +96,7 @@ void main() {
       // Connect link -> Upload enables.
       await link.connect(
         PairingRecord(
-          address: 'https://192.168.1.20:47613/?key=k&fp=${'a' * 64}&v=2',
+          address: 'https://192.168.1.20:47613/?key=k&fp=${'a' * 64}&v=3',
           pcName: 'PC',
           host: '192.168.1.20',
           key: 'k',

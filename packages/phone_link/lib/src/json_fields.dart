@@ -107,6 +107,18 @@ Result<int> requireNonNegativeInt(
   return asNonNegativeInt(obj[key], path);
 }
 
+/// Reads an optional non-negative integer field.
+Result<int?> optionalNonNegativeInt(
+  Map<String, Object?> obj,
+  String key, [
+  String prefix = '',
+]) {
+  if (!obj.containsKey(key)) {
+    return const Ok(null);
+  }
+  return asNonNegativeInt(obj[key], joinPath(prefix, key));
+}
+
 /// Reads a required signed 32-bit integer field.
 Result<int> requireInt32(
   Map<String, Object?> obj,

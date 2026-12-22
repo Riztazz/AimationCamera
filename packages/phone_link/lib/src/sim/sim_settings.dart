@@ -25,6 +25,8 @@ final class SimSettingsState {
   WhiteBalanceMode _whiteBalance;
   String _stabilization;
   bool _torch;
+  bool _depth;
+  int _depthFps;
   bool _autoLocked = false;
 
   SimSettingsState._(
@@ -45,6 +47,8 @@ final class SimSettingsState {
     this._whiteBalance,
     this._stabilization,
     this._torch,
+    this._depth,
+    this._depthFps,
   );
 
   /// Creates the initial simulator settings from [hello]'s first lens and mode.
@@ -54,6 +58,7 @@ final class SimSettingsState {
     int? clipWidthPx,
     int? clipHeightPx,
     int? clipFps,
+    bool initialDepth = false,
   }) {
     final lens = hello.lenses.first;
     final mode = lens.modes.first;
@@ -63,6 +68,13 @@ final class SimSettingsState {
     final maxMbps = hello.encoders.isNotEmpty
         ? hello.encoders.first.max.mbps
         : 80;
+    final depthOn =
+        initialDepth && supportsLensFeature(lens, LensFeature.depth);
+    final depthFps = depthOn
+        ? (lens.depth!.modes.first.maxDepthFps > 0
+              ? lens.depth!.modes.first.maxDepthFps
+              : 30)
+        : 0;
     return SimSettingsState._(
       hello,
       clipWidthPx,
@@ -86,6 +98,8 @@ final class SimSettingsState {
       WhiteBalanceMode.auto,
       lens.stabilizationOff ? 'off' : 'auto',
       false,
+      depthOn,
+      depthFps,
     );
   }
 
@@ -100,6 +114,12 @@ final class SimSettingsState {
 
   /// Whether `record.autoLock` is currently active.
   bool get isAutoLocked => _autoLocked;
+
+  /// Whether depth capture is enabled in the active configuration.
+  bool get depthEnabled => _depth;
+
+  /// Configured depth frame rate (`0` when depth is disabled).
+  int get depthFps => _depthFps;
 
   /// Snapshot of current settings as an unsolicited [SettingsMessage] (`replyTo: null`).
   SettingsMessage snapshot({int? replyTo}) =>
@@ -176,7 +196,49 @@ final class SimSettingsState {
     } else {
       _keyIntervalS = message.keyIntervalS;
     }
+    _applyDepth(askedLens, message, refused);
     return _buildMessage(refused, replyTo: message.cmdId);
+  }
+
+  void _applyDepth(
+    Lens lens,
+    ConfigureMessage message,
+    List<RefusedSetting> refused,
+  ) {
+    if (!message.depth) {
+      _depth = false;
+      _depthFps = 0;
+      return;
+    }
+    final cap = lens.depth;
+    if (cap == null || cap.modes.isEmpty) {
+      _depth = false;
+      _depthFps = 0;
+      refused.add(
+        refuseSetting(
+          'depth',
+          true,
+          'Lens ${lens.id} does not support depth capture.',
+        ),
+      );
+      return;
+    }
+    final maxFps = cap.modes.first.maxDepthFps;
+    final askedFps = message.depthFps ?? maxFps;
+    if (askedFps <= 0 || askedFps > maxFps) {
+      _depth = true;
+      _depthFps = maxFps;
+      refused.add(
+        refuseSetting(
+          'depthFps',
+          askedFps,
+          'Depth frame rate must be between 1 and $maxFps fps.',
+        ),
+      );
+    } else {
+      _depth = true;
+      _depthFps = askedFps;
+    }
   }
 
   void _fitControlsToLens(Lens lens) {
@@ -357,6 +419,8 @@ final class SimSettingsState {
         whiteBalance: _whiteBalance,
         stabilization: _stabilization,
         torch: _torch,
+        depth: _depth,
+        depthFps: _depth ? _depthFps : 0,
         refused: refused,
       );
 }

@@ -85,6 +85,8 @@ final class ConfigureParams {
   final int fps;
   final int mbps;
   final int keyIntervalS;
+  final bool depth;
+  final int? depthFps;
 
   const ConfigureParams({
     required this.lens,
@@ -93,6 +95,8 @@ final class ConfigureParams {
     required this.fps,
     required this.mbps,
     required this.keyIntervalS,
+    this.depth = false,
+    this.depthFps,
   });
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -102,6 +106,8 @@ final class ConfigureParams {
     'fps': fps,
     'mbps': mbps,
     'keyInterval_s': keyIntervalS,
+    'depth': depth,
+    if (depth && depthFps != null) 'depthFps': depthFps,
   };
 }
 

@@ -1,5 +1,5 @@
 /// Wire protocol version shared with AimationShared/phone-link/PROTOCOL.
-const int linkProtocol = 2;
+const int linkProtocol = 3;
 
 /// Binary frame header and ack stream id for live camera media.
 const int liveMediaStream = 0;
@@ -12,6 +12,12 @@ const int frameHeaderBytes = 96;
 
 /// Four-byte ASCII magic prefix at offset 0 of every binary frame header.
 const List<int> frameHeaderMagic = <int>[0x41, 0x49, 0x4D, 0x46];
+
+/// Fixed byte length of the little-endian AIMD depth payload subheader.
+const int aimdHeaderBytes = 16;
+
+/// Four-byte ASCII magic prefix at offset 0 of every AIMD depth subheader.
+const List<int> aimdHeaderMagic = <int>[0x41, 0x49, 0x4D, 0x44];
 
 /// TLS WebSocket port on the PC for `/control` and `/media`.
 const int nativeLinkPort = 47614;

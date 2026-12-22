@@ -53,6 +53,8 @@ Result<pl.SettingsMessage> settingsFromNative(String text, String callId) {
   }
   final normalized = <String, Object?>{
     'replyTo': null,
+    'depth': false,
+    'depthFps': 0,
     ...(decoded as Ok<Map<String, Object?>>).value,
   };
   return switch (pl.ControlMessage.parse(jsonEncode(normalized))) {

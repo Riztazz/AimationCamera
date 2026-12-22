@@ -41,6 +41,22 @@ Map<String, Object?> helloToJsonMap(HelloMessage msg) => <String, Object?>{
           'intrinsics': l.intrinsics,
           'distortion': l.distortion,
           'torch': l.torch,
+          if (l.depth != null)
+            'depth': <String, Object?>{
+              'kind': l.depth!.kind,
+              'modes': l.depth!.modes
+                  .map(
+                    (dm) => <String, Object?>{
+                      'w': dm.widthPx,
+                      'h': dm.heightPx,
+                      'fps': dm.fps,
+                      'depthW': dm.depthWidthPx,
+                      'depthH': dm.depthHeightPx,
+                      'maxDepthFps': dm.maxDepthFps,
+                    },
+                  )
+                  .toList(),
+            },
         },
       )
       .toList(),

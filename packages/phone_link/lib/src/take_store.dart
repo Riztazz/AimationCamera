@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'aimd_frame.dart';
 import 'frame_header.dart';
 import 'messages.dart';
 import 'protocol.dart';
@@ -396,6 +397,9 @@ final class TakeStore {
       );
     }
     if ((header.flags & FrameFlag.recorded) == 0) {
+      if (header.kind == FrameKind.depth) {
+        return const Ok(false);
+      }
       _pendingParamSets = header.kind == FrameKind.parameterSets
           ? (header: header, payload: Uint8List.fromList(payload))
           : null;
@@ -404,6 +408,12 @@ final class TakeStore {
     if (_stoppedTakes.contains(_activeTake)) {
       _pendingParamSets = null;
       return const Ok(false);
+    }
+    if (header.kind == FrameKind.depth) {
+      if (_append(header, payload) case final Err<void> err) {
+        return err.retype();
+      }
+      return const Ok(true);
     }
     final pending = _pendingParamSets;
     _pendingParamSets = null;
@@ -654,11 +664,19 @@ final class TakeStore {
       final offset = segment.append(header.seq, packet);
       final isVideo =
           header.kind == FrameKind.key || header.kind == FrameKind.delta;
+      final isDepth = header.kind == FrameKind.depth;
       if (isVideo) {
         stored.firstCaptureTimeNs ??= header.captureTimeNs;
         stored.lastCaptureTimeNs = header.captureTimeNs;
       }
       final nextFrames = stored.manifest.frames + (isVideo ? 1 : 0);
+      final nextDepthFrames = stored.manifest.depthFrames + (isDepth ? 1 : 0);
+      String? detectedDepthKind;
+      if (isDepth && stored.manifest.depthKind == null) {
+        if (AimdHeader.decode(payload) case Ok(:final value)) {
+          detectedDepthKind = value.sourceKind.nameWire;
+        }
+      }
       final nextBytes = stored.manifest.bytes + packet.length;
       final nextLastSeq = header.seq > stored.manifest.lastSeq
           ? header.seq
@@ -670,6 +688,8 @@ final class TakeStore {
         widthPx: isVideo && header.widthPx > 0 ? header.widthPx : null,
         heightPx: isVideo && header.heightPx > 0 ? header.heightPx : null,
         frames: nextFrames,
+        depthFrames: nextDepthFrames,
+        depthKind: detectedDepthKind,
         durationS: nextDuration,
         bytes: nextBytes,
         lastSeq: nextLastSeq,

@@ -9,6 +9,8 @@ final class ConfigureMessage extends ControlMessage {
   final int fps;
   final int mbps;
   final int keyIntervalS;
+  final bool depth;
+  final int? depthFps;
 
   const ConfigureMessage({
     this.cmdId = 1,
@@ -18,6 +20,8 @@ final class ConfigureMessage extends ControlMessage {
     required this.fps,
     required this.mbps,
     required this.keyIntervalS,
+    this.depth = false,
+    this.depthFps,
   });
 
   @override
@@ -30,6 +34,8 @@ final class ConfigureMessage extends ControlMessage {
     'fps': fps,
     'mbps': mbps,
     'keyInterval_s': keyIntervalS,
+    'depth': depth,
+    if (depth && depthFps != null) 'depthFps': depthFps,
   };
 }
 
@@ -83,6 +89,8 @@ final class SettingsMessage extends ControlMessage {
   final WhiteBalanceMode whiteBalance;
   final String stabilization;
   final bool torch;
+  final bool depth;
+  final int depthFps;
   final List<RefusedSetting> refused;
 
   const SettingsMessage({
@@ -100,6 +108,8 @@ final class SettingsMessage extends ControlMessage {
     required this.whiteBalance,
     required this.stabilization,
     required this.torch,
+    this.depth = false,
+    this.depthFps = 0,
     required this.refused,
   });
 
@@ -120,6 +130,8 @@ final class SettingsMessage extends ControlMessage {
     'whiteBalance': <String, Object?>{'mode': whiteBalance.wire},
     'stabilization': stabilization,
     'torch': torch,
+    'depth': depth,
+    'depthFps': depth ? depthFps : 0,
     'refused': refused.map((r) => r.toJson()).toList(),
   };
 }

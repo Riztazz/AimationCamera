@@ -56,7 +56,9 @@ final class TakeRecorder {
         ? header.flags | FrameFlag.recorded
         : header.flags & ~FrameFlag.recorded;
     final stamped = _restamp(header, seq: ++_seq, flags: flags);
-    _last = stamped;
+    if (header.kind != FrameKind.depth || _last == null) {
+      _last = stamped;
+    }
     return stamped;
   }
 

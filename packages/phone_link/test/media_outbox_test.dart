@@ -285,4 +285,91 @@ void main() {
     expect(drainedSeqs, List<int>.generate(82, (i) => i + 1));
     expect(outbox.isBuffering, isFalse);
   });
+
+  test('idle preview depth sits in a dedicated 1-slot drop-oldest slot outside LivePreviewRing and never evicts H.264 frames', () {
+    final outbox = MediaOutbox();
+    final videoPayload = Uint8List.fromList(<int>[0, 0, 0, 1, 0x41]);
+    final depthPayload = goldenFile('depth-payload.bin').readAsBytesSync();
+
+    // Fill the 4-slot H.264 LivePreviewRing completely.
+    for (var seq = 1; seq <= 4; seq++) {
+      outbox.enqueue(
+        testFrameHeader(
+          kind: seq == 1 ? FrameKind.key : FrameKind.delta,
+          flags: 0,
+          seq: seq,
+          frameIndex: seq - 1,
+          captureTimeNs: seq * 1000,
+          payloadBytes: videoPayload.length,
+        ),
+        videoPayload,
+        connected: true,
+      );
+    }
+    // Enqueue 10 idle preview depth frames (flags bit0 == 0).
+    for (var i = 0; i < 10; i++) {
+      outbox.enqueue(
+        testFrameHeader(
+          kind: FrameKind.depth,
+          flags: FrameFlag.intrinsicsValid | FrameFlag.imuValid,
+          seq: 5 + i,
+          frameIndex: 3,
+          captureTimeNs: (5 + i) * 1000,
+          payloadBytes: depthPayload.length,
+        ),
+        depthPayload,
+        connected: true,
+      );
+    }
+
+    expect(
+      outbox.queuedLiveCount,
+      4,
+      reason: 'H.264 preview ring kept all 4 frames',
+    );
+    expect(
+      outbox.droppedPreviewCount,
+      0,
+      reason: 'depth never evicted any H.264 preview frame',
+    );
+    expect(outbox.hasPreviewDepth, isTrue);
+    expect(
+      outbox.droppedPreviewDepthCount,
+      9,
+      reason: '1-slot depth buffer dropped 9 older depth frames',
+    );
+
+    final drained = <(int, FrameKind)>[];
+    while (outbox.hasPendingPackets) {
+      for (final pkt in outbox.nextBatch()) {
+        final h = (FrameHeader.decode(pkt) as Ok<FrameHeader>).value;
+        drained.add((h.seq, h.kind));
+      }
+    }
+    expect(drained, <(int, FrameKind)>[
+      (1, FrameKind.key),
+      (2, FrameKind.delta),
+      (3, FrameKind.delta),
+      (4, FrameKind.delta),
+      (14, FrameKind.depth),
+    ]);
+    expect(outbox.hasPreviewDepth, isFalse);
+
+    // Disconnect drops any queued idle preview depth packet.
+    outbox.enqueue(
+      testFrameHeader(
+        kind: FrameKind.depth,
+        flags: 0,
+        seq: 15,
+        frameIndex: 4,
+        captureTimeNs: 15000,
+        payloadBytes: depthPayload.length,
+      ),
+      depthPayload,
+      connected: true,
+    );
+    expect(outbox.hasPreviewDepth, isTrue);
+    outbox.onDisconnected();
+    expect(outbox.hasPreviewDepth, isFalse);
+  });
 }

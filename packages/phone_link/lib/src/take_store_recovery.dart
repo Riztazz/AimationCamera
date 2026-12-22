@@ -91,6 +91,8 @@ StoredTake? _recoverOneTakeDir(Directory dir) {
   final segments = <TakeSegmentFile>[];
   var totalBytes = 0;
   var videoFrames = 0;
+  var depthFrames = 0;
+  String? depthKind = manifest.depthKind;
   var lastSeq = manifest.prunedThroughSeq;
   var sawEndOfTake = false;
   int? firstCaptureNs;
@@ -124,6 +126,9 @@ StoredTake? _recoverOneTakeDir(Directory dir) {
         if (entry.heightPx > 0) heightPx = entry.heightPx;
         firstCaptureNs ??= entry.captureTimeNs;
         lastCaptureNs = entry.captureTimeNs;
+      } else if (entry.kind == FrameKind.depth) {
+        depthFrames++;
+        depthKind ??= entry.depthKind;
       } else if (entry.kind == FrameKind.endOfTake) {
         sawEndOfTake = true;
       }
@@ -153,6 +158,8 @@ StoredTake? _recoverOneTakeDir(Directory dir) {
     widthPx: widthPx,
     heightPx: heightPx,
     frames: videoFrames,
+    depthFrames: depthFrames,
+    depthKind: depthKind,
     durationS: durationS,
     bytes: totalBytes,
     lastSeq: lastSeq,

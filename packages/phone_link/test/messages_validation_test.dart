@@ -74,7 +74,7 @@ void main() {
       ),
       (
         'integral double >= 2^63 in refused.asked',
-        '{"type":"settings","replyTo":null,"lens":"w","w":1920,"h":1080,"fps":60,"mbps":40,"keyInterval_s":1,"zoom":1.0,"focus":{"mode":"auto"},"shutter":{"mode":"auto"},"iso":{"mode":"auto"},"whiteBalance":{"mode":"auto"},"stabilization":"off","torch":false,"refused":[{"field":"fps","asked":1e19,"reason":"no"}]}',
+        '{"type":"settings","replyTo":null,"lens":"w","w":1920,"h":1080,"fps":60,"mbps":40,"keyInterval_s":1,"zoom":1.0,"focus":{"mode":"auto"},"shutter":{"mode":"auto"},"iso":{"mode":"auto"},"whiteBalance":{"mode":"auto"},"stabilization":"off","torch":false,"depth":false,"depthFps":0,"refused":[{"field":"fps","asked":1e19,"reason":"no"}]}',
         'phone.message.field',
         "'refused[0].asked'",
       ),
@@ -140,15 +140,51 @@ void main() {
       ),
       (
         'uint64 above INT64_MAX in refused.asked',
-        '{"type":"settings","replyTo":null,"lens":"w","w":1920,"h":1080,"fps":60,"mbps":40,"keyInterval_s":1,"zoom":1.0,"focus":{"mode":"auto"},"shutter":{"mode":"auto"},"iso":{"mode":"auto"},"whiteBalance":{"mode":"auto"},"stabilization":"off","torch":false,"refused":[{"field":"fps","asked":18446744073709551615,"reason":"no"}]}',
+        '{"type":"settings","replyTo":null,"lens":"w","w":1920,"h":1080,"fps":60,"mbps":40,"keyInterval_s":1,"zoom":1.0,"focus":{"mode":"auto"},"shutter":{"mode":"auto"},"iso":{"mode":"auto"},"whiteBalance":{"mode":"auto"},"stabilization":"off","torch":false,"depth":false,"depthFps":0,"refused":[{"field":"fps","asked":18446744073709551615,"reason":"no"}]}',
         'phone.message.field',
         "'refused[0].asked'",
       ),
       (
         'bad refused.asked object',
-        '{"type":"settings","replyTo":null,"lens":"w","w":1920,"h":1080,"fps":60,"mbps":40,"keyInterval_s":1,"zoom":1.0,"focus":{"mode":"auto"},"shutter":{"mode":"auto"},"iso":{"mode":"auto"},"whiteBalance":{"mode":"auto"},"stabilization":"off","torch":false,"refused":[{"field":"fps","asked":{},"reason":"no"}]}',
+        '{"type":"settings","replyTo":null,"lens":"w","w":1920,"h":1080,"fps":60,"mbps":40,"keyInterval_s":1,"zoom":1.0,"focus":{"mode":"auto"},"shutter":{"mode":"auto"},"iso":{"mode":"auto"},"whiteBalance":{"mode":"auto"},"stabilization":"off","torch":false,"depth":false,"depthFps":0,"refused":[{"field":"fps","asked":{},"reason":"no"}]}',
         'phone.message.field',
         "'refused[0].asked'",
+      ),
+      (
+        'configure depthFps zero',
+        '{"type":"configure","cmdId":1,"lens":"back-wide","w":1920,"h":1080,"fps":30,"mbps":40,"keyInterval_s":1,"depth":true,"depthFps":0}',
+        'phone.message.field',
+        "'depthFps'",
+      ),
+      (
+        'configure depthFps while depth false',
+        '{"type":"configure","cmdId":1,"lens":"back-wide","w":1920,"h":1080,"fps":30,"mbps":40,"keyInterval_s":1,"depth":false,"depthFps":30}',
+        'phone.message.field',
+        "'depthFps'",
+      ),
+      (
+        'settings missing depth',
+        '{"type":"settings","replyTo":null,"lens":"w","w":1920,"h":1080,"fps":60,"mbps":40,"keyInterval_s":1,"zoom":1.0,"focus":{"mode":"auto"},"shutter":{"mode":"auto"},"iso":{"mode":"auto"},"whiteBalance":{"mode":"auto"},"stabilization":"off","torch":false,"refused":[]}',
+        'phone.message.field',
+        "'depth'",
+      ),
+      (
+        'settings negative depthFps',
+        '{"type":"settings","replyTo":null,"lens":"w","w":1920,"h":1080,"fps":60,"mbps":40,"keyInterval_s":1,"zoom":1.0,"focus":{"mode":"auto"},"shutter":{"mode":"auto"},"iso":{"mode":"auto"},"whiteBalance":{"mode":"auto"},"stabilization":"off","torch":false,"depth":true,"depthFps":-1,"refused":[]}',
+        'phone.message.field',
+        "'depthFps'",
+      ),
+      (
+        'settings nonzero depthFps when depth false',
+        '{"type":"settings","replyTo":null,"lens":"w","w":1920,"h":1080,"fps":60,"mbps":40,"keyInterval_s":1,"zoom":1.0,"focus":{"mode":"auto"},"shutter":{"mode":"auto"},"iso":{"mode":"auto"},"whiteBalance":{"mode":"auto"},"stabilization":"off","torch":false,"depth":false,"depthFps":15,"refused":[]}',
+        'phone.message.field',
+        "'depthFps'",
+      ),
+      (
+        'takesList negative depthFrames',
+        '{"type":"takesList","takes":[{"take":"t1","createdUtc":"2026-12-18T10:15:00Z","lens":"w","w":1920,"h":1080,"fps":30,"frames":10,"duration_s":1.0,"bytes":100,"lastSeq":10,"complete":true,"depthFrames":-1}]}',
+        'phone.message.field',
+        "'takes[0].depthFrames'",
       ),
       (
         'invalid nested shutter.mode',
