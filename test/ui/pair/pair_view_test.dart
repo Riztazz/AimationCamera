@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:aimation_camera/data/camera_backend.dart';
@@ -277,4 +278,118 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'PairView awaits MobileScannerController.stop before invoking onPaired and onRecordOffline',
+    (WidgetTester tester) async {
+      final qr = 'https://192.168.1.20:47613/?key=abc&fp=${'a' * 64}&v=1';
+      final camera = FakeCameraBackend();
+      addTearDown(camera.dispose);
+      final link = FakeLinkClient();
+      addTearDown(link.dispose);
+      final vm = PairViewModel(
+        camera: camera,
+        link: link,
+        store: MemoryPairingStore(),
+      );
+      addTearDown(vm.dispose);
+
+      final controller = _FakeScannerController();
+      addTearDown(controller.dispose);
+      final events = <String>[];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PairView(
+            viewModel: vm,
+            useQrScanner: true,
+            scannerController: controller,
+            onPaired: () => events.add('onPaired'),
+            onRecordOffline: () => events.add('onRecordOffline'),
+            onOpenSettings: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(MobileScanner), findsOneWidget);
+
+      // Gate stop() behind a completer during QR pairing.
+      final pairStop = Completer<void>();
+      controller.pendingStop = pairStop;
+      final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
+      scanner.onDetect?.call(
+        BarcodeCapture(barcodes: <Barcode>[Barcode(rawValue: qr)]),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(
+        controller.stopCalls,
+        1,
+        reason: 'stop() is called after pairing succeeds',
+      );
+      expect(
+        events,
+        isEmpty,
+        reason: 'onPaired waits until controller.stop() completes',
+      );
+
+      pairStop.complete();
+      await tester.pumpAndSettle();
+      expect(
+        events,
+        <String>['onPaired'],
+        reason: 'onPaired fires immediately after controller.stop() completes',
+      );
+
+      vm.resetPaired();
+      await tester.pump();
+
+      // Gate stop() behind a completer during Record Offline tap.
+      final offlineStop = Completer<void>();
+      controller.pendingStop = offlineStop;
+      await tester.tap(find.byKey(const Key('pair.recordOffline')));
+      await tester.pump();
+      expect(
+        controller.stopCalls,
+        2,
+        reason: 'stop() is called when Record Offline is tapped',
+      );
+      expect(events, <String>[
+        'onPaired',
+      ], reason: 'onRecordOffline waits until controller.stop() completes');
+
+      offlineStop.complete();
+      await tester.pumpAndSettle();
+      expect(events, <String>[
+        'onPaired',
+        'onRecordOffline',
+      ], reason: 'onRecordOffline fires after controller.stop() completes');
+    },
+  );
+}
+
+final class _FakeScannerController extends MobileScannerController {
+  _FakeScannerController() : super(autoStart: true);
+
+  int startCalls = 0;
+  int stopCalls = 0;
+  Completer<void>? pendingStop;
+
+  @override
+  Future<void> start({
+    CameraFacing? cameraDirection,
+    CameraLensType? cameraLensType,
+  }) async {
+    startCalls++;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCalls++;
+    final gate = pendingStop;
+    pendingStop = null;
+    if (gate != null) {
+      await gate.future;
+    }
+  }
 }

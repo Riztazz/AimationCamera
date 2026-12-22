@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:aimation_camera/app/app.dart';
@@ -91,6 +92,8 @@ void main() {
       final link = FakeLinkClient();
       addTearDown(link.dispose);
       final store = MemoryPairingStore();
+      final scannerController = _FakeScannerController();
+      addTearDown(scannerController.dispose);
 
       await tester.pumpWidget(
         AimationCameraApp(
@@ -99,6 +102,7 @@ void main() {
           pairingStore: store,
           takesDir: takesDir,
           useQrScanner: true,
+          scannerController: scannerController,
         ),
       );
       await tester.pumpAndSettle();
@@ -110,15 +114,27 @@ void main() {
 
       // 1. Pair -> Live (QR scan) -> Disconnect -> Pair
       final qr = 'https://192.168.1.20:47613/?key=abc&fp=${'a' * 64}&v=1';
+      final liveStop = Completer<void>();
+      scannerController.pendingStop = liveStop;
       final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
       scanner.onDetect?.call(
         BarcodeCapture(barcodes: <Barcode>[Barcode(rawValue: qr)]),
       );
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.byKey(const Key('live.disconnectButton')),
+        findsNothing,
+        reason:
+            'LiveView does not open before scannerController.stop() completes',
+      );
+
+      liveStop.complete();
       await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('live.disconnectButton')),
         findsOneWidget,
-        reason: 'QR scan navigates to LiveView',
+        reason: 'QR scan navigates to LiveView once scanner stop completes',
       );
       expect(
         find.byType(MobileScanner),
@@ -210,4 +226,30 @@ void main() {
       );
     },
   );
+}
+
+final class _FakeScannerController extends MobileScannerController {
+  _FakeScannerController() : super(autoStart: true);
+
+  int startCalls = 0;
+  int stopCalls = 0;
+  Completer<void>? pendingStop;
+
+  @override
+  Future<void> start({
+    CameraFacing? cameraDirection,
+    CameraLensType? cameraLensType,
+  }) async {
+    startCalls++;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCalls++;
+    final gate = pendingStop;
+    pendingStop = null;
+    if (gate != null) {
+      await gate.future;
+    }
+  }
 }

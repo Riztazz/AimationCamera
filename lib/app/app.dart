@@ -3,6 +3,7 @@ import 'dart:io' show Directory, Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../data/camera_backend.dart';
 import '../data/capture_controller.dart';
@@ -35,6 +36,7 @@ final class AimationCameraApp extends StatefulWidget {
     this.takesDir,
     this.takeStore,
     this.useQrScanner,
+    this.scannerController,
   });
 
   /// Optional camera backend override.
@@ -62,6 +64,10 @@ final class AimationCameraApp extends StatefulWidget {
   /// Optional override forwarded to [PairView.useQrScanner] for widget tests.
   @visibleForTesting
   final bool? useQrScanner;
+
+  /// Optional scanner controller forwarded to [PairView] for widget tests.
+  @visibleForTesting
+  final MobileScannerController? scannerController;
 
   @override
   State<AimationCameraApp> createState() => _AimationCameraAppState();
@@ -207,6 +213,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
         onOpenSettings: _openSettings,
         useQrScanner: widget.useQrScanner,
         routeObserver: _routeObserver,
+        scannerController: widget.scannerController,
       ),
     );
   }

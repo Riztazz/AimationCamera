@@ -19,6 +19,7 @@ final class PairView extends StatefulWidget {
     this.onOpenTakes,
     this.useQrScanner,
     this.routeObserver,
+    this.scannerController,
   });
 
   /// ViewModel holding pair state and commands.
@@ -42,20 +43,56 @@ final class PairView extends StatefulWidget {
   /// Optional route observer that unmounts the QR camera while another route covers Pair.
   final RouteObserver<ModalRoute<void>>? routeObserver;
 
+  /// Optional scanner controller override for tests.
+  @visibleForTesting
+  final MobileScannerController? scannerController;
+
   @override
   State<PairView> createState() => _PairViewState();
 }
 
-final class _PairViewState extends State<PairView> with RouteAware {
+final class _PairViewState extends State<PairView>
+    with RouteAware, WidgetsBindingObserver {
   final TextEditingController _urlController = TextEditingController();
+  MobileScannerController? _scannerController;
+  bool _ownsScannerController = false;
   ModalRoute<void>? _subscribedRoute;
+  Future<void>? _pendingStop;
   bool _isRouteActive = true;
   bool _scanConsumed = false;
+  bool _navigating = false;
+
+  bool get _showScanner =>
+      widget.useQrScanner ??
+      (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.viewModel.addListener(_onViewModelChanged);
+    _syncScannerController();
+  }
+
+  void _syncScannerController() {
+    if (!_showScanner) {
+      if (_ownsScannerController) {
+        unawaited(_scannerController?.dispose());
+      }
+      _scannerController = null;
+      _ownsScannerController = false;
+      return;
+    }
+    if (widget.scannerController != null) {
+      if (_ownsScannerController) {
+        unawaited(_scannerController?.dispose());
+      }
+      _scannerController = widget.scannerController;
+      _ownsScannerController = false;
+    } else if (_scannerController == null) {
+      _scannerController = MobileScannerController();
+      _ownsScannerController = true;
+    }
   }
 
   @override
@@ -89,6 +126,33 @@ final class _PairViewState extends State<PairView> with RouteAware {
         _isRouteActive = route.isCurrent;
       }
     }
+    if (oldWidget.useQrScanner != widget.useQrScanner ||
+        oldWidget.scannerController != widget.scannerController) {
+      _syncScannerController();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final controller = _scannerController;
+    if (controller == null ||
+        !_isRouteActive ||
+        widget.viewModel.state.isPaired) {
+      return;
+    }
+    if (!controller.value.hasCameraPermission) return;
+    switch (state) {
+      case AppLifecycleState.inactive:
+        unawaited(_stopScanner());
+      case AppLifecycleState.resumed:
+        if (!controller.value.isStarting && !controller.value.isRunning) {
+          unawaited(controller.start());
+        }
+      case AppLifecycleState.detached:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        return;
+    }
   }
 
   void _onViewModelChanged() => _rearmIfIdle();
@@ -112,6 +176,7 @@ final class _PairViewState extends State<PairView> with RouteAware {
   void didPushNext() {
     if (!mounted) return;
     setState(() => _isRouteActive = false);
+    unawaited(_stopScanner());
   }
 
   @override
@@ -125,21 +190,55 @@ final class _PairViewState extends State<PairView> with RouteAware {
   void didPop() {
     if (!mounted) return;
     setState(() => _isRouteActive = false);
+    unawaited(_stopScanner());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.routeObserver?.unsubscribe(this);
     widget.viewModel.removeListener(_onViewModelChanged);
+    if (_ownsScannerController) {
+      unawaited(_scannerController?.dispose());
+    }
     _urlController.dispose();
     super.dispose();
   }
 
+  Future<void> _stopScanner() {
+    final inFlight = _pendingStop;
+    if (inFlight != null) return inFlight;
+    final controller = _scannerController;
+    if (controller == null) return Future<void>.value();
+    final future = () async {
+      try {
+        await controller.stop();
+      } on Object {
+        // Ignore platform errors when the scanner was never started.
+      }
+    }();
+    _pendingStop = future;
+    return future.whenComplete(() {
+      if (identical(_pendingStop, future)) {
+        _pendingStop = null;
+      }
+    });
+  }
+
+  Future<void> _navigateAfterStop(VoidCallback? navigate) async {
+    if (navigate == null || _navigating) return;
+    _navigating = true;
+    try {
+      await _stopScanner();
+      if (mounted) navigate();
+    } finally {
+      _navigating = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final showScanner =
-        widget.useQrScanner ??
-        (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
+    final showScanner = _showScanner;
     return Scaffold(
       appBar: AppBar(
         title: const Text('AImation Camera'),
@@ -148,7 +247,8 @@ final class _PairViewState extends State<PairView> with RouteAware {
           IconButton(
             tooltip: 'Settings',
             icon: const Icon(Icons.settings),
-            onPressed: widget.onOpenSettings,
+            onPressed: () =>
+                unawaited(_navigateAfterStop(widget.onOpenSettings)),
           ),
         ],
       ),
@@ -172,7 +272,7 @@ final class _PairViewState extends State<PairView> with RouteAware {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               if (showScanner)
-                _buildScannerBox(active: _isRouteActive && !state.isPaired)
+                _buildScannerBox(active: _isRouteActive)
               else
                 _buildPasteBox(state),
               const SizedBox(height: 20),
@@ -206,13 +306,18 @@ final class _PairViewState extends State<PairView> with RouteAware {
               const SizedBox(height: 20),
               OutlinedButton(
                 key: const Key('pair.recordOffline'),
-                onPressed: state.isConnecting ? null : widget.onRecordOffline,
+                onPressed: state.isConnecting || widget.onRecordOffline == null
+                    ? null
+                    : () =>
+                          unawaited(_navigateAfterStop(widget.onRecordOffline)),
                 child: const Text('Record Offline (No PC)'),
               ),
               const SizedBox(height: 10),
               OutlinedButton(
                 key: const Key('pair.savedTakes'),
-                onPressed: state.isConnecting ? null : widget.onOpenTakes,
+                onPressed: state.isConnecting || widget.onOpenTakes == null
+                    ? null
+                    : () => unawaited(_navigateAfterStop(widget.onOpenTakes)),
                 child: Text('Saved Takes (${state.savedTakeCount})'),
               ),
               if (state.expiresDays case final days?
@@ -245,6 +350,7 @@ final class _PairViewState extends State<PairView> with RouteAware {
         children: <Widget>[
           if (active)
             MobileScanner(
+              controller: _scannerController,
               onDetect: (BarcodeCapture capture) {
                 if (_scanConsumed || widget.viewModel.state.isPaired) return;
                 final raw = capture.barcodes.firstOrNull?.rawValue;
@@ -295,7 +401,7 @@ final class _PairViewState extends State<PairView> with RouteAware {
   Future<void> _pairWith(String raw) async {
     final ok = await widget.viewModel.pairWithUrl(raw);
     if (ok) {
-      widget.onPaired();
+      await _navigateAfterStop(widget.onPaired);
     } else {
       _scanConsumed = false;
     }
@@ -304,7 +410,7 @@ final class _PairViewState extends State<PairView> with RouteAware {
   Future<void> _reconnect() async {
     final ok = await widget.viewModel.reconnect();
     if (ok) {
-      widget.onPaired();
+      await _navigateAfterStop(widget.onPaired);
     }
   }
 }
