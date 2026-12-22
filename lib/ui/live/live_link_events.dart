@@ -22,6 +22,8 @@ extension _LiveLinkEvents on LiveViewModel {
             width: config.width,
             height: config.height,
             fps: config.fps,
+            depthEnabled: config.depth,
+            depthFps: config.depth ? (config.depthFps ?? 30) : 0,
           ),
         );
         final session = _session;
@@ -261,6 +263,10 @@ extension _LiveLinkEvents on LiveViewModel {
         width: resumeConfig?.width,
         height: resumeConfig?.height,
         fps: resumeConfig?.fps,
+        depthEnabled: resumeConfig?.depth,
+        depthFps: resumeConfig == null
+            ? null
+            : (resumeConfig.depth ? (resumeConfig.depthFps ?? 30) : 0),
       ),
     );
     final session = _session;

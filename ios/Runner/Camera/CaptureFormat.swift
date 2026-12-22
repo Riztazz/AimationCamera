@@ -6,7 +6,7 @@ import CoreVideo
 enum CaptureFormat {
   /// Result of matching a requested mode against a lens's supported formats.
   enum FormatLookup {
-    case matched(AVCaptureDevice.Format)
+    case matched(AVCaptureDevice.Format, depthFormat: AVCaptureDevice.Format?)
     case refused([String: Any])
   }
 
@@ -104,7 +104,8 @@ enum CaptureFormat {
     }
   }
 
-  /// Finds the best 4:2:0 format of [dev] for [config], enforcing the 4K@30fps ceiling.
+  /// Finds the best 4:2:0 format of [dev] for [config], enforcing the 4K@30fps ceiling
+  /// and matching a depth format when `config.depth` is true.
   static func findFormat(_ dev: AVCaptureDevice, _ config: CameraConfig) -> FormatLookup {
     let width = Int32(clamping: config.width)
     let height = Int32(clamping: config.height)
@@ -112,6 +113,10 @@ enum CaptureFormat {
     guard withinCeiling(width: width, height: height, fps: fps) else {
       return .refused(
         ControlApply.refusal("fps", Int(config.fps), "Modes at 3840x2160 are capped at 30 fps."))
+    }
+    if config.depth, let reqDepthFps = config.depthFps, reqDepthFps <= 0 {
+      return .refused(
+        ControlApply.refusal("depthFps", Int(reqDepthFps), "Depth frame rate must be positive."))
     }
     let sized = formats(of: dev, width: width, height: height)
     guard !sized.isEmpty else {
@@ -123,37 +128,61 @@ enum CaptureFormat {
       return .refused(
         ControlApply.refusal("fps", Int(config.fps), "This lens gives no \(fps) fps at \(width)x\(height)."))
     }
-    return .matched(matching.first(where: is8Bit420) ?? matching[0])
+    if config.depth {
+      let depthCapable = matching.filter { DepthFormat.bestDepthFormat(for: $0) != nil }
+      guard !depthCapable.isEmpty else {
+        return .refused(
+          ControlApply.refusal("depth", true, "No LiDAR depth format is available for \(width)x\(height) at \(fps) fps."))
+      }
+      let chosen = depthCapable.first(where: is8Bit420) ?? depthCapable[0]
+      return .matched(chosen, depthFormat: DepthFormat.bestDepthFormat(for: chosen))
+    }
+    return .matched(matching.first(where: is8Bit420) ?? matching[0], depthFormat: nil)
   }
 
-  /// Sets [format] and [fps] on [dev], or returns the lock refusal.
+  /// Sets [format], [fps], and optional [depthFormat] / [depthDuration] on [dev].
+  /// Always assigns `activeDepthDataFormat` BEFORE `activeDepthDataMinFrameDuration`.
   static func applyMode(
     _ dev: AVCaptureDevice,
     format: AVCaptureDevice.Format,
-    fps: Int32
+    fps: Int32,
+    depthFormat: AVCaptureDevice.Format? = nil,
+    depthDuration: CMTime? = nil
   ) -> [[String: Any]] {
     do {
       try dev.lockForConfiguration()
     } catch {
       return [ControlApply.refusal("fps", Int(fps), error.localizedDescription)]
     }
+    defer { dev.unlockForConfiguration() }
     dev.activeFormat = format
     let duration = CMTime(value: 1, timescale: fps)
     dev.activeVideoMinFrameDuration = duration
     dev.activeVideoMaxFrameDuration = duration
-    dev.unlockForConfiguration()
+    if let dFmt = depthFormat {
+      dev.activeDepthDataFormat = dFmt
+      if let dDur = depthDuration {
+        dev.activeDepthDataMinFrameDuration = dDur
+      }
+    } else if dev.activeDepthDataFormat != nil {
+      dev.activeDepthDataFormat = nil
+    }
     return []
   }
 
-  /// Attaches [input] and [videoOutput] to [session], applies [format]/[fps],
-  /// disables stabilization and mirroring, and enables intrinsics delivery.
+  /// Attaches [input], [videoOutput], and optional [depthOutput] to [session],
+  /// applies [format]/[fps]/[depthFormat], disables stabilization and mirroring,
+  /// and enables intrinsics delivery.
   static func attachInput(
     _ input: AVCaptureDeviceInput,
     device: AVCaptureDevice,
     format: AVCaptureDevice.Format,
     fps: Int32,
+    depthFormat: AVCaptureDevice.Format?,
+    depthDuration: CMTime?,
     session: AVCaptureSession,
     videoOutput: AVCaptureVideoDataOutput,
+    depthOutput: AVCaptureDepthDataOutput,
     lensId: String
   ) -> (attached: Bool, refused: [[String: Any]]) {
     session.beginConfiguration()
@@ -169,7 +198,35 @@ enum CaptureFormat {
     if !session.outputs.contains(videoOutput), session.canAddOutput(videoOutput) {
       session.addOutput(videoOutput)
     }
-    let refused = applyMode(device, format: format, fps: fps)
+    var activeDepthFormat = depthFormat
+    var depthRefused: [[String: Any]] = []
+    if activeDepthFormat != nil {
+      if !session.outputs.contains(depthOutput) {
+        if session.canAddOutput(depthOutput) {
+          session.addOutput(depthOutput)
+        } else {
+          activeDepthFormat = nil
+          depthRefused.append(ControlApply.refusal("depth", true, "The camera session cannot attach depth output."))
+        }
+      }
+      if activeDepthFormat != nil {
+        depthOutput.isFilteringEnabled = false
+        depthOutput.alwaysDiscardsLateDepthData = true
+        if let dConn = depthOutput.connection(with: .depthData) {
+          dConn.isEnabled = true
+          if dConn.isVideoMirroringSupported {
+            dConn.automaticallyAdjustsVideoMirroring = false
+            dConn.isVideoMirrored = false
+          }
+        }
+      }
+    } else if session.outputs.contains(depthOutput) {
+      session.removeOutput(depthOutput)
+    }
+    let refused = depthRefused + applyMode(
+      device, format: format, fps: fps,
+      depthFormat: activeDepthFormat, depthDuration: activeDepthFormat != nil ? depthDuration : nil
+    )
     if let connection = videoOutput.connection(with: .video) {
       connection.preferredVideoStabilizationMode = .off
       if connection.isVideoMirroringSupported {

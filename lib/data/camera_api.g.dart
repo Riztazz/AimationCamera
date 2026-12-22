@@ -432,6 +432,8 @@ class CameraConfig {
     required this.fps,
     required this.mbps,
     required this.keyIntervalS,
+    this.depth = false,
+    this.depthFps,
   });
 
   String lens;
@@ -446,8 +448,21 @@ class CameraConfig {
 
   int keyIntervalS;
 
+  bool depth;
+
+  int? depthFps;
+
   List<Object?> _toList() {
-    return <Object?>[lens, width, height, fps, mbps, keyIntervalS];
+    return <Object?>[
+      lens,
+      width,
+      height,
+      fps,
+      mbps,
+      keyIntervalS,
+      depth,
+      depthFps,
+    ];
   }
 
   Object encode() {
@@ -463,6 +478,8 @@ class CameraConfig {
       fps: result[3]! as int,
       mbps: result[4]! as int,
       keyIntervalS: result[5]! as int,
+      depth: result[6]! as bool,
+      depthFps: result[7] as int?,
     );
   }
 
@@ -480,7 +497,9 @@ class CameraConfig {
         _deepEquals(height, other.height) &&
         _deepEquals(fps, other.fps) &&
         _deepEquals(mbps, other.mbps) &&
-        _deepEquals(keyIntervalS, other.keyIntervalS);
+        _deepEquals(keyIntervalS, other.keyIntervalS) &&
+        _deepEquals(depth, other.depth) &&
+        _deepEquals(depthFps, other.depthFps);
   }
 
   @override
@@ -489,7 +508,7 @@ class CameraConfig {
 
   @override
   String toString() {
-    return 'CameraConfig(lens: $lens, width: $width, height: $height, fps: $fps, mbps: $mbps, keyIntervalS: $keyIntervalS)';
+    return 'CameraConfig(lens: $lens, width: $width, height: $height, fps: $fps, mbps: $mbps, keyIntervalS: $keyIntervalS, depth: $depth, depthFps: $depthFps)';
   }
 }
 

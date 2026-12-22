@@ -139,6 +139,16 @@ final class LiveOfflineControls extends StatelessWidget {
                   label: Text(state.torchOn ? 'Torch On' : 'Torch'),
                 ),
               ],
+              if (state.lensHasDepth) ...<Widget>[
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  key: const Key('offline.depthToggle'),
+                  onPressed: state.isRecording
+                      ? null
+                      : () => unawaited(viewModel.toggleOfflineDepth()),
+                  child: Text(state.depthEnabled ? 'LiDAR On' : 'LiDAR'),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 12),

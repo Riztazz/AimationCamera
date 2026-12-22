@@ -81,6 +81,14 @@ final class SettingsView extends StatelessWidget {
           value: prefs.flashOnCues,
           onChanged: (v) => unawaited(viewModel.setFlashOnCues(v)),
         ),
+        if (state.hasDepth)
+          SwitchListTile(
+            key: const Key('settings.offlineDepthToggle'),
+            title: const Text('LiDAR depth (offline)'),
+            subtitle: const Text('Caps 1080p60 to 1080p30 while on'),
+            value: prefs.offlineDepth,
+            onChanged: (v) => unawaited(viewModel.setOfflineDepth(v)),
+          ),
         const SizedBox(height: 16),
         _sectionHeader(context, 'SET FROM AIMATION'),
         const Padding(

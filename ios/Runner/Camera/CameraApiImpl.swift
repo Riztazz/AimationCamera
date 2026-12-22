@@ -91,6 +91,7 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
     let sink = FrameSink(
       send: frameStream.send,
       sendKeyPair: frameStream.sendKeyPair,
+      sendDepth: frameStream.sendDepth,
       fail: frameStream.fail
     )
     try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in

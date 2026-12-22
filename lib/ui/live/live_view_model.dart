@@ -12,6 +12,7 @@ import '../../data/camera_models.dart';
 import '../../data/capture_controller.dart';
 import '../../data/link_client.dart';
 import '../../data/offline_capture_policy.dart';
+import '../../data/offline_depth_policy.dart';
 import '../../data/pairing_store.dart';
 import '../../data/take_store_repository.dart';
 import 'live_frame_stats.dart';
@@ -91,7 +92,12 @@ final class LiveViewModel extends ChangeNotifier {
   int _pendingDroppedFrames = 0;
   EncodedFrame? _pendingFrame;
   double? _pendingWaitingSeconds;
+  int _pendingDepthFrameCount = 0;
+  int _pendingDepthWindowFrames = 0;
+  int _pendingDepthWidth = 0;
+  int _pendingDepthHeight = 0;
   bool _telemetryDirty = false;
+  OfflineModeOption? _preDepthOfflineMode;
 
   /// Current immutable screen state.
   LiveState get state => _state;
@@ -164,6 +170,8 @@ final class LiveViewModel extends ChangeNotifier {
           width: initialConfig.width,
           height: initialConfig.height,
           fps: initialConfig.fps,
+          depthEnabled: initialConfig.depth,
+          depthFps: initialConfig.depth ? (initialConfig.depthFps ?? 30) : 0,
         ),
       );
     }
@@ -205,7 +213,25 @@ final class LiveViewModel extends ChangeNotifier {
     final modes = defaultLens != null
         ? buildOfflineModes(defaultLens, maxEncoderMbps: maxEncMbps)
         : const <OfflineModeOption>[];
-    final defaultMode = selectDefaultOfflineMode(modes);
+    final baseMode = selectDefaultOfflineMode(modes);
+    final hasDepth = lensSupportsDepth(defaultLens);
+    var activeMode = baseMode;
+    var depthEnabled = false;
+    var depthFps = 0;
+    _preDepthOfflineMode = null;
+    if (prefs.offlineDepth && hasDepth) {
+      final resolved = resolveOfflineModeForDepth(
+        lens: defaultLens!,
+        modes: modes,
+        current: baseMode,
+      );
+      if (resolved != null) {
+        activeMode = resolved.mode;
+        _preDepthOfflineMode = resolved.fallbackFrom;
+        depthEnabled = true;
+        depthFps = resolved.depthMode.maxDepthFps;
+      }
+    }
     final lensId = defaultLens?.id ?? 'back-wide';
     final orient = _capture.lensOrientation(lensId);
     final texId = switch (await _camera.aimTextureId()) {
@@ -222,20 +248,23 @@ final class LiveViewModel extends ChangeNotifier {
         lensFacing: defaultLens?.position ?? orient.facing,
         sensorOrientationDeg:
             defaultLens?.sensorOrientationDeg ?? orient.orientationDeg,
-        width: defaultMode.width,
-        height: defaultMode.height,
-        fps: defaultMode.fps,
-        targetMbps: defaultMode.mbps,
+        width: activeMode.width,
+        height: activeMode.height,
+        fps: activeMode.fps,
+        targetMbps: activeMode.mbps,
         wifiState: 'offline',
         allowTorch: prefs.allowTorch,
         lensHasTorch: defaultLens?.torch ?? false,
+        lensHasDepth: hasDepth,
+        depthEnabled: depthEnabled,
+        depthFps: depthFps,
         sendCameraMatrix: prefs.sendCameraMatrix,
         sendImu: prefs.sendImu,
         dimWhileRecording: prefs.dimWhileRecording,
         flashOnCues: prefs.flashOnCues,
         offlineLenses: lenses,
         offlineModes: modes,
-        selectedOfflineMode: defaultMode,
+        selectedOfflineMode: activeMode,
       ),
     );
     _startTelemetryTimer(session);
@@ -250,10 +279,19 @@ final class LiveViewModel extends ChangeNotifier {
     await _capture.enqueue(() async {
       if (!_isLive(session)) return;
       final cfgReply = await _capture.configure(
-        defaultMode.toCameraConfig(lensId),
+        toOfflineCameraConfig(
+          activeMode,
+          lensId,
+          depth: depthEnabled,
+          depthFps: depthEnabled ? depthFps : null,
+        ),
       );
       if (!_isLive(session)) return;
-      if (cfgReply case Err(:final message, :final fix)) {
+      if (cfgReply case Ok(:final value)) {
+        _setState(
+          _state.copyWith(depthEnabled: value.depth, depthFps: value.depthFps),
+        );
+      } else if (cfgReply case Err(:final message, :final fix)) {
         _setState(
           _state.copyWith(
             cameraError: (title: 'Mode refused', message: message, fix: fix),
@@ -279,7 +317,25 @@ final class LiveViewModel extends ChangeNotifier {
     final lens = _state.offlineLenses.where((l) => l.id == lensId).firstOrNull;
     if (lens == null) return;
     final modes = buildOfflineModes(lens);
-    final mode = selectDefaultOfflineMode(modes);
+    final baseMode = selectDefaultOfflineMode(modes);
+    final hasDepth = lensSupportsDepth(lens);
+    var mode = baseMode;
+    var depthEnabled = false;
+    var depthFps = 0;
+    _preDepthOfflineMode = null;
+    if (_prefs.offlineDepth && hasDepth) {
+      final resolved = resolveOfflineModeForDepth(
+        lens: lens,
+        modes: modes,
+        current: baseMode,
+      );
+      if (resolved != null) {
+        mode = resolved.mode;
+        _preDepthOfflineMode = resolved.fallbackFrom;
+        depthEnabled = true;
+        depthFps = resolved.depthMode.maxDepthFps;
+      }
+    }
     final session = _session;
     _setState(
       _state.copyWith(
@@ -287,6 +343,12 @@ final class LiveViewModel extends ChangeNotifier {
         lensFacing: lens.position,
         sensorOrientationDeg: lens.sensorOrientationDeg,
         lensHasTorch: lens.torch,
+        lensHasDepth: hasDepth,
+        depthEnabled: depthEnabled,
+        depthFps: depthFps,
+        depthRateHz: 0,
+        depthWidth: 0,
+        depthHeight: 0,
         offlineModes: modes,
         selectedOfflineMode: mode,
         width: mode.width,
@@ -298,7 +360,20 @@ final class LiveViewModel extends ChangeNotifier {
     );
     await _capture.enqueue(() async {
       if (!_isLive(session)) return;
-      await _capture.configure(mode.toCameraConfig(lens.id));
+      final reply = await _capture.configure(
+        toOfflineCameraConfig(
+          mode,
+          lens.id,
+          depth: depthEnabled,
+          depthFps: depthEnabled ? depthFps : null,
+        ),
+      );
+      if (!_isLive(session)) return;
+      if (reply case Ok(:final value)) {
+        _setState(
+          _state.copyWith(depthEnabled: value.depth, depthFps: value.depthFps),
+        );
+      }
       await _capture.setControls(
         CameraControls(
           focusMode: 'auto',
@@ -313,6 +388,19 @@ final class LiveViewModel extends ChangeNotifier {
   /// Selects a new resolution/fps [option] in offline mode (ignored while recording).
   Future<void> selectOfflineMode(OfflineModeOption option) async {
     if (_state.mode != CaptureMode.offline || _state.isRecording) return;
+    _preDepthOfflineMode = null;
+    final lens = _state.offlineLenses
+        .where((l) => l.id == _state.lensId)
+        .firstOrNull;
+    final matchedDepth = (_state.depthEnabled && lens != null)
+        ? matchingDepthMode(lens, option)
+        : null;
+    final keepDepth = matchedDepth != null;
+    final depthFps = keepDepth ? matchedDepth.maxDepthFps : 0;
+    if (_state.depthEnabled && !keepDepth) {
+      _prefs = _prefs.copyWith(offlineDepth: false);
+      await _store.savePrefs(_prefs);
+    }
     final session = _session;
     _setState(
       _state.copyWith(
@@ -321,12 +409,128 @@ final class LiveViewModel extends ChangeNotifier {
         height: option.height,
         fps: option.fps,
         targetMbps: option.mbps,
+        depthEnabled: keepDepth,
+        depthFps: depthFps,
+        depthRateHz: keepDepth ? _state.depthRateHz : 0,
+        depthWidth: keepDepth ? _state.depthWidth : 0,
+        depthHeight: keepDepth ? _state.depthHeight : 0,
       ),
     );
     await _capture.enqueue(() async {
       if (!_isLive(session)) return;
-      await _capture.configure(option.toCameraConfig(_state.lensId));
+      final reply = await _capture.configure(
+        toOfflineCameraConfig(
+          option,
+          _state.lensId,
+          depth: keepDepth,
+          depthFps: keepDepth ? depthFps : null,
+        ),
+      );
+      if (!_isLive(session)) return;
+      if (reply case Ok(:final value)) {
+        _setState(
+          _state.copyWith(depthEnabled: value.depth, depthFps: value.depthFps),
+        );
+      }
     });
+    _recomputeRemainingStorage();
+  }
+
+  /// Toggles offline LiDAR depth capture on `back-wide`.
+  Future<void> toggleOfflineDepth() => setOfflineDepth(!_state.depthEnabled);
+
+  /// Enables or disables offline LiDAR depth on `back-wide`, auto-switching
+  /// `1080p60 -> 1080p30` when required and restoring the prior mode on OFF.
+  Future<void> setOfflineDepth(bool enabled) async {
+    if (_state.mode != CaptureMode.offline ||
+        _state.isRecording ||
+        !_state.lensHasDepth) {
+      return;
+    }
+    final lens = _state.offlineLenses
+        .where((l) => l.id == _state.lensId)
+        .firstOrNull;
+    if (lens == null) return;
+    final current =
+        _state.selectedOfflineMode ??
+        selectDefaultOfflineMode(_state.offlineModes);
+    final session = _session;
+    if (enabled) {
+      final resolved = resolveOfflineModeForDepth(
+        lens: lens,
+        modes: _state.offlineModes,
+        current: current,
+      );
+      if (resolved == null) return;
+      if (resolved.fallbackFrom != null) {
+        _preDepthOfflineMode = resolved.fallbackFrom;
+      }
+      _prefs = _prefs.copyWith(offlineDepth: true);
+      await _store.savePrefs(_prefs);
+      if (!_isLive(session)) return;
+      final nextMode = resolved.mode;
+      final nextDepthFps = resolved.depthMode.maxDepthFps;
+      _setState(
+        _state.copyWith(
+          selectedOfflineMode: nextMode,
+          width: nextMode.width,
+          height: nextMode.height,
+          fps: nextMode.fps,
+          targetMbps: nextMode.mbps,
+          depthEnabled: true,
+          depthFps: nextDepthFps,
+        ),
+      );
+      await _capture.enqueue(() async {
+        if (!_isLive(session)) return;
+        final reply = await _capture.configure(
+          toOfflineCameraConfig(
+            nextMode,
+            lens.id,
+            depth: true,
+            depthFps: nextDepthFps,
+          ),
+        );
+        if (!_isLive(session)) return;
+        if (reply case Ok(:final value)) {
+          _setState(
+            _state.copyWith(
+              depthEnabled: value.depth,
+              depthFps: value.depthFps,
+            ),
+          );
+        }
+      });
+    } else {
+      final prior = _preDepthOfflineMode;
+      _preDepthOfflineMode = null;
+      final nextMode = (prior != null && _state.offlineModes.contains(prior))
+          ? prior
+          : current;
+      _prefs = _prefs.copyWith(offlineDepth: false);
+      await _store.savePrefs(_prefs);
+      if (!_isLive(session)) return;
+      _setState(
+        _state.copyWith(
+          selectedOfflineMode: nextMode,
+          width: nextMode.width,
+          height: nextMode.height,
+          fps: nextMode.fps,
+          targetMbps: nextMode.mbps,
+          depthEnabled: false,
+          depthFps: 0,
+          depthRateHz: 0,
+          depthWidth: 0,
+          depthHeight: 0,
+        ),
+      );
+      await _capture.enqueue(() async {
+        if (!_isLive(session)) return;
+        await _capture.configure(
+          toOfflineCameraConfig(nextMode, lens.id, depth: false),
+        );
+      });
+    }
     _recomputeRemainingStorage();
   }
 
@@ -476,6 +680,12 @@ final class LiveViewModel extends ChangeNotifier {
         flashOnCues: prefs.flashOnCues,
       ),
     );
+    if (_state.mode == CaptureMode.offline &&
+        !_state.isRecording &&
+        _state.lensHasDepth &&
+        prefs.offlineDepth != _state.depthEnabled) {
+      await setOfflineDepth(prefs.offlineDepth);
+    }
   }
 
   /// Stops capture, unsubscribes from link events, and closes the link (or exits offline mode).
@@ -520,7 +730,12 @@ final class LiveViewModel extends ChangeNotifier {
     _pendingDroppedFrames = 0;
     _pendingFrame = null;
     _pendingWaitingSeconds = null;
+    _pendingDepthFrameCount = 0;
+    _pendingDepthWindowFrames = 0;
+    _pendingDepthWidth = 0;
+    _pendingDepthHeight = 0;
     _telemetryDirty = false;
+    _preDepthOfflineMode = null;
     _cancelAllTimers();
     _stopLink();
     _stopLowStorage();
@@ -538,14 +753,23 @@ final class LiveViewModel extends ChangeNotifier {
     if (!_isLive(session)) return;
     await _reportSettings('configure', reply, replyTo: cmdId);
     if (!_isLive(session)) return;
-    if (reply case Err(:final message, :final fix)) {
+    if (reply case Ok(:final value)) {
+      _setState(
+        _state.copyWith(
+          depthEnabled: value.depth,
+          depthFps: value.depthFps,
+          depthRateHz: value.depth ? _state.depthRateHz : 0,
+          depthWidth: value.depth ? _state.depthWidth : 0,
+          depthHeight: value.depth ? _state.depthHeight : 0,
+          clearCameraError: _state.cameraError != null,
+        ),
+      );
+    } else if (reply case Err(:final message, :final fix)) {
       _setState(
         _state.copyWith(
           cameraError: (title: 'Mode refused', message: message, fix: fix),
         ),
       );
-    } else if (_state.cameraError != null) {
-      _setState(_state.copyWith(clearCameraError: true));
     }
     if (!_capture.hasFrameSubscription) {
       await _startCapture(session);
@@ -602,10 +826,11 @@ final class LiveViewModel extends ChangeNotifier {
         final nowText = value.shutter.nowS == null
             ? ''
             : ' now=${value.shutter.nowS!.toStringAsFixed(4)}s';
+        final depthText = value.depth ? ', depth=${value.depthFps}Hz' : '';
         _link.logInfo(
           'camera: $action ok '
           '(${value.lens} ${value.widthPx}x${value.heightPx} at ${value.fps} fps'
-          ', torch=${value.torch ? 'on' : 'off'}$nowText)',
+          '$depthText, torch=${value.torch ? 'on' : 'off'}$nowText)',
         );
         for (final refused in value.refused) {
           _link.logWarn(
@@ -662,6 +887,14 @@ final class LiveViewModel extends ChangeNotifier {
       sendImu: _state.sendImu,
     );
     _capture.dispatchFrame(outbound, mode: _state.mode);
+    if (frame.kind == pl.FrameKind.depth.wire) {
+      _pendingDepthFrameCount++;
+      _pendingDepthWindowFrames++;
+      _pendingDepthWidth = frame.width;
+      _pendingDepthHeight = frame.height;
+      _telemetryDirty = true;
+      return;
+    }
     _pendingFrameCount++;
     if (_lastFrameIndex != null && frame.frameIndex > _lastFrameIndex! + 1) {
       _pendingDroppedFrames += frame.frameIndex - _lastFrameIndex! - 1;
@@ -685,17 +918,35 @@ final class LiveViewModel extends ChangeNotifier {
     final frame = _pendingFrame;
     final waiting = _pendingWaitingSeconds;
     _pendingWaitingSeconds = null;
+    var next = _state;
     if (frame != null) {
-      _state = applyFrameStats(
-        _state,
+      next = applyFrameStats(
+        next,
         frame,
         frameCount: _pendingFrameCount,
         droppedFrames: _pendingDroppedFrames,
         waitingSeconds: waiting,
       );
     } else if (waiting != null) {
-      _state = _state.copyWith(waitingSeconds: waiting);
+      next = next.copyWith(waitingSeconds: waiting);
     }
+    if (_pendingDepthWindowFrames > 0 ||
+        _pendingDepthFrameCount != next.depthFrameCount) {
+      final intervalMs = telemetryInterval.inMilliseconds > 0
+          ? telemetryInterval.inMilliseconds
+          : 250;
+      final measuredHz = _pendingDepthWindowFrames > 0
+          ? (_pendingDepthWindowFrames * 1000 / intervalMs).round()
+          : next.depthRateHz;
+      _pendingDepthWindowFrames = 0;
+      next = next.copyWith(
+        depthFrameCount: _pendingDepthFrameCount,
+        depthRateHz: measuredHz,
+        depthWidth: _pendingDepthWidth,
+        depthHeight: _pendingDepthHeight,
+      );
+    }
+    _state = next;
     if (notify) {
       notifyListeners();
     }
@@ -859,5 +1110,7 @@ SettingsMessage _withRefusal(SettingsMessage s, RefusedSetting refusal) =>
       whiteBalance: s.whiteBalance,
       stabilization: s.stabilization,
       torch: s.torch,
+      depth: s.depth,
+      depthFps: s.depthFps,
       refused: <RefusedSetting>[...s.refused, refusal],
     );

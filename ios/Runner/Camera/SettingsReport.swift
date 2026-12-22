@@ -10,6 +10,8 @@ struct ActiveStream {
   var fps: Int32
   var mbps: Int32
   var keyIntervalS: Int32
+  var depthEnabled: Bool = false
+  var depthFps: Int32 = 0
 }
 
 /// The control modes AImation asked for and the phone took, which the settings reply reports.
@@ -129,6 +131,8 @@ enum SettingsReport {
       "whiteBalance": ["mode": state.whiteBalanceMode],
       "stabilization": "off",
       "torch": device?.torchMode == .on,
+      "depth": stream.depthEnabled,
+      "depthFps": stream.depthEnabled ? Int(stream.depthFps) : 0,
       "refused": refused,
     ]
   }

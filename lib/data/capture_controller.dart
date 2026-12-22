@@ -264,8 +264,10 @@ final class CaptureController {
     if (_disconnectedFallbackTake != null) {
       final base = mapFrameHeader(frame);
       final stamped = _stampFallback(base, seq: ++_fallbackSeq);
-      _fallbackFrameIndex = frame.frameIndex;
-      _fallbackCaptureTimeNs = frame.captureTimeNs;
+      if (base.kind != pl.FrameKind.depth) {
+        _fallbackFrameIndex = frame.frameIndex;
+        _fallbackCaptureTimeNs = frame.captureTimeNs;
+      }
       _takeStore.store.record(stamped, frame.bytes);
       return;
     }

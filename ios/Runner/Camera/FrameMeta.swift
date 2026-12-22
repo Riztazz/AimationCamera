@@ -5,6 +5,16 @@ import Foundation
 import UIKit
 import simd
 
+/// Latest RGB frame intrinsics used to scale K onto the aligned depth grid.
+struct RgbIntrinsics {
+  let width: Int64
+  let height: Int64
+  let fx: Double
+  let fy: Double
+  let cx: Double
+  let cy: Double
+}
+
 /// Per-frame facts carried from capture through VideoToolbox to Dart.
 struct FrameMeta {
   let frameIndex: Int64
@@ -23,6 +33,18 @@ struct FrameMeta {
   let gravity: (Double, Double, Double)
   let rotationRate: (Double, Double, Double)
 
+  /// Converts [pts] on [synchronizationClock] onto the host monotonic clock in nanoseconds.
+  static func toHostNs(_ pts: CMTime, synchronizationClock: CMClock?) -> Int64 {
+    let hostPts: CMTime
+    if let sourceClock = synchronizationClock {
+      let converted = CMSyncConvertTime(pts, from: sourceClock, to: CMClockGetHostTimeClock())
+      hostPts = converted.isValid ? converted : pts
+    } else {
+      hostPts = pts
+    }
+    return CMTimeConvertScale(hostPts, timescale: 1_000_000_000, method: .default).value
+  }
+
   /// Reads one frame's facts: its capture time converted to the host clock via
   /// `CMSyncConvertTime`, K when the sample carries the intrinsic matrix, the
   /// device's exposure, ISO, lens position and zoom, and the nearest IMU sample.
@@ -36,14 +58,7 @@ struct FrameMeta {
     frameIndex: Int64
   ) -> FrameMeta {
     let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-    let hostPts: CMTime
-    if let sourceClock = synchronizationClock {
-      let converted = CMSyncConvertTime(pts, from: sourceClock, to: CMClockGetHostTimeClock())
-      hostPts = converted.isValid ? converted : pts
-    } else {
-      hostPts = pts
-    }
-    let captureNs = CMTimeConvertScale(hostPts, timescale: 1_000_000_000, method: .default).value
+    let captureNs = toHostNs(pts, synchronizationClock: synchronizationClock)
 
     var flags: Int64 = 0
     var k = (fx: 0.0, fy: 0.0, cx: 0.0, cy: 0.0)
@@ -62,12 +77,7 @@ struct FrameMeta {
       flags |= 0x10
     }
 
-    if let dev = device {
-      if dev.exposureMode == .locked || dev.exposureMode == .custom { flags |= 0x02 }
-      if dev.focusMode == .locked { flags |= 0x04 }
-      if dev.whiteBalanceMode == .locked { flags |= 0x08 }
-    }
-
+    flags |= lockFlags(device)
     let imu = sensors.nearest(toTimeNs: captureNs)
     if imu != nil { flags |= 0x20 }
 
@@ -87,6 +97,53 @@ struct FrameMeta {
       gravity: imu?.gravity ?? (0, 0, 0),
       rotationRate: imu?.rotationRate ?? (0, 0, 0)
     )
+  }
+
+  /// Builds header metadata for one depth frame stamped onto [synchronizationClock].
+  static func readDepth(
+    depthData: AVDepthData,
+    timestamp: CMTime,
+    depthWidth: Int64,
+    depthHeight: Int64,
+    device: AVCaptureDevice?,
+    sensors: MotionSensors,
+    synchronizationClock: CMClock?,
+    nearestRgbFrameIndex: Int64,
+    lastRgbIntrinsics: RgbIntrinsics?,
+    isRecording: Bool
+  ) -> FrameMeta {
+    let captureNs = toHostNs(timestamp, synchronizationClock: synchronizationClock)
+    var flags: Int64 = isRecording ? 0x01 : 0
+    flags |= lockFlags(device)
+    let k = DepthEncoder.scaledIntrinsics(
+      depthData: depthData, depthWidth: depthWidth, depthHeight: depthHeight, lastRgb: lastRgbIntrinsics
+    )
+    if k != nil { flags |= 0x10 }
+    let imu = sensors.nearest(toTimeNs: captureNs)
+    if imu != nil { flags |= 0x20 }
+    return FrameMeta(
+      frameIndex: nearestRgbFrameIndex,
+      captureTimeNs: captureNs,
+      exposureNs: 0,
+      iso: 0,
+      lensPosition: 0,
+      fx: k?.fx ?? 0, fy: k?.fy ?? 0, cx: k?.cx ?? 0, cy: k?.cy ?? 0,
+      zoom: device.map { Double($0.videoZoomFactor) } ?? 1,
+      width: depthWidth,
+      height: depthHeight,
+      flags: flags,
+      gravity: imu?.gravity ?? (0, 0, 0),
+      rotationRate: imu?.rotationRate ?? (0, 0, 0)
+    )
+  }
+
+  private static func lockFlags(_ device: AVCaptureDevice?) -> Int64 {
+    guard let dev = device else { return 0 }
+    var bits: Int64 = 0
+    if dev.exposureMode == .locked || dev.exposureMode == .custom { bits |= 0x02 }
+    if dev.focusMode == .locked { bits |= 0x04 }
+    if dev.whiteBalanceMode == .locked { bits |= 0x08 }
+    return bits
   }
 }
 

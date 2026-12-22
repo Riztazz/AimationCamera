@@ -6,9 +6,10 @@ import Foundation
 /// Owns the AVCaptureSession: the lens and its mode, the live controls, and each
 /// camera frame from the device to the encoder. Every method and delegate
 /// callback runs on the one serial queue the session was made with.
-final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureDepthDataOutputDelegate {
   private let session = AVCaptureSession()
   private let videoOutput = AVCaptureVideoDataOutput()
+  private let depthOutput = AVCaptureDepthDataOutput()
   private let sampleQueue: DispatchQueue
   private let aimTexture: AimTexture
   private let sensors: MotionSensors
@@ -21,6 +22,11 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   private var autoLock = RecordingAutoLock()
   private var sink: FrameSink?
   private var frameIndex: Int64 = 0
+  private var lastRgbFrameIndex: Int64 = 0
+  private var lastRgbIntrinsics: RgbIntrinsics?
+  private var isRecording = false
+  private var idleDepthDuration: CMTime?
+  private var recordDepthDuration: CMTime?
   private var pendingSettings: SettingsWaiter?
   private var interrupted = false
   private var streamingPaused = false
@@ -41,6 +47,9 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     ]
     videoOutput.alwaysDiscardsLateVideoFrames = true
     videoOutput.setSampleBufferDelegate(self, queue: sampleQueue)
+    depthOutput.isFilteringEnabled = false
+    depthOutput.alwaysDiscardsLateDepthData = true
+    depthOutput.setDelegate(self, callbackQueue: sampleQueue)
     observers = SessionLifecycle.observe(
       session: session, queue: sampleQueue,
       onInterrupted: { [weak self] reason in
@@ -59,14 +68,18 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
   /// Opens the lens and mode [config] names, then the encoder at the active mode.
   func configure(config: CameraConfig, completion: @escaping ([String: Any]) -> Void) throws {
     finishPendingSettings()
-    guard let picked = CaptureFormat.lens(id: config.lens) else {
-      completion(settings([ControlApply.refusal("lens", config.lens, "This phone has no physical lens '\(config.lens)'.")]))
-      return
+    let picked: AVCaptureDevice
+    switch DepthFormat.resolveDevice(for: config) {
+    case .device(let dev): picked = dev
+    case .refused(let refusal): completion(settings([refusal])); return
     }
     let format: AVCaptureDevice.Format
+    let depthFormat: AVCaptureDevice.Format?
     switch CaptureFormat.findFormat(picked, config) {
-    case .matched(let matched): format = matched
-    case .refused(let refusal): completion(settings([refusal])); return
+    case .matched(let matched, let matchedDepth):
+      format = matched; depthFormat = matchedDepth
+    case .refused(let refusal):
+      completion(settings([refusal])); return
     }
     let input: AVCaptureDeviceInput
     do {
@@ -76,16 +89,27 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
       return
     }
 
+    let videoFps = Int32(clamping: config.fps)
+    let ratePlan = depthFormat.map {
+      DepthFormat.planRates(depthFormat: $0, requestedDepthFps: config.depthFps, videoFps: videoFps)
+    }
+    let initialDepthDur = isRecording ? ratePlan?.recordDuration : ratePlan?.idleDuration
     let result = CaptureFormat.attachInput(
-      input, device: picked, format: format, fps: Int32(clamping: config.fps),
-      session: session, videoOutput: videoOutput, lensId: config.lens
+      input, device: picked, format: format, fps: videoFps,
+      depthFormat: depthFormat, depthDuration: initialDepthDur,
+      session: session, videoOutput: videoOutput, depthOutput: depthOutput, lensId: config.lens
     )
     guard result.attached else { completion(settings(result.refused)); return }
     device = picked
+    let depthActive = picked.activeDepthDataFormat != nil
+    idleDepthDuration = depthActive ? ratePlan?.idleDuration : nil
+    recordDepthDuration = depthActive ? ratePlan?.recordDuration : nil
+    lastRgbIntrinsics = nil
     let mode = CaptureFormat.activeMode(of: picked)
     stream = ActiveStream(
       lens: config.lens, width: mode.width, height: mode.height, fps: mode.fps,
-      mbps: Int32(clamping: config.mbps), keyIntervalS: Int32(clamping: config.keyIntervalS)
+      mbps: Int32(clamping: config.mbps), keyIntervalS: Int32(clamping: config.keyIntervalS),
+      depthEnabled: depthActive, depthFps: depthActive ? (ratePlan?.recordFps ?? 0) : 0
     )
     let refused = result.refused + lockAndApply(controls.asControls, syncOnRefusal: true)
     try encoder.configure(EncoderConfig(
@@ -119,6 +143,9 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     interrupted = false
     streamingPaused = false
     frameIndex = 0
+    lastRgbFrameIndex = 0
+    lastRgbIntrinsics = nil
+    isRecording = false
     cameraDrops = 0
     sensors.start()
     if !session.isRunning { session.startRunning() }
@@ -126,7 +153,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
       interrupted = true
       log("warn", "camera: capture session inactive after start (running=\(session.isRunning), interrupted=\(session.isInterrupted))")
     }
-    if device != nil { _ = lockAndApply(controls.asControls, syncOnRefusal: true) }
+    reapplyDeviceState()
   }
 
   /// Stops the camera, encoder and sensors while keeping encoder config.
@@ -134,6 +161,8 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     finishPendingSettings()
     interrupted = false
     streamingPaused = false
+    isRecording = false
+    lastRgbIntrinsics = nil
     autoLock.reset()
     if session.isRunning { session.stopRunning() }
     encoder.stop()
@@ -141,19 +170,28 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     sink = nil
   }
 
-  /// Atomically locks any currently-auto focus/WB axes before requesting an IDR keyframe.
+  /// Atomically locks any currently-auto focus/WB axes, boosts depth to recording rate,
+  /// and requests an IDR keyframe.
   func startRecording(autoLock shouldLock: Bool) {
+    isRecording = true
     autoLock.reset()
     if shouldLock, let dev = device {
       autoLock.engage(device: dev, controls: &controls, log: log)
     }
+    if let dev = device, let dur = recordDepthDuration {
+      DepthFormat.applyDuration(dev, duration: dur, log: log)
+    }
     encoder.requestKeyFrame()
   }
 
-  /// Restores only the focus/WB axes that `startRecording(autoLock: true)` locked.
+  /// Restores focus/WB axes locked by `startRecording(autoLock: true)` and returns depth to idle rate.
   func stopRecording() {
+    isRecording = false
     guard let dev = device else { autoLock.reset(); return }
     autoLock.release(device: dev, controls: &controls, log: log)
+    if let dur = idleDepthDuration {
+      DepthFormat.applyDuration(dev, duration: dur, log: log)
+    }
   }
 
   /// Pauses or resumes capture and encoding for exclusive offline upload mode.
@@ -174,7 +212,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
         interrupted = true
         log("warn", "camera: capture session inactive after unpause (running=\(session.isRunning), interrupted=\(session.isInterrupted))")
       }
-      if device != nil { _ = lockAndApply(controls.asControls, syncOnRefusal: true) }
+      reapplyDeviceState()
       encoder.requestKeyFrame()
     } else {
       streamingPaused = false
@@ -195,6 +233,12 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
       sampleBuffer: sampleBuffer, pixelBuffer: pixelBuffer, device: device,
       sensors: sensors, synchronizationClock: session.synchronizationClock, frameIndex: frameIndex
     )
+    lastRgbFrameIndex = meta.frameIndex
+    if (meta.flags & 0x10) != 0 {
+      lastRgbIntrinsics = RgbIntrinsics(
+        width: meta.width, height: meta.height, fx: meta.fx, fy: meta.fy, cx: meta.cx, cy: meta.cy
+      )
+    }
     frameIndex += 1
     encoder.encode(
       pixelBuffer: pixelBuffer, pts: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
@@ -208,6 +252,25 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     guard !streamingPaused, sink != nil else { return }
     frameIndex += 1; cameraDrops += 1
   }
+
+  func depthDataOutput(
+    _ output: AVCaptureDepthDataOutput, didOutput depthData: AVDepthData,
+    timestamp: CMTime, connection: AVCaptureConnection
+  ) {
+    guard !streamingPaused, let sink else { return }
+    guard let encoded = DepthEncoder.encode(depthData) else { return }
+    let meta = FrameMeta.readDepth(
+      depthData: depthData, timestamp: timestamp, depthWidth: encoded.width, depthHeight: encoded.height,
+      device: device, sensors: sensors, synchronizationClock: session.synchronizationClock,
+      nearestRgbFrameIndex: lastRgbFrameIndex, lastRgbIntrinsics: lastRgbIntrinsics, isRecording: isRecording
+    )
+    sink.sendDepth(EncodedPacket(kind: 4, meta: meta, annexB: encoded.payload))
+  }
+
+  func depthDataOutput(
+    _ output: AVCaptureDepthDataOutput, didDrop depthData: AVDepthData,
+    timestamp: CMTime, connection: AVCaptureConnection, reason: AVCaptureOutput.DataDroppedReason
+  ) {}
 
   private func finishPendingSettings() {
     guard let waiter = pendingSettings else { return }
@@ -262,8 +325,16 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     }
     interrupted = false
     try? encoder.reopenIfClosed()
-    if device != nil { _ = lockAndApply(controls.asControls, syncOnRefusal: true) }
+    reapplyDeviceState()
     encoder.requestKeyFrame()
     log("info", "camera: capture session resumed (\(trigger), running=\(session.isRunning))")
+  }
+
+  private func reapplyDeviceState() {
+    guard let dev = device else { return }
+    _ = lockAndApply(controls.asControls, syncOnRefusal: true)
+    if let dur = isRecording ? recordDepthDuration : idleDepthDuration {
+      DepthFormat.applyDuration(dev, duration: dur, log: log)
+    }
   }
 }

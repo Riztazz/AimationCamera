@@ -586,6 +586,8 @@ struct CameraConfig: Hashable, CustomStringConvertible {
   var fps: Int64
   var mbps: Int64
   var keyIntervalS: Int64
+  var depth: Bool
+  var depthFps: Int64? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -596,6 +598,8 @@ struct CameraConfig: Hashable, CustomStringConvertible {
     let fps = pigeonVar_list[3] as! Int64
     let mbps = pigeonVar_list[4] as! Int64
     let keyIntervalS = pigeonVar_list[5] as! Int64
+    let depth = pigeonVar_list[6] as! Bool
+    let depthFps: Int64? = nilOrValue(pigeonVar_list[7])
 
     return CameraConfig(
       lens: lens,
@@ -603,7 +607,9 @@ struct CameraConfig: Hashable, CustomStringConvertible {
       height: height,
       fps: fps,
       mbps: mbps,
-      keyIntervalS: keyIntervalS
+      keyIntervalS: keyIntervalS,
+      depth: depth,
+      depthFps: depthFps
     )
   }
   func toList() -> [Any?] {
@@ -614,13 +620,15 @@ struct CameraConfig: Hashable, CustomStringConvertible {
       fps,
       mbps,
       keyIntervalS,
+      depth,
+      depthFps,
     ]
   }
   static func == (lhs: CameraConfig, rhs: CameraConfig) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return CameraApiPigeonInternal.deepEquals(lhs.lens, rhs.lens) && CameraApiPigeonInternal.deepEquals(lhs.width, rhs.width) && CameraApiPigeonInternal.deepEquals(lhs.height, rhs.height) && CameraApiPigeonInternal.deepEquals(lhs.fps, rhs.fps) && CameraApiPigeonInternal.deepEquals(lhs.mbps, rhs.mbps) && CameraApiPigeonInternal.deepEquals(lhs.keyIntervalS, rhs.keyIntervalS)
+    return CameraApiPigeonInternal.deepEquals(lhs.lens, rhs.lens) && CameraApiPigeonInternal.deepEquals(lhs.width, rhs.width) && CameraApiPigeonInternal.deepEquals(lhs.height, rhs.height) && CameraApiPigeonInternal.deepEquals(lhs.fps, rhs.fps) && CameraApiPigeonInternal.deepEquals(lhs.mbps, rhs.mbps) && CameraApiPigeonInternal.deepEquals(lhs.keyIntervalS, rhs.keyIntervalS) && CameraApiPigeonInternal.deepEquals(lhs.depth, rhs.depth) && CameraApiPigeonInternal.deepEquals(lhs.depthFps, rhs.depthFps)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -631,10 +639,12 @@ struct CameraConfig: Hashable, CustomStringConvertible {
     CameraApiPigeonInternal.deepHash(value: fps, hasher: &hasher)
     CameraApiPigeonInternal.deepHash(value: mbps, hasher: &hasher)
     CameraApiPigeonInternal.deepHash(value: keyIntervalS, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: depth, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: depthFps, hasher: &hasher)
   }
 
   public var description: String {
-    return "CameraConfig(lens: \(String(describing: lens)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), mbps: \(String(describing: mbps)), keyIntervalS: \(String(describing: keyIntervalS)))"
+    return "CameraConfig(lens: \(String(describing: lens)), width: \(String(describing: width)), height: \(String(describing: height)), fps: \(String(describing: fps)), mbps: \(String(describing: mbps)), keyIntervalS: \(String(describing: keyIntervalS)), depth: \(String(describing: depth)), depthFps: \(String(describing: depthFps)))"
   }
 }
 

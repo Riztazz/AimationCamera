@@ -26,6 +26,7 @@ final class PhoneSendPrefs {
     this.allowTorch = true,
     this.dimWhileRecording = false,
     this.flashOnCues = true,
+    this.offlineDepth = false,
   });
 
   /// Whether per-frame camera intrinsics are advertised and sent.
@@ -43,6 +44,9 @@ final class PhoneSendPrefs {
   /// Whether cues flash the full screen (amber/green/red).
   final bool flashOnCues;
 
+  /// Whether offline local recording enables LiDAR depth on `back-wide`.
+  final bool offlineDepth;
+
   /// Returns a copy with selected fields replaced.
   PhoneSendPrefs copyWith({
     bool? sendCameraMatrix,
@@ -50,12 +54,14 @@ final class PhoneSendPrefs {
     bool? allowTorch,
     bool? dimWhileRecording,
     bool? flashOnCues,
+    bool? offlineDepth,
   }) => PhoneSendPrefs(
     sendCameraMatrix: sendCameraMatrix ?? this.sendCameraMatrix,
     sendImu: sendImu ?? this.sendImu,
     allowTorch: allowTorch ?? this.allowTorch,
     dimWhileRecording: dimWhileRecording ?? this.dimWhileRecording,
     flashOnCues: flashOnCues ?? this.flashOnCues,
+    offlineDepth: offlineDepth ?? this.offlineDepth,
   );
 }
 
@@ -129,6 +135,7 @@ final class CapabilityReport {
     required this.hasCameraMatrix,
     required this.hasImu,
     required this.hasTorch,
+    this.hasDepth = false,
     required this.notUsedYetLabels,
     required this.rawHello,
   });
@@ -157,6 +164,9 @@ final class CapabilityReport {
   /// Whether at least one lens has a torch.
   final bool hasTorch;
 
+  /// Whether `back-wide` advertises a LiDAR/depth capability with at least one mode.
+  final bool hasDepth;
+
   /// Human-readable lines for the Settings "FOUND, NOT USED YET" section.
   final List<String> notUsedYetLabels;
 
@@ -172,6 +182,13 @@ final class CapabilityReport {
       (l) => l is Map && (l['intrinsics'] as String? ?? 'none') != 'none',
     );
     final hasTorch = lenses.any((l) => l is Map && l['torch'] == true);
+    final hasDepth = lenses.any((l) {
+      if (l is! Map || l['id'] != 'back-wide') return false;
+      final depth = l['depth'];
+      if (depth is! Map) return false;
+      final modes = depth['modes'];
+      return modes is List && modes.isNotEmpty;
+    });
     final imu = (json['imu'] as Map<Object?, Object?>?) ?? <Object?, Object?>{};
     final hasImu =
         imu['gravity'] == true || ((imu['gyro_hz'] as int?) ?? 0) > 0;
@@ -187,6 +204,7 @@ final class CapabilityReport {
       hasCameraMatrix: hasK,
       hasImu: hasImu,
       hasTorch: hasTorch,
+      hasDepth: hasDepth,
       notUsedYetLabels: labels,
       rawHello: Map<String, Object?>.of(json),
     );
@@ -205,6 +223,7 @@ final class CapabilityReport {
       hasCameraMatrix: hasCameraMatrix,
       hasImu: hasImu,
       hasTorch: hasTorch,
+      hasDepth: hasDepth,
       notUsedYetLabels: notUsedYetLabels,
       rawHello: nextHello,
     );

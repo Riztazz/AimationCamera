@@ -22,6 +22,8 @@ LinkEvent? mapControlMessage(
               fps: configure.fps,
               mbps: configure.mbps,
               keyIntervalS: configure.keyIntervalS,
+              depth: configure.depth,
+              depthFps: configure.depthFps,
             ),
       savedTakes: savedTakes,
     ),
@@ -33,6 +35,8 @@ LinkEvent? mapControlMessage(
       fps: msg.fps,
       mbps: msg.mbps,
       keyIntervalS: msg.keyIntervalS,
+      depth: msg.depth,
+      depthFps: msg.depthFps,
     ),
     cmdId: msg.cmdId,
   ),
@@ -146,6 +150,8 @@ pl.SettingsMessage withSettingsReplyTo(
     whiteBalance: settings.whiteBalance,
     stabilization: settings.stabilization,
     torch: settings.torch,
+    depth: settings.depth,
+    depthFps: settings.depthFps,
     refused: settings.refused,
   );
 }

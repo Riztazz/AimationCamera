@@ -181,6 +181,30 @@ final class LiveAimBox extends StatelessWidget {
                       ),
                     ),
                   ),
+                if (state.depthEnabled)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Container(
+                      key: const Key('live.depthBadge'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.teal.shade700,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        state.depthBadgeLabel,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -227,6 +251,13 @@ final class LiveStreamRows extends StatelessWidget {
         ),
         if (state.sendImu)
           _streamRow('Gravity, gyroscope', '${state.frameRateHz} /s'),
+        if (state.depthEnabled)
+          _streamRow(
+            state.depthWidth > 0 && state.depthHeight > 0
+                ? 'LiDAR depth ${state.depthWidth}x${state.depthHeight}'
+                : 'LiDAR depth',
+            '${state.activeDepthHz} Hz',
+          ),
       ],
     );
   }

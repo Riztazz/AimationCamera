@@ -49,6 +49,8 @@ class CameraConfig {
     required this.fps,
     required this.mbps,
     required this.keyIntervalS,
+    this.depth = false,
+    this.depthFps,
   });
 
   final String lens;
@@ -57,6 +59,8 @@ class CameraConfig {
   final int fps;
   final int mbps;
   final int keyIntervalS;
+  final bool depth;
+  final int? depthFps;
 }
 
 /// Live camera control overrides sent from Dart to native code.

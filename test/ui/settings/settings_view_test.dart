@@ -38,15 +38,21 @@ void main() {
       reason: 'FOUND, NOT USED YET section header shown',
     );
     expect(
-      find.text('LiDAR depth'),
+      find.text('HEVC encoder'),
       findsOneWidget,
-      reason: 'unused LiDAR depth shown as grey text',
+      reason: 'unused HEVC encoder shown as grey text',
+    );
+    expect(
+      find.byKey(const Key('settings.offlineDepthToggle')),
+      findsOneWidget,
+      reason: 'offline LiDAR depth toggle shown when back-wide reports depth',
     );
     expect(
       find.text('ON THIS PHONE'),
       findsOneWidget,
       reason: 'ON THIS PHONE section header shown',
     );
+    await tester.scrollUntilVisible(find.text('SET FROM AIMATION'), 100);
     expect(
       find.text('SET FROM AIMATION'),
       findsOneWidget,

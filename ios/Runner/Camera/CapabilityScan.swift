@@ -37,17 +37,18 @@ enum CapabilityScan {
     cacheLock.unlock()
 
     let discovery = CaptureFormat.lensDiscovery()
+    let lidarDepth = scanLidarDepth()
     let lenses = CaptureFormat.discoveredLenses().map {
-      buildLensEntry($0, allowSessionProbe: allowSessionProbe)
+      buildLensEntry($0, allowSessionProbe: allowSessionProbe, lidarDepth: lidarDepth)
     }
-    let notUsed = buildNotUsedYet(discovery: discovery)
+    let notUsed = buildNotUsedYet(discovery: discovery, hasSupportedDepth: lidarDepth != nil)
     let motion = CMMotionManager()
     let hasImu = motion.isDeviceMotionAvailable
 
     let report: [String: Any] = [
       "type": "hello",
-      "app": "0.3.0",
-      "protocol": 2,
+      "app": "0.3.1",
+      "protocol": 3,
       "shared": "unknown",
       "phoneId": stablePhoneId(),
       "device": [
@@ -95,7 +96,8 @@ enum CapabilityScan {
 
   private static func buildLensEntry(
     _ device: AVCaptureDevice,
-    allowSessionProbe: Bool
+    allowSessionProbe: Bool,
+    lidarDepth: [String: Any]?
   ) -> [String: Any] {
     let id = CaptureFormat.lensId(for: device)
     let (label, focal) = lensLabelAndFocal(for: device)
@@ -113,7 +115,7 @@ enum CapabilityScan {
     let stabOff = device.formats.contains { $0.isVideoStabilizationModeSupported(.off) }
     let intrinsics = allowSessionProbe && supportsIntrinsics(device: device) ? "per-frame" : "none"
 
-    return [
+    var entry: [String: Any] = [
       "id": id,
       "label": label,
       "position": CaptureFormat.positionName(for: device),
@@ -129,6 +131,41 @@ enum CapabilityScan {
       "distortion": false,
       "torch": device.hasTorch,
     ]
+    if id == "back-wide", let depth = lidarDepth {
+      entry["depth"] = depth
+    }
+    return entry
+  }
+
+  /// Dynamically probes `.builtInLiDARDepthCamera` 4:2:0 formats with non-empty
+  /// `supportedDepthDataFormats` and extracts actual `(depthW, depthH)` and `maxDepthFps`.
+  private static func scanLidarDepth() -> [String: Any]? {
+    guard let lidar = DepthFormat.lidarDevice() else { return nil }
+    let targets: [(Int32, Int32)] = [(1280, 720), (1920, 1080), (3840, 2160)]
+    let candidateFps: [Int32] = [30, 60]
+    var depthModes: [[String: Any]] = []
+    for (w, h) in targets {
+      let depthCapable = CaptureFormat.formats(of: lidar, width: w, height: h).filter {
+        !$0.supportedDepthDataFormats.isEmpty && DepthFormat.bestDepthFormat(for: $0) != nil
+      }
+      let fps = candidateFps.filter { f in
+        CaptureFormat.withinCeiling(width: w, height: h, fps: f)
+          && depthCapable.contains { CaptureFormat.supports($0, fps: f) }
+      }
+      guard let firstFps = fps.first else { continue }
+      let matching = depthCapable.filter { CaptureFormat.supports($0, fps: firstFps) }
+      guard let chosen = matching.first(where: CaptureFormat.is8Bit420) ?? matching.first,
+        let depthFmt = DepthFormat.bestDepthFormat(for: chosen)
+      else { continue }
+      let dDims = CMVideoFormatDescriptionGetDimensions(depthFmt.formatDescription)
+      guard dDims.width > 0, dDims.height > 0 else { continue }
+      depthModes.append([
+        "w": Int(w), "h": Int(h), "fps": fps.map { Int($0) },
+        "depthW": Int(dDims.width), "depthH": Int(dDims.height),
+        "maxDepthFps": Int(DepthFormat.maxFps(of: depthFmt, fallback: 30)),
+      ])
+    }
+    return depthModes.isEmpty ? nil : ["kind": "lidar", "modes": depthModes]
   }
 
   private static func supportedModes(for device: AVCaptureDevice) -> [[String: Any]] {
@@ -170,17 +207,13 @@ enum CapabilityScan {
   }
 
   private static func buildNotUsedYet(
-    discovery: AVCaptureDevice.DiscoverySession
+    discovery: AVCaptureDevice.DiscoverySession,
+    hasSupportedDepth: Bool
   ) -> [String: Any] {
     var notUsed: [String: Any] = [
       "encoders": [["codec": "hevc", "profile": "main"]]
     ]
-    let lidar = AVCaptureDevice.DiscoverySession(
-      deviceTypes: [.builtInLiDARDepthCamera],
-      mediaType: .video,
-      position: .back
-    ).devices
-    if !lidar.isEmpty {
+    if !hasSupportedDepth, DepthFormat.lidarDevice() != nil {
       notUsed["depth"] = ["kind": "lidar", "w": 320, "h": 240, "fps": 30]
     }
     let multiSets = discovery.supportedMultiCamDeviceSets

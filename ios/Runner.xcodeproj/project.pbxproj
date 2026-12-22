@@ -27,6 +27,9 @@
 		B10000132F00000100000001 /* FrameMeta.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000142F00000100000001 /* FrameMeta.swift */; };
 		B10000152F00000100000001 /* FrameStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000162F00000100000001 /* FrameStream.swift */; };
 		B10000172F00000100000001 /* SettingsReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000182F00000100000001 /* SettingsReport.swift */; };
+		B10000192F00000100000001 /* DepthEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001A2F00000100000001 /* DepthEncoder.swift */; };
+		B100001E2F00000100000001 /* DepthFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001F2F00000100000001 /* DepthFormat.swift */; };
+		B100001B2F00000100000001 /* libz.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = B100001C2F00000100000001 /* libz.tbd */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
@@ -80,6 +83,9 @@
 		B10000142F00000100000001 /* FrameMeta.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameMeta.swift; sourceTree = "<group>"; };
 		B10000162F00000100000001 /* FrameStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameStream.swift; sourceTree = "<group>"; };
 		B10000182F00000100000001 /* SettingsReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsReport.swift; sourceTree = "<group>"; };
+		B100001A2F00000100000001 /* DepthEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DepthEncoder.swift; sourceTree = "<group>"; };
+		B100001F2F00000100000001 /* DepthFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DepthFormat.swift; sourceTree = "<group>"; };
+		B100001C2F00000100000001 /* libz.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libz.tbd; path = usr/lib/libz.tbd; sourceTree = SDKROOT; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
@@ -97,6 +103,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
+				B100001B2F00000100000001 /* libz.tbd in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -130,6 +137,7 @@
 				97C146F01CF9000F007C117D /* Runner */,
 				97C146EF1CF9000F007C117D /* Products */,
 				331C8082294A63A400263BE5 /* RunnerTests */,
+				B100001D2F00000100000001 /* Frameworks */,
 			);
 			sourceTree = "<group>";
 		};
@@ -185,8 +193,18 @@
 				B10000142F00000100000001 /* FrameMeta.swift */,
 				B10000162F00000100000001 /* FrameStream.swift */,
 				B10000182F00000100000001 /* SettingsReport.swift */,
+				B100001A2F00000100000001 /* DepthEncoder.swift */,
+				B100001F2F00000100000001 /* DepthFormat.swift */,
 			);
 			path = Camera;
+			sourceTree = "<group>";
+		};
+		B100001D2F00000100000001 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				B100001C2F00000100000001 /* libz.tbd */,
+			);
+			name = Frameworks;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -360,6 +378,8 @@
 				B10000132F00000100000001 /* FrameMeta.swift in Sources */,
 				B10000152F00000100000001 /* FrameStream.swift in Sources */,
 				B10000172F00000100000001 /* SettingsReport.swift in Sources */,
+				B10000192F00000100000001 /* DepthEncoder.swift in Sources */,
+				B100001E2F00000100000001 /* DepthFormat.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

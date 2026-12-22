@@ -518,7 +518,9 @@ data class CameraConfig (
   val height: Long,
   val fps: Long,
   val mbps: Long,
-  val keyIntervalS: Long
+  val keyIntervalS: Long,
+  val depth: Boolean,
+  val depthFps: Long? = null
 )
  {
   companion object {
@@ -529,7 +531,9 @@ data class CameraConfig (
       val fps = pigeonVar_list[3] as Long
       val mbps = pigeonVar_list[4] as Long
       val keyIntervalS = pigeonVar_list[5] as Long
-      return CameraConfig(lens, width, height, fps, mbps, keyIntervalS)
+      val depth = pigeonVar_list[6] as Boolean
+      val depthFps = pigeonVar_list[7] as Long?
+      return CameraConfig(lens, width, height, fps, mbps, keyIntervalS, depth, depthFps)
     }
   }
   fun toList(): List<Any?> {
@@ -540,6 +544,8 @@ data class CameraConfig (
       fps,
       mbps,
       keyIntervalS,
+      depth,
+      depthFps,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -550,7 +556,7 @@ data class CameraConfig (
       return true
     }
     val other = other as CameraConfig
-    return CameraApiPigeonUtils.deepEquals(this.lens, other.lens) && CameraApiPigeonUtils.deepEquals(this.width, other.width) && CameraApiPigeonUtils.deepEquals(this.height, other.height) && CameraApiPigeonUtils.deepEquals(this.fps, other.fps) && CameraApiPigeonUtils.deepEquals(this.mbps, other.mbps) && CameraApiPigeonUtils.deepEquals(this.keyIntervalS, other.keyIntervalS)
+    return CameraApiPigeonUtils.deepEquals(this.lens, other.lens) && CameraApiPigeonUtils.deepEquals(this.width, other.width) && CameraApiPigeonUtils.deepEquals(this.height, other.height) && CameraApiPigeonUtils.deepEquals(this.fps, other.fps) && CameraApiPigeonUtils.deepEquals(this.mbps, other.mbps) && CameraApiPigeonUtils.deepEquals(this.keyIntervalS, other.keyIntervalS) && CameraApiPigeonUtils.deepEquals(this.depth, other.depth) && CameraApiPigeonUtils.deepEquals(this.depthFps, other.depthFps)
   }
 
   override fun hashCode(): Int {
@@ -561,10 +567,12 @@ data class CameraConfig (
     result = 31 * result + CameraApiPigeonUtils.deepHash(this.fps)
     result = 31 * result + CameraApiPigeonUtils.deepHash(this.mbps)
     result = 31 * result + CameraApiPigeonUtils.deepHash(this.keyIntervalS)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.depth)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.depthFps)
     return result
   }
   override fun toString(): String {
-    return "CameraConfig(lens=$lens, width=$width, height=$height, fps=$fps, mbps=$mbps, keyIntervalS=$keyIntervalS)"
+    return "CameraConfig(lens=$lens, width=$width, height=$height, fps=$fps, mbps=$mbps, keyIntervalS=$keyIntervalS, depth=$depth, depthFps=$depthFps)"
   }
 }
 

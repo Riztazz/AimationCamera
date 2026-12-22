@@ -116,6 +116,7 @@ final class ProbeApiHandler: ProbeHostApi, @unchecked Sendable {
       "systemVersion": systemVersion,
       "model": model,
       "cameraAuth": cameraAuth,
+      "isMultiCamSupported": AVCaptureMultiCamSession.isMultiCamSupported,
       "lenses": probeLenses(),
       "encoder4k60": runEncoder4k60Probe(nowHostNs: Self.nowHostNs),
     ]
@@ -170,6 +171,21 @@ final class ProbeApiHandler: ProbeHostApi, @unchecked Sendable {
         "maxISO": finite(Double(format.maxISO)),
         "minExposureS": finite(CMTimeGetSeconds(format.minExposureDuration)),
         "maxExposureS": finite(CMTimeGetSeconds(format.maxExposureDuration)),
+        "supportedDepthDataFormats": probeDepthFormats(format: format),
+      ]
+    }
+  }
+
+  private func probeDepthFormats(format: AVCaptureDevice.Format) -> [[String: Any]] {
+    format.supportedDepthDataFormats.map { depthFmt in
+      let desc = depthFmt.formatDescription
+      let dims = CMVideoFormatDescriptionGetDimensions(desc)
+      let fps = depthFmt.videoSupportedFrameRateRanges.map {
+        ["min": finite($0.minFrameRate), "max": finite($0.maxFrameRate)]
+      }
+      return [
+        "width": Int(dims.width), "height": Int(dims.height),
+        "fourCC": fourCCString(CMFormatDescriptionGetMediaSubType(desc)), "fpsRanges": fps,
       ]
     }
   }

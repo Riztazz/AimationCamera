@@ -57,6 +57,13 @@ final class LiveState {
     this.offlineModes = const <OfflineModeOption>[],
     this.selectedOfflineMode,
     this.selectedShutterIndex = 0,
+    this.depthEnabled = false,
+    this.depthFps = 0,
+    this.depthFrameCount = 0,
+    this.depthRateHz = 0,
+    this.depthWidth = 0,
+    this.depthHeight = 0,
+    this.lensHasDepth = false,
   });
 
   /// Active session mode (linked to PC or standalone offline).
@@ -206,6 +213,41 @@ final class LiveState {
   /// Selected index into [offlineShutterPresets].
   final int selectedShutterIndex;
 
+  /// Whether LiDAR/depth streaming is active on the current camera configuration.
+  final bool depthEnabled;
+
+  /// Configured target depth frame rate in Hz (0 when depth is off).
+  final int depthFps;
+
+  /// Total depth frames received from [CameraBackend.frames].
+  final int depthFrameCount;
+
+  /// Measured depth frame rate in Hz (0 before depth frames are measured).
+  final int depthRateHz;
+
+  /// Latest received depth grid width in pixels (0 when inactive).
+  final int depthWidth;
+
+  /// Latest received depth grid height in pixels (0 when inactive).
+  final int depthHeight;
+
+  /// Whether the active offline lens supports LiDAR/depth capture.
+  final bool lensHasDepth;
+
+  /// Effective depth rate shown on the Live status badge and stream row.
+  int get activeDepthHz {
+    if (!depthEnabled) return 0;
+    if (depthRateHz > 0) return depthRateHz;
+    if (depthFps <= 0) return 0;
+    return isRecording ? depthFps : (depthFps < 15 ? depthFps : 15);
+  }
+
+  /// Compact badge label shown on the Live preview when depth is active.
+  String get depthBadgeLabel {
+    final hz = activeDepthHz;
+    return hz > 0 ? 'LiDAR $hz Hz' : 'LiDAR';
+  }
+
   /// Whether Disconnect / Done is allowed (disabled while recording, finalizing, or uploading).
   bool get canDisconnect => !isRecording && !isFinalizing && !isUploading;
 
@@ -278,6 +320,13 @@ final class LiveState {
     List<OfflineModeOption>? offlineModes,
     OfflineModeOption? selectedOfflineMode,
     int? selectedShutterIndex,
+    bool? depthEnabled,
+    int? depthFps,
+    int? depthFrameCount,
+    int? depthRateHz,
+    int? depthWidth,
+    int? depthHeight,
+    bool? lensHasDepth,
   }) => LiveState(
     mode: mode ?? this.mode,
     pcName: pcName ?? this.pcName,
@@ -337,5 +386,12 @@ final class LiveState {
     offlineModes: offlineModes ?? this.offlineModes,
     selectedOfflineMode: selectedOfflineMode ?? this.selectedOfflineMode,
     selectedShutterIndex: selectedShutterIndex ?? this.selectedShutterIndex,
+    depthEnabled: depthEnabled ?? this.depthEnabled,
+    depthFps: depthFps ?? this.depthFps,
+    depthFrameCount: depthFrameCount ?? this.depthFrameCount,
+    depthRateHz: depthRateHz ?? this.depthRateHz,
+    depthWidth: depthWidth ?? this.depthWidth,
+    depthHeight: depthHeight ?? this.depthHeight,
+    lensHasDepth: lensHasDepth ?? this.lensHasDepth,
   );
 }

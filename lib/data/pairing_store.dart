@@ -29,6 +29,7 @@ final class SharedPrefsPairingStore implements PairingStore {
   static const _kTorch = 'prefs.allowTorch';
   static const _kDim = 'prefs.dimWhileRecording';
   static const _kFlash = 'prefs.flashOnCues';
+  static const _kOfflineDepth = 'prefs.offlineDepth';
 
   @override
   Future<PairingRecord?> loadPairing() async {
@@ -68,6 +69,7 @@ final class SharedPrefsPairingStore implements PairingStore {
       allowTorch: prefs.getBool(_kTorch) ?? true,
       dimWhileRecording: prefs.getBool(_kDim) ?? false,
       flashOnCues: prefs.getBool(_kFlash) ?? true,
+      offlineDepth: prefs.getBool(_kOfflineDepth) ?? false,
     );
   }
 
@@ -79,6 +81,7 @@ final class SharedPrefsPairingStore implements PairingStore {
     await prefs.setBool(_kTorch, value.allowTorch);
     await prefs.setBool(_kDim, value.dimWhileRecording);
     await prefs.setBool(_kFlash, value.flashOnCues);
+    await prefs.setBool(_kOfflineDepth, value.offlineDepth);
   }
 }
 

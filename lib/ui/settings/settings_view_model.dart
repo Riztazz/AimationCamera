@@ -16,6 +16,7 @@ final class SettingsState {
     this.hasCameraMatrix = true,
     this.hasImu = true,
     this.hasTorch = true,
+    this.hasDepth = false,
     this.notUsedYetLabels = const <String>[],
     this.expiresDays,
   });
@@ -32,6 +33,9 @@ final class SettingsState {
   /// Whether this phone has a torch.
   final bool hasTorch;
 
+  /// Whether `back-wide` supports LiDAR/depth capture.
+  final bool hasDepth;
+
   /// Grey-line labels for "FOUND, NOT USED YET".
   final List<String> notUsedYetLabels;
 
@@ -44,6 +48,7 @@ final class SettingsState {
     bool? hasCameraMatrix,
     bool? hasImu,
     bool? hasTorch,
+    bool? hasDepth,
     List<String>? notUsedYetLabels,
     int? expiresDays,
   }) => SettingsState(
@@ -51,6 +56,7 @@ final class SettingsState {
     hasCameraMatrix: hasCameraMatrix ?? this.hasCameraMatrix,
     hasImu: hasImu ?? this.hasImu,
     hasTorch: hasTorch ?? this.hasTorch,
+    hasDepth: hasDepth ?? this.hasDepth,
     notUsedYetLabels: notUsedYetLabels ?? this.notUsedYetLabels,
     expiresDays: expiresDays ?? this.expiresDays,
   );
@@ -95,6 +101,7 @@ final class SettingsViewModel extends ChangeNotifier {
           hasCameraMatrix: value.hasCameraMatrix,
           hasImu: value.hasImu,
           hasTorch: value.hasTorch,
+          hasDepth: value.hasDepth,
           notUsedYetLabels: value.notUsedYetLabels,
           expiresDays: value.expiresDays,
         ),
@@ -142,6 +149,10 @@ final class SettingsViewModel extends ChangeNotifier {
   /// Toggles "Flash the screen on cues".
   Future<void> setFlashOnCues(bool value) =>
       _updatePrefs(_state.prefs.copyWith(flashOnCues: value), false);
+
+  /// Toggles offline LiDAR depth capture (shown only when `back-wide` supports depth).
+  Future<void> setOfflineDepth(bool value) =>
+      _updatePrefs(_state.prefs.copyWith(offlineDepth: value), false);
 
   Future<void> _updatePrefs(PhoneSendPrefs next, bool affectsHello) async {
     if (_disposed) return;

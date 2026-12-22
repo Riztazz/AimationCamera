@@ -23,13 +23,19 @@ void main() {
 
       await vm.init();
       expect(
+        vm.state.hasDepth,
+        isTrue,
+        reason: 'back-wide advertises LiDAR depth capability',
+      );
+      expect(
         vm.state.notUsedYetLabels,
-        containsAll(<String>[
-          'LiDAR depth',
-          'HEVC encoder',
-          'Second camera at once',
-        ]),
+        containsAll(<String>['HEVC encoder', 'Second camera at once']),
         reason: 'notUsedYet labels match fake iPhone scan',
+      );
+      expect(
+        vm.state.notUsedYetLabels,
+        isNot(contains('LiDAR depth')),
+        reason: 'supported LiDAR depth is removed from notUsedYet',
       );
 
       final pairing = PairingRecord(

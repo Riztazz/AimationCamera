@@ -41,14 +41,19 @@ final class FrameStream: @unchecked Sendable {
 
   /// Sends one delta packet, or drops it while waiting for a key frame.
   func send(_ packet: EncodedPacket) {
-    enqueue([packet], isKey: packet.kind == 1)
+    enqueue([packet], isKey: packet.kind == 1, isDepth: false)
+  }
+
+  /// Sends one depth packet without affecting H.264 skip/keyframe state on overflow.
+  func sendDepth(_ packet: EncodedPacket) {
+    enqueue([packet], isKey: false, isDepth: true)
   }
 
   /// Sends an IDR keyframe paired atomically with its SPS/PPS parameter sets.
   /// Both are delivered together or both are dropped together.
   func sendKeyPair(_ parameterSets: EncodedPacket?, _ keyFrame: EncodedPacket) {
     let batch = parameterSets.map { [$0, keyFrame] } ?? [keyFrame]
-    enqueue(batch, isKey: true)
+    enqueue(batch, isKey: true, isDepth: false)
   }
 
   /// Ends the stream with [error], which Dart receives on its frame stream.
@@ -70,20 +75,24 @@ final class FrameStream: @unchecked Sendable {
     }
   }
 
-  private func enqueue(_ packets: [EncodedPacket], isKey: Bool) {
+  private func enqueue(_ packets: [EncodedPacket], isKey: Bool, isDepth: Bool) {
     lock.lock()
     guard active else {
       lock.unlock()
       return
     }
     if skipping && !isKey {
-      dropped += 1
+      if !isDepth { dropped += 1 }
       lock.unlock()
       return
     }
     let hasWaiter = waiter != nil && buffer.isEmpty
     let afterCount = hasWaiter ? (packets.count - 1) : (buffer.count + packets.count)
     guard afterCount <= Self.capacity else {
+      if isDepth {
+        lock.unlock()
+        return
+      }
       skipping = true
       dropped += 1
       let dropHook = onDrop

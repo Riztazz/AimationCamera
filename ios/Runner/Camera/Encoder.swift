@@ -3,7 +3,7 @@ import CoreVideo
 import Foundation
 import VideoToolbox
 
-/// One Annex B encoded packet ready to cross Pigeon (`kind`: 0=SPS/PPS, 1=key, 2=delta).
+/// One encoded packet ready to cross Pigeon (`kind`: 0=SPS/PPS, 1=key, 2=delta, 4=depth).
 struct EncodedPacket {
   let kind: Int64
   let meta: FrameMeta
@@ -11,10 +11,11 @@ struct EncodedPacket {
 }
 
 /// Where the capture sends what it makes: each encoded packet, atomic key pairs,
-/// and the failure that ends the stream.
+/// depth frames, and the failure that ends the stream.
 struct FrameSink {
   let send: (EncodedPacket) -> Void
   let sendKeyPair: (EncodedPacket?, EncodedPacket) -> Void
+  let sendDepth: (EncodedPacket) -> Void
   let fail: (PigeonError) -> Void
 }
 

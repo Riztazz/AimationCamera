@@ -277,4 +277,27 @@ void main() {
       expect((setRes as Ok<SettingsMessage>).value.replyTo, isNull);
     },
   );
+
+  test(
+    'configure forwards depth and depthFps through Pigeon CameraConfig',
+    () async {
+      final api = _GoldenCameraApi();
+      final backend = PigeonCameraBackend(api: api);
+      final res = await backend.configure(
+        CameraConfig(
+          lens: 'back-wide',
+          width: 1920,
+          height: 1080,
+          fps: 30,
+          mbps: 16,
+          keyIntervalS: 1,
+          depth: true,
+          depthFps: 30,
+        ),
+      );
+      expect(res, isA<Ok<SettingsMessage>>());
+      expect(api.lastConfig?.depth, isTrue);
+      expect(api.lastConfig?.depthFps, 30);
+    },
+  );
 }
