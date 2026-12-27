@@ -4,11 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/camera_models.dart';
 import '../../data/capture_controller.dart';
+import '../widgets/studio_buttons.dart';
+import '../widgets/studio_scaffold.dart';
 import 'live_offline_controls.dart';
 import 'live_sections.dart';
 import 'live_view_model.dart';
 
-/// Live screen: aim preview, REC badge, sent streams or offline controls, and status.
+/// Live screen: Direction A cinema HUD viewfinder, telemetry or offline controls,
+/// and thumb-friendly bottom dock.
 final class LiveView extends StatelessWidget {
   /// Creates the live screen.
   const LiveView({
@@ -33,6 +36,9 @@ final class LiveView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final screenSize = MediaQuery.sizeOf(context);
+    final isLandscapeScreen = screenSize.width > screenSize.height;
+
     return PopScope(
       canPop: false,
       child: ListenableBuilder(
@@ -43,127 +49,12 @@ final class LiveView extends StatelessWidget {
           return Stack(
             fit: StackFit.expand,
             children: <Widget>[
-              Scaffold(
-                body: SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        Expanded(
-                          child: SingleChildScrollView(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: <Widget>[
-                                ..._buildErrorBanners(state),
-                                if (state.isUploading) ...<Widget>[
-                                  LiveUploadBanner(
-                                    state: state,
-                                    onCancel: () =>
-                                        unawaited(viewModel.cancelUpload()),
-                                  ),
-                                  const SizedBox(height: 14),
-                                ],
-                                if (state.canStopAndSaveLocally) ...<Widget>[
-                                  ElevatedButton(
-                                    key: const Key('live.stopAndSaveLocally'),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.amber.shade800,
-                                      foregroundColor: Colors.white,
-                                    ),
-                                    onPressed: state.isFinalizing
-                                        ? null
-                                        : () => unawaited(
-                                            viewModel.stopAndSaveLocally(),
-                                          ),
-                                    child: Text(
-                                      state.isFinalizing
-                                          ? 'Saving Locally...'
-                                          : 'Stop & Save Locally',
-                                    ),
-                                  ),
-                                  const SizedBox(height: 14),
-                                ],
-                                if (state.savedLocallyNotice
-                                    case final notice?) ...<Widget>[
-                                  Container(
-                                    key: const Key('live.savedNotice'),
-                                    padding: const EdgeInsets.all(10),
-                                    decoration: BoxDecoration(
-                                      color: Colors.green.shade900,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      notice,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 14),
-                                ],
-                                LiveAimBox(state: state),
-                                const SizedBox(height: 14),
-                                Text(
-                                  isOffline
-                                      ? 'Offline Recording (No PC)'
-                                      : 'Sending to ${state.pcName}',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium,
-                                ),
-                                const SizedBox(height: 8),
-                                if (isOffline) ...<Widget>[
-                                  LiveOfflineControls(
-                                    state: state,
-                                    viewModel: viewModel,
-                                  ),
-                                  const SizedBox(height: 12),
-                                ],
-                                LiveStreamRows(state: state),
-                                const SizedBox(height: 12),
-                                LiveStatusBox(state: state),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: onOpenSettings,
-                                child: const Text('Settings'),
-                              ),
-                            ),
-                            if (onOpenTakes != null) ...<Widget>[
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: OutlinedButton(
-                                  key: const Key('live.takesButton'),
-                                  onPressed: state.isRecording
-                                      ? null
-                                      : onOpenTakes,
-                                  child: const Text('Takes'),
-                                ),
-                              ),
-                            ],
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: OutlinedButton(
-                                key: const Key('live.disconnectButton'),
-                                onPressed: state.canDisconnect
-                                    ? () => unawaited(_disconnect())
-                                    : null,
-                                child: Text(isOffline ? 'Done' : 'Disconnect'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+              StudioScaffold(
+                maxContentWidth: isLandscapeScreen ? 880 : 560,
+                body: _buildBody(state, isOffline: isOffline),
+                bottomDock: isOffline
+                    ? _buildOfflineDock(state)
+                    : _buildLinkedDock(state),
               ),
               if (state.dimWhileRecording && state.isRecording)
                 const IgnorePointer(child: ColoredBox(color: Colors.black54)),
@@ -176,39 +67,144 @@ final class LiveView extends StatelessWidget {
     );
   }
 
-  List<Widget> _buildErrorBanners(LiveState state) {
-    return <Widget>[
-      if (state.linkError case final error?) ...<Widget>[
-        LiveErrorBanner(
-          key: const Key('live.linkError'),
-          title: state.disconnectedReason != null
-              ? 'Disconnected'
-              : 'Link error',
-          message: error.message,
-          fix: error.fix,
+  Widget _buildBody(LiveState state, {required bool isOffline}) {
+    final banners = buildLiveBanners(
+      state: state,
+      onCancelUpload: () => unawaited(viewModel.cancelUpload()),
+      onStopAndSaveLocally: () => unawaited(viewModel.stopAndSaveLocally()),
+    );
+    final panel = isOffline
+        ? LiveOfflineControls(
+            state: state,
+            viewModel: viewModel,
+            onOpenSettings: onOpenSettings,
+          )
+        : LiveTelemetrySection(state: state);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isLandscape =
+            constraints.maxWidth >= 500 && constraints.maxHeight < 420;
+        if (isLandscape) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Expanded(flex: 6, child: LiveAimBox(state: state)),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 5,
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[...banners, panel],
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+
+        final minPortraitHeight =
+            (isOffline ? 460.0 : 320.0) + (banners.isNotEmpty ? 120.0 : 0.0);
+        if (constraints.maxHeight < minPortraitHeight) {
+          return SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                ...banners,
+                SizedBox(
+                  height: isOffline ? 220 : 260,
+                  child: LiveAimBox(state: state),
+                ),
+                const SizedBox(height: 10),
+                panel,
+              ],
+            ),
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            ...banners,
+            Expanded(child: LiveAimBox(state: state)),
+            const SizedBox(height: 10),
+            panel,
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildLinkedDock(LiveState state) {
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: StudioActionButton(
+            label: 'Settings',
+            onPressed: onOpenSettings,
+          ),
         ),
-        const SizedBox(height: 14),
-      ] else if (state.disconnectedReason case final reason?) ...<Widget>[
-        LiveErrorBanner(
-          key: const Key('live.disconnected'),
-          title: 'Disconnected',
-          message: reason,
-          fix: state.canStopAndSaveLocally
-              ? 'Tap Stop & Save Locally to keep this take for later upload.'
-              : 'Tap Disconnect, then Reconnect on the Pair screen.',
+        if (onOpenTakes != null) ...<Widget>[
+          const SizedBox(width: 8),
+          Expanded(
+            child: StudioActionButton(
+              key: const Key('live.takesButton'),
+              label: 'Takes',
+              onPressed: state.isRecording ? null : onOpenTakes,
+            ),
+          ),
+        ],
+        const SizedBox(width: 8),
+        Expanded(
+          child: StudioActionButton(
+            key: const Key('live.disconnectButton'),
+            label: 'Disconnect',
+            tone: StudioButtonTone.danger,
+            onPressed: state.canDisconnect
+                ? () => unawaited(_disconnect())
+                : null,
+          ),
         ),
-        const SizedBox(height: 14),
       ],
-      if (state.cameraError case final error?) ...<Widget>[
-        LiveErrorBanner(
-          key: const Key('live.cameraError'),
-          title: error.title,
-          message: error.message,
-          fix: error.fix,
+    );
+  }
+
+  Widget _buildOfflineDock(LiveState state) {
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: onOpenTakes != null
+              ? StudioActionButton(
+                  key: const Key('live.takesButton'),
+                  label: 'Takes',
+                  onPressed: state.isRecording ? null : onOpenTakes,
+                )
+              : StudioActionButton(
+                  label: 'Settings',
+                  onPressed: onOpenSettings,
+                ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(width: 14),
+        StudioShutterButton(
+          key: const Key('offline.recordButton'),
+          isRecording: state.isRecording,
+          isBusy: state.isFinalizing,
+          size: 64,
+          onPressed: () => unawaited(viewModel.toggleOfflineRecording()),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: StudioActionButton(
+            key: const Key('live.disconnectButton'),
+            label: 'Done',
+            onPressed: state.canDisconnect
+                ? () => unawaited(_disconnect())
+                : null,
+          ),
+        ),
       ],
-    ];
+    );
   }
 
   Future<void> _disconnect() async {
