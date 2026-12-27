@@ -7,6 +7,7 @@ import 'package:aimation_camera/data/link_repository.dart';
 import 'package:aimation_camera/data/take_store_repository.dart';
 import 'package:aimation_camera/ui/takes/takes_view.dart';
 import 'package:aimation_camera/ui/takes/takes_view_model.dart';
+import 'package:aimation_camera/ui/widgets/studio_buttons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phone_link/phone_link.dart' as pl;
@@ -88,7 +89,7 @@ void main() {
       expect(find.text('Interrupted'), findsOneWidget);
 
       // Upload is disabled while unlinked.
-      final uploadBtnOffline = tester.widget<ElevatedButton>(
+      final uploadBtnOffline = tester.widget<StudioActionButton>(
         find.byKey(const Key('takes.upload.take-complete')),
       );
       expect(uploadBtnOffline.onPressed, isNull);
@@ -105,7 +106,7 @@ void main() {
         const <String, Object?>{},
       );
       await tester.pump();
-      final uploadBtnOnline = tester.widget<ElevatedButton>(
+      final uploadBtnOnline = tester.widget<StudioActionButton>(
         find.byKey(const Key('takes.upload.take-complete')),
       );
       expect(uploadBtnOnline.onPressed, isNotNull);
