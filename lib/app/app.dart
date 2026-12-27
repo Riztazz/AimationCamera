@@ -22,6 +22,7 @@ import '../ui/settings/settings_view.dart';
 import '../ui/settings/settings_view_model.dart';
 import '../ui/takes/takes_view.dart';
 import '../ui/takes/takes_view_model.dart';
+import '../ui/theme/studio_theme.dart';
 
 /// Root widget and composition root for AImation Camera.
 final class AimationCameraApp extends StatefulWidget {
@@ -204,7 +205,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
       title: 'AImation Camera',
       navigatorKey: _navKey,
       navigatorObservers: <NavigatorObserver>[_routeObserver],
-      theme: ThemeData.dark(useMaterial3: true),
+      theme: StudioTheme.dark(),
       home: PairView(
         viewModel: _pairVm,
         onPaired: _openLive,
