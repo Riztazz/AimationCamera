@@ -3,15 +3,20 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/offline_capture_policy.dart';
+import '../theme/studio_tokens.dart';
+import '../widgets/studio_card.dart';
+import '../widgets/studio_option_strip.dart';
+import 'live_sections.dart';
 import 'live_view_model.dart';
 
-/// Compact controls panel shown on [LiveView] during standalone offline recording.
+/// Compact Direction A pill controls shown on [LiveView] during offline capture.
 final class LiveOfflineControls extends StatelessWidget {
   /// Creates offline recording controls driven by [viewModel].
   const LiveOfflineControls({
     super.key,
     required this.state,
     required this.viewModel,
+    this.onOpenSettings,
   });
 
   /// Current Live screen state.
@@ -20,155 +25,183 @@ final class LiveOfflineControls extends StatelessWidget {
   /// ViewModel receiving offline control commands.
   final LiveViewModel viewModel;
 
+  /// Optional callback to open Settings from the offline controls header.
+  final VoidCallback? onOpenSettings;
+
   @override
   Widget build(BuildContext context) {
-    final freeMb = state.freeStorageMb;
-    final remSec = state.remainingRecordSeconds;
-    final freeText = freeMb == null
-        ? 'Free space: --'
-        : 'Free space: ${(freeMb / 1024.0).toStringAsFixed(1)} GB'
-              '${remSec == null ? '' : ' (${formatRemainingStorageTime(remSec)} left)'}';
+    final tokens = StudioTokens.of(context);
+    final showTorch = state.lensHasTorch && state.allowTorch;
+    final showDepth = state.lensHasDepth;
 
-    return Container(
+    return StudioCard(
       key: const Key('live.offlineControls'),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.black26,
-        borderRadius: BorderRadius.circular(8),
-      ),
+      padding: const EdgeInsets.all(10),
+      backgroundColor: tokens.surface,
+      borderColor: tokens.borderSubtle,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Text(freeText, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              if (state.offlineLenses.isNotEmpty)
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    key: const Key('offline.lensPicker'),
-                    initialValue: state.lensId,
-                    decoration: const InputDecoration(
-                      labelText: 'Lens',
-                      isDense: true,
-                      border: OutlineInputBorder(),
+          _buildHeaderRow(tokens),
+          if (state.offlineLenses.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            StudioOptionStrip<String>(
+              key: const Key('offline.lensPicker'),
+              label: 'Lens',
+              monospace: false,
+              enabled: !state.isRecording,
+              selected: state.lensId,
+              onSelected: state.isRecording
+                  ? null
+                  : (id) => unawaited(viewModel.selectOfflineLens(id)),
+              options: state.offlineLenses
+                  .map(
+                    (l) =>
+                        StudioOptionItem<String>(value: l.id, label: l.label),
+                  )
+                  .toList(),
+            ),
+          ],
+          if (state.offlineModes.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            StudioOptionStrip<OfflineModeOption>(
+              key: const Key('offline.modePicker'),
+              label: 'Mode',
+              enabled: !state.isRecording,
+              selected: state.selectedOfflineMode,
+              onSelected: state.isRecording
+                  ? null
+                  : (opt) => unawaited(viewModel.selectOfflineMode(opt)),
+              options: state.offlineModes
+                  .map(
+                    (m) => StudioOptionItem<OfflineModeOption>(
+                      value: m,
+                      label: '${m.label} ${m.mbps}M',
                     ),
-                    items: state.offlineLenses
-                        .map(
-                          (l) => DropdownMenuItem<String>(
-                            value: l.id,
-                            child: Text(l.label),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: state.isRecording
-                        ? null
-                        : (id) {
-                            if (id != null) {
-                              unawaited(viewModel.selectOfflineLens(id));
-                            }
-                          },
-                  ),
-                ),
-              if (state.offlineLenses.isNotEmpty &&
-                  state.offlineModes.isNotEmpty)
-                const SizedBox(width: 8),
-              if (state.offlineModes.isNotEmpty)
-                Expanded(
-                  child: DropdownButtonFormField<OfflineModeOption>(
-                    key: const Key('offline.modePicker'),
-                    initialValue: state.selectedOfflineMode,
-                    decoration: const InputDecoration(
-                      labelText: 'Mode',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    items: state.offlineModes
-                        .map(
-                          (m) => DropdownMenuItem<OfflineModeOption>(
-                            value: m,
-                            child: Text('${m.label} (${m.mbps}M)'),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: state.isRecording
-                        ? null
-                        : (opt) {
-                            if (opt != null) {
-                              unawaited(viewModel.selectOfflineMode(opt));
-                            }
-                          },
-                  ),
-                ),
-            ],
+                  )
+                  .toList(),
+            ),
+          ],
+          const SizedBox(height: 8),
+          StudioOptionStrip<int>(
+            key: const Key('offline.shutterPicker'),
+            label: 'Shutter',
+            selected: state.selectedShutterIndex,
+            onSelected: (idx) => unawaited(viewModel.selectOfflineShutter(idx)),
+            options: List<StudioOptionItem<int>>.generate(
+              offlineShutterPresets.length,
+              (i) => StudioOptionItem<int>(
+                value: i,
+                label: offlineShutterPresets[i].label,
+              ),
+            ),
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: DropdownButtonFormField<int>(
-                  key: const Key('offline.shutterPicker'),
-                  initialValue: state.selectedShutterIndex,
-                  decoration: const InputDecoration(
-                    labelText: 'Shutter',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                  items: List<DropdownMenuItem<int>>.generate(
-                    offlineShutterPresets.length,
-                    (i) => DropdownMenuItem<int>(
-                      value: i,
-                      child: Text(offlineShutterPresets[i].label),
+          if (showTorch || showDepth) ...<Widget>[
+            const SizedBox(height: 8),
+            Row(
+              children: <Widget>[
+                if (showTorch)
+                  Expanded(
+                    child: LiveTogglePill(
+                      key: const Key('offline.torchToggle'),
+                      label: state.torchOn ? 'Torch On' : 'Torch',
+                      icon: state.torchOn
+                          ? Icons.flashlight_on
+                          : Icons.flashlight_off,
+                      active: state.torchOn,
+                      activeFill: tokens.warning.withAlpha(0x33),
+                      activeBorder: tokens.warning,
+                      activeForeground: tokens.warning,
+                      onPressed: () =>
+                          unawaited(viewModel.toggleOfflineTorch()),
                     ),
                   ),
-                  onChanged: (idx) {
-                    if (idx != null) {
-                      unawaited(viewModel.selectOfflineShutter(idx));
-                    }
-                  },
+                if (showTorch && showDepth) const SizedBox(width: 8),
+                if (showDepth)
+                  Expanded(
+                    child: LiveTogglePill(
+                      key: const Key('offline.depthToggle'),
+                      label: state.depthEnabled ? 'LiDAR On' : 'LiDAR',
+                      icon: Icons.layers_outlined,
+                      active: state.depthEnabled,
+                      activeFill: tokens.depthSurface,
+                      activeBorder: tokens.depth,
+                      activeForeground: Colors.white,
+                      onPressed: state.isRecording
+                          ? null
+                          : () => unawaited(viewModel.toggleOfflineDepth()),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeaderRow(StudioTokens tokens) {
+    return Row(
+      children: <Widget>[
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: state.isRecording ? tokens.danger : tokens.warning,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 7),
+        Expanded(
+          child: Text(
+            'Offline Recording (No PC)',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: tokens.textPrimary,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            formatOfflineStorageSummary(state),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.right,
+            style: tokens.mono(fontSize: 10, color: tokens.accentBright),
+          ),
+        ),
+        if (onOpenSettings case final openSettings?) ...<Widget>[
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 36,
+            height: 36,
+            child: Material(
+              color: tokens.surfaceElevated,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+                side: BorderSide(color: tokens.border),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: openSettings,
+                child: Tooltip(
+                  message: 'Settings',
+                  child: Icon(
+                    Icons.settings_outlined,
+                    size: 16,
+                    color: tokens.textPrimary,
+                  ),
                 ),
               ),
-              if (state.lensHasTorch && state.allowTorch) ...<Widget>[
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  key: const Key('offline.torchToggle'),
-                  onPressed: () => unawaited(viewModel.toggleOfflineTorch()),
-                  icon: Icon(
-                    state.torchOn ? Icons.flashlight_on : Icons.flashlight_off,
-                  ),
-                  label: Text(state.torchOn ? 'Torch On' : 'Torch'),
-                ),
-              ],
-              if (state.lensHasDepth) ...<Widget>[
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  key: const Key('offline.depthToggle'),
-                  onPressed: state.isRecording
-                      ? null
-                      : () => unawaited(viewModel.toggleOfflineDepth()),
-                  child: Text(state.depthEnabled ? 'LiDAR On' : 'LiDAR'),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 12),
-          ElevatedButton(
-            key: const Key('offline.recordButton'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: state.isRecording ? Colors.red : null,
-              foregroundColor: state.isRecording ? Colors.white : null,
-            ),
-            onPressed: state.isFinalizing
-                ? null
-                : () => unawaited(viewModel.toggleOfflineRecording()),
-            child: Text(
-              state.isFinalizing
-                  ? 'Saving...'
-                  : (state.isRecording ? 'Stop Recording' : 'Record'),
             ),
           ),
         ],
-      ),
+      ],
     );
   }
 }

@@ -35,9 +35,9 @@ void main() {
       reason: 'Live header names the PC',
     );
     expect(
-      find.text('H.264 High, 1 key frame a second'),
+      find.text('H.264 High - 1s GOP'),
       findsOneWidget,
-      reason: 'Live status box shows codec rule',
+      reason: 'Live telemetry strip shows codec rule',
     );
     expect(find.text('Settings'), findsOneWidget, reason: 'Settings button');
     expect(

@@ -42,9 +42,14 @@ void main() {
     );
 
     expect(
-      find.text('Open Record in AImation and point the phone at the code.'),
+      find.text('Point at the QR code in AImation'),
       findsOneWidget,
-      reason: 'Design 451 Pair instruction text is shown',
+      reason: 'Direction A Pair instruction text is shown',
+    );
+    expect(
+      find.text('Studio -> Record -> Phone'),
+      findsOneWidget,
+      reason: 'Direction A Pair hint path is shown',
     );
     expect(
       find.text('Reconnect to DESKTOP'),
@@ -200,7 +205,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Record Offline (No PC)'), findsOneWidget);
+      expect(find.text('Record Offline'), findsOneWidget);
       expect(find.text('Saved Takes (0)'), findsOneWidget);
 
       takeStore.store.startTake('take-a', isLive: false);

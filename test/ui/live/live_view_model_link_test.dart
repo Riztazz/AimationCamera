@@ -499,13 +499,9 @@ void main() {
           ),
         ),
       );
-      expect(find.textContaining('Waiting to send: 1.5 s'), findsOneWidget);
-      expect(
-        find.textContaining(
-          'Battery 64 % (charging)   Heat: serious   Wi-Fi: good',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('0 | 1.5s'), findsOneWidget);
+      expect(find.text('64%+'), findsOneWidget);
+      expect(find.text('serious / good'), findsOneWidget);
     },
   );
 

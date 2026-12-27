@@ -12,6 +12,7 @@ import 'package:aimation_camera/ui/live/live_sections.dart';
 import 'package:aimation_camera/ui/live/live_view.dart';
 import 'package:aimation_camera/ui/live/live_view_model.dart';
 import 'package:aimation_camera/ui/takes/takes_view_model.dart';
+import 'package:aimation_camera/ui/widgets/studio_buttons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -613,9 +614,10 @@ void main() {
           ),
         );
 
-        OutlinedButton disconnectButton() => tester.widget<OutlinedButton>(
-          find.byKey(const Key('live.disconnectButton')),
-        );
+        StudioActionButton disconnectButton() =>
+            tester.widget<StudioActionButton>(
+              find.byKey(const Key('live.disconnectButton')),
+            );
         expect(
           disconnectButton().onPressed,
           isNotNull,
