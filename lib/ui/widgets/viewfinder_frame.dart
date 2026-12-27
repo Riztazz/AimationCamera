@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/studio_tokens.dart';
+import 'viewfinder_hud_row.dart';
 
 /// Rounded cinema viewfinder frame with corner reticles, optional rule-of-thirds
 /// grid, recording accent border, and four corner HUD overlay slots.
@@ -94,43 +95,38 @@ final class ViewfinderFrame extends StatelessWidget {
           if (hasTop || hasBottom)
             Padding(
               padding: overlayPadding,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  if (hasTop)
-                    _buildOverlayRow(left: topLeft, right: topRight)
-                  else
-                    const SizedBox.shrink(),
-                  if (hasBottom)
-                    _buildOverlayRow(left: bottomLeft, right: bottomRight)
-                  else
-                    const SizedBox.shrink(),
-                ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxHeight < 40) {
+                    return const SizedBox.shrink();
+                  }
+                  if (constraints.maxHeight < 84) {
+                    final row = hasTop
+                        ? ViewfinderHudRow(left: topLeft, right: topRight)
+                        : ViewfinderHudRow(
+                            left: bottomLeft,
+                            right: bottomRight,
+                          );
+                    return Align(alignment: Alignment.topCenter, child: row);
+                  }
+                  return Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      if (hasTop)
+                        ViewfinderHudRow(left: topLeft, right: topRight)
+                      else
+                        const SizedBox.shrink(),
+                      if (hasBottom)
+                        ViewfinderHudRow(left: bottomLeft, right: bottomRight)
+                      else
+                        const SizedBox.shrink(),
+                    ],
+                  );
+                },
               ),
             ),
         ],
       ),
-    );
-  }
-
-  Widget _buildOverlayRow({Widget? left, Widget? right}) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: <Widget>[
-        if (left != null)
-          Flexible(
-            child: Align(alignment: Alignment.centerLeft, child: left),
-          )
-        else
-          const SizedBox.shrink(),
-        if (left != null && right != null) const SizedBox(width: 8),
-        if (right != null)
-          Flexible(
-            child: Align(alignment: Alignment.centerRight, child: right),
-          )
-        else
-          const SizedBox.shrink(),
-      ],
     );
   }
 }

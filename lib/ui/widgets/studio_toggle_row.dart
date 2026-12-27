@@ -74,7 +74,9 @@ final class StudioToggleRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                Switch(value: value, onChanged: onChanged),
+                ExcludeFocus(
+                  child: Switch(value: value, onChanged: onChanged),
+                ),
               ],
             ),
           ),

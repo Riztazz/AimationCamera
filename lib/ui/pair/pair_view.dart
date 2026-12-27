@@ -57,6 +57,7 @@ final class PairView extends StatefulWidget {
 final class _PairViewState extends State<PairView>
     with RouteAware, WidgetsBindingObserver, PairScannerLifecycle<PairView> {
   final TextEditingController _urlController = TextEditingController();
+  final GlobalKey _scannerHeroKey = GlobalKey();
 
   @override
   bool get showScanner =>
@@ -129,6 +130,7 @@ final class _PairViewState extends State<PairView>
           showScanner: showScanner,
           isScannerActive: isScannerRouteActive,
           scannerController: activeScannerController,
+          scannerHeroKey: _scannerHeroKey,
           urlController: _urlController,
           onDetect: _handleDetect,
           onPairUrl: (url) => unawaited(_pairWith(url)),

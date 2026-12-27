@@ -104,8 +104,9 @@ final class LiveView extends StatelessWidget {
           );
         }
 
+        final bannerCount = banners.length ~/ 2;
         final minPortraitHeight =
-            (isOffline ? 460.0 : 320.0) + (banners.isNotEmpty ? 120.0 : 0.0);
+            (isOffline ? 500.0 : 320.0) + bannerCount * 140.0;
         if (constraints.maxHeight < minPortraitHeight) {
           return SingleChildScrollView(
             child: Column(

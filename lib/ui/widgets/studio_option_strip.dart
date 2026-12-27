@@ -124,7 +124,6 @@ final class StudioOptionStrip<T> extends StatelessWidget {
       button: true,
       selected: active,
       enabled: canTap,
-      label: item.label,
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: minTargetHeight, minWidth: 44),
         child: Material(

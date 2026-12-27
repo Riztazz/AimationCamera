@@ -163,4 +163,53 @@ void main() {
       expect(tapped, isTrue);
     },
   );
+
+  testWidgets(
+    'ViewfinderFrame degrades cleanly without RenderFlex overflow at tight heights',
+    (WidgetTester tester) async {
+      for (final scale in const <double>[1.0, 1.35]) {
+        for (final height in const <double>[110, 80, 60, 30]) {
+          await tester.pumpWidget(
+            _wrap(
+              Scaffold(
+                body: SizedBox(
+                  width: 320,
+                  height: height,
+                  child: const ViewfinderFrame(
+                    topLeft: StudioPill(label: 'OFFLINE', monospace: true),
+                    topRight: StudioPill(label: '50.0 GB', monospace: true),
+                    bottomLeft: StudioPill(
+                      label: '1080p60 - 24.0M',
+                      monospace: true,
+                    ),
+                    bottomRight: StudioPill(
+                      label: '1/250 - ISO 320 - LOCK',
+                      monospace: true,
+                    ),
+                    child: ColoredBox(color: Color(0xFF101318)),
+                  ),
+                ),
+              ),
+              textScaler: TextScaler.linear(scale),
+            ),
+          );
+          await tester.pump();
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'height=$height scale=$scale produces zero overflow',
+          );
+          if (height >= 106) {
+            expect(find.text('OFFLINE'), findsOneWidget);
+            expect(find.text('1/250 - ISO 320 - LOCK'), findsOneWidget);
+          } else if (height >= 64) {
+            expect(find.text('OFFLINE'), findsOneWidget);
+            expect(find.text('1/250 - ISO 320 - LOCK'), findsNothing);
+          } else if (height < 56) {
+            expect(find.text('OFFLINE'), findsNothing);
+          }
+        }
+      }
+    },
+  );
 }

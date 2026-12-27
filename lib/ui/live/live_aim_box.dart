@@ -48,8 +48,7 @@ final class LiveAimBox extends StatelessWidget {
       topRight: _buildTopRightPill(isOffline: isOffline),
       bottomLeft: StudioPill(
         label:
-            '${state.height}p${state.fps} - '
-            '${state.mbps.toStringAsFixed(1)} Mbit/s',
+            '${state.height}p${state.fps} - ${state.mbps.toStringAsFixed(1)}M',
         tone: StudioPillTone.hud,
         monospace: true,
         borderRadius: 8,
@@ -58,8 +57,8 @@ final class LiveAimBox extends StatelessWidget {
       ),
       bottomRight: StudioPill(
         label:
-            'Shutter ${state.shutterLabel} - ISO ${state.iso} - '
-            '${state.exposureLocked ? 'locked' : 'auto'}',
+            '${state.shutterLabel} - ISO ${state.iso} - '
+            '${state.exposureLocked ? 'LOCK' : 'AUTO'}',
         tone: StudioPillTone.hud,
         monospace: true,
         borderRadius: 8,

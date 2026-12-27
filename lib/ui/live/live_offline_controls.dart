@@ -178,12 +178,13 @@ final class LiveOfflineControls extends StatelessWidget {
         if (onOpenSettings case final openSettings?) ...<Widget>[
           const SizedBox(width: 6),
           SizedBox(
-            width: 36,
-            height: 36,
+            key: const Key('offline.settingsButton'),
+            width: 48,
+            height: 48,
             child: Material(
               color: tokens.surfaceElevated,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(9),
+                borderRadius: BorderRadius.circular(12),
                 side: BorderSide(color: tokens.border),
               ),
               clipBehavior: Clip.antiAlias,
@@ -193,7 +194,7 @@ final class LiveOfflineControls extends StatelessWidget {
                   message: 'Settings',
                   child: Icon(
                     Icons.settings_outlined,
-                    size: 16,
+                    size: 20,
                     color: tokens.textPrimary,
                   ),
                 ),

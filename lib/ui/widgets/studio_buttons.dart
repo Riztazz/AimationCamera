@@ -103,7 +103,6 @@ final class StudioActionButton extends StatelessWidget {
     return Semantics(
       button: true,
       enabled: enabled,
-      label: label,
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: minHeight, minWidth: 48),
         child: Material(

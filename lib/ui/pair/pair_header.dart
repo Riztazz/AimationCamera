@@ -14,7 +14,6 @@ final class PairHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = StudioTokens.of(context);
-    final version = appVersion == '0.0.0-dev' ? '0.3.1' : appVersion;
     return Row(
       children: <Widget>[
         Container(
@@ -51,7 +50,7 @@ final class PairHeader extends StatelessWidget {
                 ),
               ),
               Text(
-                'v$version - proto $protocolVersion',
+                'v$appVersion - proto $protocolVersion',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: tokens.mono(

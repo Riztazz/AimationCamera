@@ -18,6 +18,7 @@ final class PairContent extends StatelessWidget {
     required this.showScanner,
     required this.isScannerActive,
     required this.scannerController,
+    this.scannerHeroKey,
     required this.urlController,
     required this.onDetect,
     required this.onPairUrl,
@@ -37,6 +38,9 @@ final class PairContent extends StatelessWidget {
 
   /// Active scanner controller when [showScanner] is true.
   final MobileScannerController? scannerController;
+
+  /// Optional key preserving [PairScannerHero] state across layout changes.
+  final Key? scannerHeroKey;
 
   /// Text controller for the desktop URL paste fallback.
   final TextEditingController urlController;
@@ -59,6 +63,7 @@ final class PairContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scannerHero = PairScannerHero(
+      key: scannerHeroKey,
       isActive: isScannerActive,
       controller: scannerController,
       onDetect: onDetect,

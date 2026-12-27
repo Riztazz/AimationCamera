@@ -371,6 +371,79 @@ void main() {
       ], reason: 'onRecordOffline fires after controller.stop() completes');
     },
   );
+
+  testWidgets(
+    'PairView reparents MobileScanner on portrait <-> landscape rotation without calling stop() and shows exact appVersion',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final camera = FakeCameraBackend();
+      addTearDown(camera.dispose);
+      final link = FakeLinkClient();
+      addTearDown(link.dispose);
+      final vm = PairViewModel(
+        camera: camera,
+        link: link,
+        store: MemoryPairingStore(),
+      );
+      addTearDown(vm.dispose);
+
+      final controller = _FakeScannerController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PairView(
+            viewModel: vm,
+            useQrScanner: true,
+            scannerController: controller,
+            onPaired: () {},
+            onOpenSettings: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.text('v$appVersion - proto $protocolVersion'),
+        findsOneWidget,
+        reason: 'PairHeader displays appVersion directly without spoofing',
+      );
+      final portraitState = tester.state(find.byType(MobileScanner));
+      expect(controller.stopCalls, 0);
+
+      // Rotate to landscape (852x393).
+      tester.view.physicalSize = const Size(852, 393);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(
+        controller.stopCalls,
+        0,
+        reason: 'rotating to landscape reparents MobileScanner without stop()',
+      );
+      expect(
+        identical(tester.state(find.byType(MobileScanner)), portraitState),
+        isTrue,
+        reason: 'MobileScannerState instance is preserved across rotation',
+      );
+
+      // Rotate back to portrait (393x852).
+      tester.view.physicalSize = const Size(393, 852);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(
+        controller.stopCalls,
+        0,
+        reason: 'rotating back to portrait keeps scanner alive without stop()',
+      );
+      expect(
+        identical(tester.state(find.byType(MobileScanner)), portraitState),
+        isTrue,
+      );
+    },
+  );
 }
 
 final class _FakeScannerController extends MobileScannerController {

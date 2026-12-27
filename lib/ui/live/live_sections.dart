@@ -168,7 +168,6 @@ final class LiveTogglePill extends StatelessWidget {
       button: true,
       toggled: active,
       enabled: enabled,
-      label: label,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 44, minWidth: 48),
         child: Material(

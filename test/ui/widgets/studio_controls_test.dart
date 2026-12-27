@@ -1,3 +1,4 @@
+import 'package:aimation_camera/ui/live/live_sections.dart';
 import 'package:aimation_camera/ui/theme/studio_theme.dart';
 import 'package:aimation_camera/ui/widgets/studio_buttons.dart';
 import 'package:aimation_camera/ui/widgets/studio_pill.dart';
@@ -200,6 +201,134 @@ void main() {
       await tester.tap(find.byKey(const Key('shutter.busy')));
       expect(shutterTaps, 2);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'StudioOptionStrip, StudioActionButton, LiveTogglePill emit single semantics labels and StudioToggleRow excludes Switch from keyboard focus',
+    (WidgetTester tester) async {
+      final semanticsHandle = tester.ensureSemantics();
+      try {
+        var toggleA = false;
+        var toggleB = true;
+
+        await tester.pumpWidget(
+          _wrap(
+            StudioScaffold(
+              body: Column(
+                children: <Widget>[
+                  StudioOptionStrip<String>(
+                    label: 'Shutter',
+                    selected: '1/250',
+                    onSelected: (_) {},
+                    options: const <StudioOptionItem<String>>[
+                      StudioOptionItem<String>(
+                        key: Key('sem.chip'),
+                        value: '1/250',
+                        label: '1/250',
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  StudioActionButton(
+                    key: const Key('sem.btnSimple'),
+                    label: 'Settings',
+                    onPressed: () {},
+                  ),
+                  const SizedBox(height: 8),
+                  StudioActionButton(
+                    key: const Key('sem.btnSub'),
+                    label: 'Reconnect',
+                    subtitle: '192.168.1.20',
+                    onPressed: () {},
+                  ),
+                  const SizedBox(height: 8),
+                  LiveTogglePill(
+                    key: const Key('sem.pill'),
+                    label: 'Torch',
+                    icon: Icons.flashlight_off,
+                    active: false,
+                    activeFill: Colors.amber,
+                    activeBorder: Colors.amber,
+                    activeForeground: Colors.amber,
+                    onPressed: () {},
+                  ),
+                  const SizedBox(height: 8),
+                  StudioToggleRow(
+                    key: const Key('sem.toggleA'),
+                    title: 'Row A',
+                    value: toggleA,
+                    onChanged: (v) => toggleA = v,
+                  ),
+                  StudioToggleRow(
+                    key: const Key('sem.toggleB'),
+                    title: 'Row B',
+                    value: toggleB,
+                    onChanged: (v) => toggleB = v,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        expect(
+          tester.getSemantics(find.byKey(const Key('sem.chip'))).label,
+          '1/250',
+        );
+        expect(
+          tester.getSemantics(find.byKey(const Key('sem.btnSimple'))).label,
+          'Settings',
+        );
+        expect(
+          tester.getSemantics(find.byKey(const Key('sem.btnSub'))).label,
+          'Reconnect\n192.168.1.20',
+        );
+        expect(
+          tester.getSemantics(find.byKey(const Key('sem.pill'))).label,
+          'Torch',
+        );
+
+        final switchInRowA = find.descendant(
+          of: find.byKey(const Key('sem.toggleA')),
+          matching: find.byType(Switch),
+        );
+        final excludeFocus = tester.widget<ExcludeFocus>(
+          find
+              .ancestor(of: switchInRowA, matching: find.byType(ExcludeFocus))
+              .first,
+        );
+        expect(excludeFocus.excluding, isTrue);
+
+        final rowAFocus = Focus.of(
+          tester.element(
+            find.descendant(
+              of: find.byKey(const Key('sem.toggleA')),
+              matching: find.text('Row A'),
+            ),
+          ),
+        );
+        final rowBFocus = Focus.of(
+          tester.element(
+            find.descendant(
+              of: find.byKey(const Key('sem.toggleB')),
+              matching: find.text('Row B'),
+            ),
+          ),
+        );
+        rowAFocus.requestFocus();
+        await tester.pump();
+        expect(rowAFocus.hasFocus, isTrue);
+        rowAFocus.nextFocus();
+        await tester.pump();
+        expect(
+          rowBFocus.hasFocus,
+          isTrue,
+          reason: 'Tab advances directly to Row B with one focus stop per row',
+        );
+      } finally {
+        semanticsHandle.dispose();
+      }
     },
   );
 }
