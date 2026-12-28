@@ -141,4 +141,29 @@ class DepthEncoderTest {
         assertNull(DepthEncoder.encodeDepth16(ShortArray(4), 4, 2))
         assertNull(DepthEncoder.encodeRawMm(ByteArray(10), 4, 2))
     }
+
+    @Test
+    fun rejects32BitIntOverflowDimensionsInRawAndDepth16Encoders() {
+        // 46341 * 46341 * 2 wraps 32-bit Int to 9266, which must never bypass bounds guards
+        assertNull(DepthEncoder.encodeRawMm(ByteArray(9266), 46341, 46341))
+        assertNull(
+            DepthEncoder.encodeDepth16(
+                buffer = ByteBuffer.allocate(9266),
+                srcW = 46341,
+                srcH = 46341,
+                rowStride = 92682,
+                pixelStride = 2,
+                targetAspect = null,
+            ),
+        )
+        assertNull(
+            DepthEncoder.encodeDepth16(
+                samples = ShortArray(4633),
+                srcW = 46341,
+                srcH = 46341,
+                rowStrideShorts = 46341,
+                targetAspect = null,
+            ),
+        )
+    }
 }

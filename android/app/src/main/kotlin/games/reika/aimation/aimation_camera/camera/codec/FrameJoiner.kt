@@ -41,6 +41,7 @@ class FrameJoiner<M, E>(
     )
 
     private val slots = ArrayDeque<Slot<M, E>>(capacity)
+    private val recentEmitted = ArrayDeque<Pair<Long, Long>>(capacity)
     private var nextFrameIndex: Long = 0L
     private var lastEmitted: Long = 0L
     private var dropped: Long = 0L
@@ -145,16 +146,11 @@ class FrameJoiner<M, E>(
             val headMeta = head.meta
             if (headEncoded != null && headMeta != null) {
                 slots.removeFirst()
-                lastEmitted = head.frameIndex
+                recordEmitted(head.frameIndex, head.rawSensorNs)
                 emitted.add(
                     JoinedFrame(
-                        frameIndex = head.frameIndex,
-                        frameNumber = head.frameNumber,
-                        rawSensorNs = head.rawSensorNs,
-                        alignedCaptureNs = head.alignedCaptureNs,
-                        meta = headMeta,
-                        encoded = headEncoded,
-                        usedFallbackMeta = false,
+                        head.frameIndex, head.frameNumber, head.rawSensorNs,
+                        head.alignedCaptureNs, headMeta, headEncoded, usedFallbackMeta = false,
                     ),
                 )
                 continue
@@ -167,24 +163,14 @@ class FrameJoiner<M, E>(
                 }
                 break
             }
-            // headEncoded != null && headMeta == null
             if (slots.size - 1 >= maxLagFrames) {
                 slots.removeFirst()
-                val fallbackMeta = fallbackMetaFactory(
-                    head.frameIndex,
-                    head.frameNumber,
-                    head.alignedCaptureNs,
-                )
-                lastEmitted = head.frameIndex
+                val fallbackMeta = fallbackMetaFactory(head.frameIndex, head.frameNumber, head.alignedCaptureNs)
+                recordEmitted(head.frameIndex, head.rawSensorNs)
                 emitted.add(
                     JoinedFrame(
-                        frameIndex = head.frameIndex,
-                        frameNumber = head.frameNumber,
-                        rawSensorNs = head.rawSensorNs,
-                        alignedCaptureNs = head.alignedCaptureNs,
-                        meta = fallbackMeta,
-                        encoded = headEncoded,
-                        usedFallbackMeta = true,
+                        head.frameIndex, head.frameNumber, head.rawSensorNs,
+                        head.alignedCaptureNs, fallbackMeta, headEncoded, usedFallbackMeta = true,
                     ),
                 )
                 continue
@@ -195,13 +181,20 @@ class FrameJoiner<M, E>(
     }
 
     /**
-     * Finds the in-flight RGB slot with smallest |slot.rawSensorNs - rawDepthTimestampNs|,
-     * falling back to [lastEmittedFrameIndex] when the ring is empty.
+     * Finds the RGB frame (active non-failed slot or recently emitted frame) with
+     * smallest |rawSensorNs - rawDepthTimestampNs|, falling back to [lastEmittedFrameIndex].
      */
     @Synchronized
     fun nearestRgbFrameIndex(rawDepthTimestampNs: Long): Long {
         var bestIndex: Long? = null
         var bestDiff = Long.MAX_VALUE
+        for ((frameIndex, rawSensorNs) in recentEmitted) {
+            val diff = absDiff(rawSensorNs, rawDepthTimestampNs)
+            if (diff < bestDiff) {
+                bestDiff = diff
+                bestIndex = frameIndex
+            }
+        }
         for (slot in slots) {
             if (slot.failed) continue
             val diff = absDiff(slot.rawSensorNs, rawDepthTimestampNs)
@@ -213,13 +206,22 @@ class FrameJoiner<M, E>(
         return bestIndex ?: lastEmitted
     }
 
-    /** Clears all in-flight slots and resets counters for a new capture session. */
+    /** Clears all in-flight slots, emitted history, and counters for a new session. */
     @Synchronized
     fun reset() {
         slots.clear()
+        recentEmitted.clear()
         nextFrameIndex = 0L
         lastEmitted = 0L
         dropped = 0L
+    }
+
+    private fun recordEmitted(frameIndex: Long, rawSensorNs: Long) {
+        lastEmitted = frameIndex
+        if (recentEmitted.size >= capacity) {
+            recentEmitted.removeFirst()
+        }
+        recentEmitted.addLast(frameIndex to rawSensorNs)
     }
 
     private fun countNewerWithEncoded(): Int {

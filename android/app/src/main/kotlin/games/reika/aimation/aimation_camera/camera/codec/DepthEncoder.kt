@@ -111,18 +111,23 @@ object DepthEncoder {
         targetAspect: Double? = DEFAULT_TARGET_ASPECT,
         sourceKind: Int = SOURCE_KIND_TOF,
     ): EncodedDepth? {
-        if (pixelStride < 2 || rowStride < (srcW - 1) * pixelStride + 2) return null
         val crop = computeCropWindow(srcW, srcH, targetAspect) ?: return null
+        if (pixelStride < 2) return null
+        val minRowStride = (srcW.toLong() - 1L) * pixelStride.toLong() + 2L
+        if (rowStride.toLong() < minRowStride) return null
+
+        val uncompressedBytesLong = crop.width.toLong() * crop.height.toLong() * 2L
+        if (uncompressedBytesLong <= 0L || uncompressedBytesLong > MAX_UNCOMPRESSED_BYTES.toLong()) {
+            return null
+        }
+
         val basePos = buffer.position()
-        val lastRowOffset = (crop.y + crop.height - 1) * rowStride
-        val lastPixelOffset = (crop.x + crop.width - 1) * pixelStride
-        val requiredEnd = basePos.toLong() + lastRowOffset.toLong() + lastPixelOffset.toLong() + 2L
-        if (requiredEnd > buffer.limit().toLong()) return null
+        val lastRowOffset = (crop.y.toLong() + crop.height.toLong() - 1L) * rowStride.toLong()
+        val lastPixelOffset = (crop.x.toLong() + crop.width.toLong() - 1L) * pixelStride.toLong()
+        val requiredEnd = basePos.toLong() + lastRowOffset + lastPixelOffset + 2L
+        if (requiredEnd < 0L || requiredEnd > buffer.limit().toLong()) return null
 
-        val uncompressedBytes = crop.width * crop.height * 2
-        if (uncompressedBytes <= 0 || uncompressedBytes > MAX_UNCOMPRESSED_BYTES) return null
-
-        val rawMm = ByteArray(uncompressedBytes)
+        val rawMm = ByteArray(uncompressedBytesLong.toInt())
         var outIdx = 0
         for (row in 0 until crop.height) {
             val rowBase = basePos + (crop.y + row) * rowStride + crop.x * pixelStride
@@ -148,16 +153,19 @@ object DepthEncoder {
         targetAspect: Double? = DEFAULT_TARGET_ASPECT,
         sourceKind: Int = SOURCE_KIND_TOF,
     ): EncodedDepth? {
-        if (rowStrideShorts < srcW) return null
         val crop = computeCropWindow(srcW, srcH, targetAspect) ?: return null
-        val requiredShorts = (crop.y + crop.height - 1).toLong() * rowStrideShorts.toLong() +
-            (crop.x + crop.width).toLong()
-        if (requiredShorts > samples.size.toLong()) return null
+        if (rowStrideShorts < srcW) return null
 
-        val uncompressedBytes = crop.width * crop.height * 2
-        if (uncompressedBytes <= 0 || uncompressedBytes > MAX_UNCOMPRESSED_BYTES) return null
+        val uncompressedBytesLong = crop.width.toLong() * crop.height.toLong() * 2L
+        if (uncompressedBytesLong <= 0L || uncompressedBytesLong > MAX_UNCOMPRESSED_BYTES.toLong()) {
+            return null
+        }
 
-        val rawMm = ByteArray(uncompressedBytes)
+        val requiredShorts = (crop.y.toLong() + crop.height.toLong() - 1L) * rowStrideShorts.toLong() +
+            crop.x.toLong() + crop.width.toLong()
+        if (requiredShorts <= 0L || requiredShorts > samples.size.toLong()) return null
+
+        val rawMm = ByteArray(uncompressedBytesLong.toInt())
         var outIdx = 0
         for (row in 0 until crop.height) {
             val rowBase = (crop.y + row) * rowStrideShorts + crop.x
@@ -183,8 +191,12 @@ object DepthEncoder {
         depthFlags: Int = FLAGS_ALIGNED_UNFILTERED,
     ): EncodedDepth? {
         if (width !in 1..0xFFFF || height !in 1..0xFFFF) return null
-        val uncompressedBytes = width * height * 2
-        if (rawMmLe.size != uncompressedBytes || uncompressedBytes > MAX_UNCOMPRESSED_BYTES) return null
+        val uncompressedBytesLong = width.toLong() * height.toLong() * 2L
+        if (uncompressedBytesLong <= 0L || uncompressedBytesLong > MAX_UNCOMPRESSED_BYTES.toLong()) {
+            return null
+        }
+        if (rawMmLe.size.toLong() != uncompressedBytesLong) return null
+        val uncompressedBytes = uncompressedBytesLong.toInt()
 
         val compressed = deflateZlib(rawMmLe)
         val payload = ByteArray(HEADER_BYTES + compressed.size)

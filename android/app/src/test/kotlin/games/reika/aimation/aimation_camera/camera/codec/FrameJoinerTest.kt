@@ -136,4 +136,26 @@ class FrameJoinerTest {
         assertEquals(0L, joiner.lastEmittedFrameIndex)
         assertEquals(0L, joiner.nearestRgbFrameIndex(999_000_000L))
     }
+
+    @Test
+    fun nearestRgbFrameIndexMatchesAlreadyDrainedFrameWhenNewerSlotIsInFlight() {
+        val joiner = FrameJoiner<String, String>(capacity = 4, maxLagFrames = 2)
+        // RGB frame 0 captures at t=10ms and drains quickly
+        joiner.onCaptureStarted(1L, 10_000_000L, 10_000_000L)
+        joiner.onCaptureCompleted(1L, "m0")
+        joiner.onEncodedOutput(10_000L, "e0")
+        assertEquals(listOf(0L), joiner.drain(fallbackFactory).map { it.frameIndex })
+
+        // RGB frame 1 starts at t=43.3ms (in flight)
+        joiner.onCaptureStarted(2L, 43_333_333L, 43_333_333L)
+
+        // Delayed ToF DEPTH16 from t=11ms arrives after frame 0 drained -> must resolve to 0, not 1
+        assertEquals(0L, joiner.nearestRgbFrameIndex(11_000_000L))
+        // ToF from t=42ms resolves to in-flight frame 1
+        assertEquals(1L, joiner.nearestRgbFrameIndex(42_000_000L))
+
+        // After reset(), emitted history is cleared and falls back to 0
+        joiner.reset()
+        assertEquals(0L, joiner.nearestRgbFrameIndex(42_000_000L))
+    }
 }

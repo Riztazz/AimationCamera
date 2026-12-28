@@ -104,6 +104,18 @@ object LensCatalog {
         return (focalLengthMm * FULL_FRAME_DIAGONAL_MM / diag).roundToInt()
     }
 
+    /** Normalizes [deg] to {0, 90, 180, 270}, falling back to 270 (front) or 90 (back). */
+    fun canonicalOrientation(deg: Int, position: String): Int {
+        val norm = ((deg % 360) + 360) % 360
+        return if (norm == 0 || norm == 90 || norm == 180 || norm == 270) {
+            norm
+        } else if (position == "front") {
+            270
+        } else {
+            90
+        }
+    }
+
     /** Enforces the protocol 4K@30 and 1080p@60 frame-rate ceiling. */
     fun withinCeiling(width: Int, height: Int, fps: Int): Boolean {
         if (fps <= 0) return false
@@ -208,7 +220,7 @@ object LensCatalog {
         return ResolvedLens(
             id = id, label = label, position = position,
             cameraId = d.cameraId, physicalId = d.physicalId,
-            sensorOrientationDeg = d.sensorOrientationDeg, focal35Mm = focal35,
+            sensorOrientationDeg = canonicalOrientation(d.sensorOrientationDeg, position), focal35Mm = focal35,
             modes = cand.modes, shutterRangeNs = d.shutterRangeNs, isoRange = d.isoRange,
             focus = d.focus, whiteBalance = d.whiteBalance,
             stabilizationOff = d.stabilizationOff, intrinsics = d.intrinsics,

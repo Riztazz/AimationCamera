@@ -133,4 +133,23 @@ class LensCatalogTest {
         )
         assertTrue(empty.isEmpty())
     }
+
+    @Test
+    fun canonicalizesNonStandardSensorOrientationDegrees() {
+        assertEquals(0, LensCatalog.canonicalOrientation(360, "back"))
+        assertEquals(270, LensCatalog.canonicalOrientation(-90, "back"))
+        assertEquals(90, LensCatalog.canonicalOrientation(-270, "front"))
+        assertEquals(180, LensCatalog.canonicalOrientation(180, "back"))
+        assertEquals(90, LensCatalog.canonicalOrientation(45, "back"))
+        assertEquals(270, LensCatalog.canonicalOrientation(45, "front"))
+
+        val resolved = LensCatalog.resolve(
+            listOf(
+                descriptor("100", facing = LensFacing.EXTERNAL, focalMm = 6.0).copy(sensorOrientationDeg = 360),
+                descriptor("1", facing = LensFacing.FRONT, focalMm = 5.3).copy(sensorOrientationDeg = 45),
+            ),
+        )
+        assertEquals(0, resolved[0].sensorOrientationDeg)
+        assertEquals(270, resolved[1].sensorOrientationDeg)
+    }
 }
