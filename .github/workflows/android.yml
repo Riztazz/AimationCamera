@@ -1,0 +1,90 @@
+name: Android Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: 'stable'
+
+      - name: Get dependencies
+        run: |
+          flutter pub get
+          if [ -d packages/phone_link ]; then
+            (cd packages/phone_link && dart pub get)
+          fi
+
+      - name: Read app version
+        id: version
+        run: |
+          RAW=$(sed -nE 's/^version:[[:space:]]*([^[:space:]#]+).*/\1/p' pubspec.yaml | head -n 1)
+          VERSION="${RAW%%+*}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::pubspec.yaml version '$RAW' is not valid semver (expected X.Y.Z or X.Y.Z+N)."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Flutter tests
+        run: flutter test
+
+      - name: Phone link tests
+        run: |
+          cd packages/phone_link
+          dart test
+
+      - name: Android unit tests
+        run: |
+          flutter build apk --config-only
+          chmod +x android/gradlew
+          cd android
+          ./gradlew testDebugUnitTest
+
+      - name: Build debug APK
+        run: |
+          SHARED_PIN=$(git -C shared rev-parse --short=7 HEAD)
+          VERSION="${{ steps.version.outputs.version }}"
+          flutter build apk --debug \
+            --dart-define=SHARED_PIN="$SHARED_PIN" \
+            --dart-define=APP_VERSION="$VERSION"
+
+      - name: Build release APK
+        run: |
+          SHARED_PIN=$(git -C shared rev-parse --short=7 HEAD)
+          VERSION="${{ steps.version.outputs.version }}"
+          flutter build apk --release \
+            --build-name="$VERSION" \
+            --build-number="$GITHUB_RUN_NUMBER" \
+            --dart-define=SHARED_PIN="$SHARED_PIN" \
+            --dart-define=APP_VERSION="$VERSION"
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AimationCamera-debug.apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AimationCamera-release.apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
