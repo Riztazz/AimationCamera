@@ -1,5 +1,89 @@
 package games.reika.aimation.aimation_camera
 
+import android.os.Build
+import android.view.WindowManager
+import games.reika.aimation.aimation_camera.camera.AimTexture
+import games.reika.aimation.aimation_camera.camera.CameraApiImpl
+import games.reika.aimation.aimation_camera.camera.CameraPermissionGate
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import java.io.File
 
-class MainActivity : FlutterActivity()
+/**
+ * Flutter host activity registering the Android Camera2 Pigeon backend,
+ * SurfaceProducer aim texture, runtime permission gate, and Dart entrypoint args.
+ */
+class MainActivity : FlutterActivity() {
+    private var permissionGate: CameraPermissionGate? = null
+    private var aimTexture: AimTexture? = null
+    private var cameraApi: CameraApiImpl? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val gate = CameraPermissionGate(this)
+        val texture = AimTexture().apply { register(flutterEngine.renderer) }
+        val api = CameraApiImpl(
+            context = applicationContext,
+            permissionGate = gate,
+            aimTexture = texture,
+            setKeepScreenOn = ::updateKeepScreenOn,
+        )
+        permissionGate = gate
+        aimTexture = texture
+        cameraApi = api
+        CameraApi.setUp(flutterEngine.dartExecutor.binaryMessenger, api)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        CameraApi.setUp(flutterEngine.dartExecutor.binaryMessenger, null)
+        disposeCamera()
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onDestroy() {
+        disposeCamera()
+        super.onDestroy()
+    }
+
+    override fun getDartEntrypointArgs(): List<String> {
+        val args = ArrayList<String>(2)
+        args.add("--takes-dir=${File(noBackupFilesDir, "takes").absolutePath}")
+        val handlesRotation = aimTexture?.handlesCropAndRotation
+            ?: (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)
+        if (handlesRotation) {
+            args.add("--aim-handles-rotation")
+        }
+        return args
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (permissionGate?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    private fun updateKeepScreenOn(keepOn: Boolean) {
+        runOnUiThread {
+            if (keepOn) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    private fun disposeCamera() {
+        cameraApi?.dispose()
+        cameraApi = null
+        permissionGate?.cancelPending()
+        permissionGate = null
+        aimTexture?.release()
+        aimTexture = null
+    }
+}
