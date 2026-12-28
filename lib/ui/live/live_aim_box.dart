@@ -21,10 +21,17 @@ int aimPreviewQuarterTurns({
 /// Direction A cinema viewfinder with upright camera texture and HUD pills.
 final class LiveAimBox extends StatelessWidget {
   /// Creates the aim viewfinder for [state].
-  const LiveAimBox({super.key, required this.state});
+  const LiveAimBox({
+    super.key,
+    required this.state,
+    this.handlesCropAndRotation = false,
+  });
 
   /// Current Live screen state.
   final LiveState state;
+
+  /// Whether the native aim surface already rotates and mirrors the texture.
+  final bool handlesCropAndRotation;
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +94,9 @@ final class LiveAimBox extends StatelessWidget {
             ? Center(
                 child: AspectRatio(
                   aspectRatio: displayAspect,
-                  child: _buildRotatedTexture(quarterTurns),
+                  child: handlesCropAndRotation
+                      ? Texture(textureId: state.aimTextureId!)
+                      : _buildRotatedTexture(quarterTurns),
                 ),
               )
             : Center(

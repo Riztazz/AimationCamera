@@ -8,22 +8,30 @@ import 'camera_backend.dart';
 /// Resolves the persistent root directory for [pl.TakeStore] without external plugins.
 ///
 /// On iOS, uses `$HOME/Library/Application Support/takes` inside the app sandbox.
-/// On non-iOS platforms, uses [override] when provided, else `$LOCALAPPDATA/AimationCamera/takes`,
+/// On Android, uses `<appDataDir>/no_backup/takes` derived from [Directory.systemTemp.parent]
+/// rather than the evictable cache directory.
+/// On desktop platforms, uses [override] when provided, else `$LOCALAPPDATA/AimationCamera/takes`,
 /// falling back to a subfolder under [Directory.systemTemp].
 Directory resolveTakesDirectory({
   Directory? override,
   bool? isIosOverride,
+  bool? isAndroidOverride,
   Map<String, String>? envOverride,
 }) {
   if (override != null) return override;
   final env = envOverride ?? Platform.environment;
   final isIos = isIosOverride ?? Platform.isIOS;
+  final isAndroid = isAndroidOverride ?? Platform.isAndroid;
   final sep = Platform.pathSeparator;
   if (isIos) {
     final home = env['HOME'];
     if (home != null && home.isNotEmpty) {
       return Directory('$home/Library/Application Support/takes');
     }
+  } else if (isAndroid) {
+    return Directory(
+      '${Directory.systemTemp.parent.path}${sep}no_backup${sep}takes',
+    );
   } else {
     final localAppData = env['LOCALAPPDATA'];
     if (localAppData != null && localAppData.isNotEmpty) {

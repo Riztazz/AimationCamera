@@ -20,6 +20,7 @@ final class LiveView extends StatelessWidget {
     required this.onOpenSettings,
     required this.onDisconnected,
     this.onOpenTakes,
+    this.aimHandlesRotation = false,
   });
 
   /// ViewModel holding live telemetry and commands.
@@ -33,6 +34,9 @@ final class LiveView extends StatelessWidget {
 
   /// Optional callback to open Saved Takes from Live.
   final VoidCallback? onOpenTakes;
+
+  /// Whether the native aim surface already applies rotation and mirror.
+  final bool aimHandlesRotation;
 
   @override
   Widget build(BuildContext context) {
@@ -89,7 +93,13 @@ final class LiveView extends StatelessWidget {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Expanded(flex: 6, child: LiveAimBox(state: state)),
+              Expanded(
+                flex: 6,
+                child: LiveAimBox(
+                  state: state,
+                  handlesCropAndRotation: aimHandlesRotation,
+                ),
+              ),
               const SizedBox(width: 10),
               Expanded(
                 flex: 5,
@@ -115,7 +125,10 @@ final class LiveView extends StatelessWidget {
                 ...banners,
                 SizedBox(
                   height: isOffline ? 220 : 260,
-                  child: LiveAimBox(state: state),
+                  child: LiveAimBox(
+                    state: state,
+                    handlesCropAndRotation: aimHandlesRotation,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 panel,
@@ -128,7 +141,12 @@ final class LiveView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             ...banners,
-            Expanded(child: LiveAimBox(state: state)),
+            Expanded(
+              child: LiveAimBox(
+                state: state,
+                handlesCropAndRotation: aimHandlesRotation,
+              ),
+            ),
             const SizedBox(height: 10),
             panel,
           ],

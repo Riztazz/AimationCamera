@@ -285,11 +285,43 @@ extension LiveOfflineSession on LiveViewModel {
     _setState(_state.copyWith(selectedShutterIndex: index));
     await _capture.enqueue(() async {
       if (!_isLive(session)) return;
-      await _capture.setControls(
+      final res = await _capture.setControls(
         preset.capS == null
             ? CameraControls(shutterMode: 'auto')
             : CameraControls(shutterMode: 'cap', shutterCapS: preset.capS),
       );
+      if (!_isLive(session)) return;
+      switch (res) {
+        case Ok(:final value):
+          final refusedShutter = value.refused
+              .where((r) => r.field == 'shutter')
+              .firstOrNull;
+          if (refusedShutter != null) {
+            _setState(
+              _state.copyWith(
+                selectedShutterIndex: 0,
+                cameraError: (
+                  title: 'Shutter cap unavailable',
+                  message: refusedShutter.reason,
+                  fix: 'Using Auto shutter.',
+                ),
+              ),
+            );
+          } else if (_state.cameraError?.title == 'Shutter cap unavailable') {
+            _setState(_state.copyWith(clearCameraError: true));
+          }
+        case Err(:final message, :final fix):
+          _setState(
+            _state.copyWith(
+              selectedShutterIndex: 0,
+              cameraError: (
+                title: 'Shutter cap unavailable',
+                message: message,
+                fix: fix,
+              ),
+            ),
+          );
+      }
     });
   }
 

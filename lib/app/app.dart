@@ -36,6 +36,7 @@ final class AimationCameraApp extends StatefulWidget {
     this.probeGateway,
     this.takesDir,
     this.takeStore,
+    this.aimHandlesRotation = false,
     this.useQrScanner,
     this.scannerController,
   });
@@ -61,6 +62,9 @@ final class AimationCameraApp extends StatefulWidget {
 
   /// Optional pre-opened [TakeStoreRepository] override (owned by the caller).
   final TakeStoreRepository? takeStore;
+
+  /// Whether the native aim preview surface already applies rotation and mirror.
+  final bool aimHandlesRotation;
 
   /// Optional override forwarded to [PairView.useQrScanner] for widget tests.
   @visibleForTesting
@@ -129,9 +133,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
     _store = widget.pairingStore ?? SharedPrefsPairingStore();
     final probeGateway =
         widget.probeGateway ??
-        (defaultTargetPlatform == TargetPlatform.iOS
-            ? PigeonProbeGateway()
-            : FakeProbeGateway());
+        (isMobile ? PigeonProbeGateway() : FakeProbeGateway());
 
     _pairVm = PairViewModel(
       camera: _camera,
@@ -225,6 +227,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
         MaterialPageRoute<void>(
           builder: (_) => LiveView(
             viewModel: _liveVm,
+            aimHandlesRotation: widget.aimHandlesRotation,
             onOpenSettings: _openSettings,
             onOpenTakes: _openTakes,
             onDisconnected: () {
@@ -244,6 +247,7 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
         MaterialPageRoute<void>(
           builder: (_) => LiveView(
             viewModel: _liveVm,
+            aimHandlesRotation: widget.aimHandlesRotation,
             onOpenSettings: _openSettings,
             onOpenTakes: _openTakes,
             onDisconnected: () {

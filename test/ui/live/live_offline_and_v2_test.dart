@@ -111,6 +111,53 @@ void main() {
         reason: 'offline take ends cleanly with endOfTake marker',
       );
     });
+
+    test('selectOfflineShutter reverts to Auto and surfaces refusal reason when shutter cap is refused', () async {
+      final dir = Directory.systemTemp.createTempSync(
+        'aimcam_offline_shutter_',
+      );
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final takeStore = TakeStoreRepository.open(takesDir: dir);
+      addTearDown(takeStore.close);
+      final camera = _ShutterRefusingCamera(
+        reason: 'Android Camera2 AE does not support shutter cap.',
+      );
+      addTearDown(camera.dispose);
+      final link = FakeLinkClient();
+      addTearDown(link.dispose);
+      final vm = LiveViewModel(
+        camera: camera,
+        link: link,
+        store: MemoryPairingStore(),
+        takeStore: takeStore,
+      );
+      addTearDown(vm.dispose);
+
+      await vm.startOffline();
+      expect(vm.state.selectedShutterIndex, 0);
+
+      await vm.selectOfflineShutter(1);
+      expect(
+        vm.state.selectedShutterIndex,
+        0,
+        reason: 'refused shutter cap reverts selectedShutterIndex to Auto (0)',
+      );
+      expect(vm.state.cameraError?.title, 'Shutter cap unavailable');
+      expect(
+        vm.state.cameraError?.message,
+        'Android Camera2 AE does not support shutter cap.',
+      );
+
+      await vm.selectOfflineShutter(0);
+      expect(vm.state.selectedShutterIndex, 0);
+      expect(
+        vm.state.cameraError,
+        isNull,
+        reason: 'selecting Auto clears the shutter refusal banner',
+      );
+    });
   });
 
   group('4 Hz telemetry coalescing', () {
@@ -751,6 +798,67 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'LiveAimBox(handlesCropAndRotation: true) keeps upright portrait aspect while skipping RotatedBox and Transform',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        for (final (facing, sensorDeg) in const <(String, int)>[
+          ('back', 90),
+          ('front', 270),
+        ]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: LiveAimBox(
+                  handlesCropAndRotation: true,
+                  state: LiveState(
+                    aimTextureId: 7,
+                    lensFacing: facing,
+                    sensorOrientationDeg: sensorDeg,
+                    width: 1920,
+                    height: 1080,
+                  ),
+                ),
+              ),
+            ),
+          );
+          final aspect = tester.widget<AspectRatio>(find.byType(AspectRatio));
+          expect(
+            aspect.aspectRatio,
+            closeTo(1080 / 1920, 1e-6),
+            reason: '$facing keeps upright 9:16 portrait displayAspect',
+          );
+          expect(
+            find.descendant(
+              of: find.byType(LiveAimBox),
+              matching: find.byType(RotatedBox),
+            ),
+            findsNothing,
+            reason: '$facing skips RotatedBox when native handles rotation',
+          );
+          expect(
+            find.descendant(
+              of: find.byType(LiveAimBox),
+              matching: find.byType(Transform),
+            ),
+            findsNothing,
+            reason: '$facing skips Transform.flip when native handles mirror',
+          );
+          expect(
+            find.descendant(
+              of: find.byType(LiveAimBox),
+              matching: find.byType(Texture),
+            ),
+            findsOneWidget,
+          );
+        }
+      },
+    );
   });
 }
 
@@ -830,6 +938,109 @@ final class _BurstFrameCamera implements CameraBackend {
     await _frames.close();
     await _inner.dispose();
   }
+}
+
+final class _ShutterRefusingCamera implements CameraBackend {
+  _ShutterRefusingCamera({required this.reason});
+
+  final String reason;
+  final FakeCameraBackend _inner = FakeCameraBackend(
+    frameInterval: const Duration(hours: 1),
+  );
+
+  @override
+  Future<pl.Result<pl.SettingsMessage>> set(CameraControls controls) async {
+    final res = await _inner.set(controls);
+    if (controls.shutterMode != 'cap') return res;
+    return switch (res) {
+      pl.Ok(:final value) => pl.Ok<pl.SettingsMessage>(
+        pl.SettingsMessage(
+          replyTo: value.replyTo,
+          lens: value.lens,
+          widthPx: value.widthPx,
+          heightPx: value.heightPx,
+          fps: value.fps,
+          mbps: value.mbps,
+          keyIntervalS: value.keyIntervalS,
+          zoom: value.zoom,
+          focus: value.focus,
+          shutter: value.shutter,
+          iso: value.iso,
+          whiteBalance: value.whiteBalance,
+          stabilization: value.stabilization,
+          torch: value.torch,
+          depth: value.depth,
+          depthFps: value.depthFps,
+          refused: <pl.RefusedSetting>[
+            ...value.refused,
+            pl.RefusedSetting(field: 'shutter', asked: 'cap', reason: reason),
+          ],
+        ),
+      ),
+      pl.Err() => res,
+    };
+  }
+
+  @override
+  Stream<pl.Result<EncodedFrame>> get frames => _inner.frames;
+
+  @override
+  Future<pl.Result<CapabilityReport>> scan() => _inner.scan();
+
+  @override
+  Future<pl.Result<List<LensInfo>>> listLenses() => _inner.listLenses();
+
+  @override
+  Future<pl.Result<pl.SettingsMessage>> configure(CameraConfig config) =>
+      _inner.configure(config);
+
+  @override
+  Future<pl.Result<void>> start() => _inner.start();
+
+  @override
+  Future<pl.Result<void>> stop() => _inner.stop();
+
+  @override
+  Future<pl.Result<void>> startRecording({required bool autoLock}) =>
+      _inner.startRecording(autoLock: autoLock);
+
+  @override
+  Future<pl.Result<void>> stopRecording() => _inner.stopRecording();
+
+  @override
+  Future<pl.Result<void>> setStreamingPaused(bool paused) =>
+      _inner.setStreamingPaused(paused);
+
+  @override
+  Future<pl.Result<void>> setCalibrationGyro(bool enabled) =>
+      _inner.setCalibrationGyro(enabled);
+
+  @override
+  Future<pl.Result<void>> excludeFromBackup(String path) =>
+      _inner.excludeFromBackup(path);
+
+  @override
+  Stream<CalibrationGyroBatch> get calibrationGyro => _inner.calibrationGyro;
+
+  @override
+  Stream<String> get logs => _inner.logs;
+
+  @override
+  Future<pl.Result<void>> requestKeyFrame() => _inner.requestKeyFrame();
+
+  @override
+  Future<pl.Result<int?>> aimTextureId() => _inner.aimTextureId();
+
+  @override
+  Future<pl.Result<int>> hostTimeNs() => _inner.hostTimeNs();
+
+  @override
+  Future<pl.Result<DeviceStatus>> deviceStatus() => _inner.deviceStatus();
+
+  @override
+  Future<pl.Result<int?>> expiresDays() => _inner.expiresDays();
+
+  Future<void> dispose() => _inner.dispose();
 }
 
 final _pairing = PairingRecord(

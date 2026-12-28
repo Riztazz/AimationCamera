@@ -444,6 +444,41 @@ void main() {
       );
     },
   );
+
+  testWidgets('PairView enables MobileScanner by default on Android', (
+    WidgetTester tester,
+  ) async {
+    final camera = FakeCameraBackend();
+    addTearDown(camera.dispose);
+    final link = FakeLinkClient();
+    addTearDown(link.dispose);
+    final vm = PairViewModel(
+      camera: camera,
+      link: link,
+      store: MemoryPairingStore(),
+    );
+    addTearDown(vm.dispose);
+    final controller = _FakeScannerController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PairView(
+          viewModel: vm,
+          scannerController: controller,
+          onPaired: () {},
+          onOpenSettings: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.byType(MobileScanner),
+      findsOneWidget,
+      reason: 'Android enables the QR scanner by default without override',
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }
 
 final class _FakeScannerController extends MobileScannerController {

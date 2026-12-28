@@ -9,8 +9,8 @@ import 'pair_scanner_lifecycle.dart';
 import 'pair_sections.dart';
 import 'pair_view_model.dart';
 
-/// Pair screen: QR scanner on iOS, URL paste field on Windows, Reconnect,
-/// standalone offline recording entry, and Saved Takes library button.
+/// Pair screen: QR scanner on iOS and Android, URL paste field on Windows,
+/// Reconnect, standalone offline recording entry, and Saved Takes library button.
 final class PairView extends StatefulWidget {
   /// Creates the pair screen.
   const PairView({
@@ -40,7 +40,7 @@ final class PairView extends StatefulWidget {
   /// Opens the Saved Takes library screen.
   final VoidCallback? onOpenTakes;
 
-  /// Optional override for tests; defaults to true on iOS only.
+  /// Optional override for tests; defaults to true on iOS and Android.
   final bool? useQrScanner;
 
   /// Optional route observer that unmounts the QR camera while another route covers Pair.
@@ -62,7 +62,9 @@ final class _PairViewState extends State<PairView>
   @override
   bool get showScanner =>
       widget.useQrScanner ??
-      (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
+      (!kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.iOS ||
+              defaultTargetPlatform == TargetPlatform.android));
 
   @override
   RouteObserver<ModalRoute<void>>? get scannerRouteObserver =>
