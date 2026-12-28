@@ -224,7 +224,7 @@ class MotionSensors(private val sensorManager: SensorManager? = null) {
     companion object {
         const val SAMPLING_PERIOD_US = 10_000
         const val IMU_THREAD_NAME = "aimation-imu"
-        const val RING_CAPACITY = 64
+        const val RING_CAPACITY = 256
         const val CALIBRATION_BATCH_SIZE = 8
         const val CALIBRATION_CHANNEL_CAPACITY = 64
         const val MAX_NEAREST_DIFF_NS = 50_000_000L

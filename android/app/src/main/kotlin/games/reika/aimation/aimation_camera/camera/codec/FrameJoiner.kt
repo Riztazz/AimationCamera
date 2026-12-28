@@ -210,7 +210,7 @@ class FrameJoiner<M, E>(
     }
 
     companion object {
-        const val DEFAULT_CAPACITY: Int = 16
+        const val DEFAULT_CAPACITY: Int = 64
         const val DEFAULT_MAX_LAG_FRAMES: Int = 6
         const val DEFAULT_MATCH_TOLERANCE_NS: Long = 2_500L
         const val DEFAULT_SHIFTED_MATCH_TOLERANCE_NS: Long = 250_000L

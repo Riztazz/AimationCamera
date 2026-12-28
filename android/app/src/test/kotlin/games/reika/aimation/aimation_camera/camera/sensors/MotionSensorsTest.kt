@@ -104,15 +104,15 @@ class MotionSensorsTest {
         assertNotNull(sensors.nearest(base + 60_000_000L))
         assertNull(sensors.nearest(base + 60_000_001L))
 
-        // Feed 80 samples spaced 10 ms apart; ring capacity is 64 so earliest 16 are evicted.
-        for (i in 1..80) {
+        // Feed RING_CAPACITY + 16 samples spaced 10 ms apart; earliest 16 are evicted.
+        for (i in 1..(MotionSensors.RING_CAPACITY + 16)) {
             val t = base + i * 10_000_000L
             sensors.onGyroscopeSample(t, i.toDouble(), 0.0, 0.0, t, t)
         }
         assertNull(sensors.nearest(base + 10_000_000L))
-        val newest = sensors.nearest(base + 80 * 10_000_000L)
+        val newest = sensors.nearest(base + (MotionSensors.RING_CAPACITY + 16) * 10_000_000L)
         assertNotNull(newest)
-        assertEquals(80.0, newest!!.rx, 1e-9)
+        assertEquals((MotionSensors.RING_CAPACITY + 16).toDouble(), newest!!.rx, 1e-9)
     }
 
     @Test

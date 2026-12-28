@@ -184,4 +184,24 @@ class FrameJoinerTest {
         val tooFarPtsUs = (bootSensorNs + 33_333_333L - bootToMonoNs + 300_000L) / 1_000L
         assertFalse(joiner.onEncodedOutput(tooFarPtsUs, "enc-too-far", bootToMonoNs = bootToMonoNs))
     }
+
+    @Test
+    fun defaultCapacityAbsorbsDeepEncoderQueueWithoutEvictingKeyframes() {
+        val joiner = FrameJoiner<String, String>()
+        // Simulate 24 Camera2 frames queued ahead of a slow MediaCodec encoder.
+        for (i in 0 until 24) {
+            val t = (i + 1) * 33_333_000L
+            joiner.onCaptureStarted(i.toLong(), t, t)
+            joiner.onCaptureCompleted(i.toLong(), "m$i")
+        }
+        assertEquals(0L, joiner.droppedCount)
+        assertEquals(24, joiner.size)
+        for (i in 0 until 24) {
+            val ptsUs = (i + 1) * 33_333L
+            assertTrue("Frame $i should still match in ring", joiner.onEncodedOutput(ptsUs, "e$i"))
+        }
+        val drained = joiner.drain(fallbackFactory)
+        assertEquals(24, drained.size)
+        assertEquals(0L, joiner.droppedCount)
+    }
 }

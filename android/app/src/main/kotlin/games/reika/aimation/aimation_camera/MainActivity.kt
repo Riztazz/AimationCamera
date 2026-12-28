@@ -5,6 +5,7 @@ import android.view.WindowManager
 import games.reika.aimation.aimation_camera.camera.AimTexture
 import games.reika.aimation.aimation_camera.camera.CameraApiImpl
 import games.reika.aimation.aimation_camera.camera.CameraPermissionGate
+import games.reika.aimation.aimation_camera.probe.ProbeApiHandler
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import java.io.File
@@ -17,6 +18,7 @@ class MainActivity : FlutterActivity() {
     private var permissionGate: CameraPermissionGate? = null
     private var aimTexture: AimTexture? = null
     private var cameraApi: CameraApiImpl? = null
+    private var probeApi: ProbeApiHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -28,14 +30,23 @@ class MainActivity : FlutterActivity() {
             aimTexture = texture,
             setKeepScreenOn = ::updateKeepScreenOn,
         )
+        val probe = ProbeApiHandler(
+            context = this,
+            permissionGate = gate,
+            runOnUiThread = ::runOnUiThread,
+        )
         permissionGate = gate
         aimTexture = texture
         cameraApi = api
+        probeApi = probe
         CameraApi.setUp(flutterEngine.dartExecutor.binaryMessenger, api)
+        ProbeHostApi.setUp(flutterEngine.dartExecutor.binaryMessenger, probe)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        ProbeHostApi.setUp(flutterEngine.dartExecutor.binaryMessenger, null)
         CameraApi.setUp(flutterEngine.dartExecutor.binaryMessenger, null)
+        probeApi = null
         disposeCamera()
         super.cleanUpFlutterEngine(flutterEngine)
     }
