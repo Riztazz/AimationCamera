@@ -99,6 +99,8 @@ object SessionRequests {
         val afModes = sensorChars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)
         val minFocus = sensorChars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
         val active = sensorChars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        val reqActive = (if (isSubPhysical) logicalChars else sensorChars)
+            .get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: active
         val vStab = sensorChars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: IntArray(0)
         val ois = sensorChars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: IntArray(0)
 
@@ -143,6 +145,8 @@ object SessionRequests {
             hasVideoStabOff = CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF in vStab,
             activeArrayWidth = active?.width()?.coerceAtLeast(1) ?: 1920,
             activeArrayHeight = active?.height()?.coerceAtLeast(1) ?: 1080,
+            requestActiveArrayWidth = reqActive?.width()?.coerceAtLeast(1) ?: 1920,
+            requestActiveArrayHeight = reqActive?.height()?.coerceAtLeast(1) ?: 1080,
             baseSubPhysicalZoom = baseZoom,
         )
     }
@@ -169,9 +173,12 @@ object SessionRequests {
                 .coerceIn(caps.minZoomRatio, caps.maxZoomRatio * caps.baseSubPhysicalZoom)
                 .toFloat()
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, hwZoom)
-            builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(0, 0, caps.activeArrayWidth, caps.activeArrayHeight))
+            builder.set(
+                CaptureRequest.SCALER_CROP_REGION,
+                Rect(0, 0, caps.requestActiveArrayWidth, caps.requestActiveArrayHeight),
+            )
         } else {
-            val r = ControlApply.computeCropRegion(caps.activeArrayWidth, caps.activeArrayHeight, state.zoom)
+            val r = ControlApply.computeCropRegion(caps.requestActiveArrayWidth, caps.requestActiveArrayHeight, state.zoom)
             builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(r[0], r[1], r[2], r[3]))
         }
 

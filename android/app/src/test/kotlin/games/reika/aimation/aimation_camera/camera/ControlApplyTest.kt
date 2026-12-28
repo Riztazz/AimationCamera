@@ -2,6 +2,7 @@ package games.reika.aimation.aimation_camera.camera
 
 import games.reika.aimation.aimation_camera.CameraControls
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -127,5 +128,84 @@ class ControlApplyTest {
 
         val zoomed = ControlApply.computeCropRegion(4000, 3000, 2.0)
         assertEquals(listOf(1000, 750, 3000, 2250), zoomed.toList())
+    }
+
+    @Test
+    fun syncOnRefusalResetsUnsupportedControlsAcrossLensSwitch() {
+        val frontCaps = CameraControlCaps(
+            minZoomRatio = 1.0,
+            maxZoomRatio = 1.5,
+            hasAfContinuousVideo = false,
+            hasAfAuto = false,
+            hasManualFocus = false,
+            hasManualExposure = false,
+            hasAwbLock = false,
+            hasFlash = false,
+        )
+        val state = ControlState(
+            zoom = 3.0,
+            focusMode = "position",
+            focusPosition = 0.4,
+            shutterMode = "fixed",
+            fixedS = 0.008,
+            isoMode = "fixed",
+            isoValue = 400L,
+            whiteBalanceMode = "locked",
+            torch = true,
+        )
+        val res = ControlApply.apply(state.asControls(), frontCaps, state, syncOnRefusal = true)
+        assertEquals(5, res.refused.size)
+        assertEquals(1.0, state.zoom, 1e-9)
+        assertEquals("auto", state.focusMode)
+        assertNull(state.focusPosition)
+        assertEquals("auto", state.shutterMode)
+        assertNull(state.fixedS)
+        assertEquals("auto", state.isoMode)
+        assertNull(state.isoValue)
+        assertEquals("auto", state.whiteBalanceMode)
+        assertFalse(state.torch)
+    }
+
+    @Test
+    fun physicalCameraZoomReadbackCombinesCropAndZoomRatioWithoutDoubleCountingK() {
+        // Hidden subPhysicalId on API 30+: CONTROL_ZOOM_RATIO == 1.0, 2x zoom encoded in physical crop
+        val (subZoom, subZoomForK) = FrameMetaExtractor.resolveZoomAndIntrinsicsRatio(
+            physZoomRatio = 1.0,
+            physActiveW = 4000,
+            physCropW = 2000,
+            isSubPhysical = true,
+            apiLevel = 33,
+            fallback = 1.0,
+        )
+        assertEquals(2.0, subZoom, 1e-9)
+        assertEquals(1.0, subZoomForK, 1e-9)
+
+        // Standalone API 33: 2.5x zoom in CONTROL_ZOOM_RATIO with full active array crop
+        val (stdZoom, stdZoomForK) = FrameMetaExtractor.resolveZoomAndIntrinsicsRatio(
+            physZoomRatio = 2.5,
+            physActiveW = 4000,
+            physCropW = 4000,
+            isSubPhysical = false,
+            apiLevel = 33,
+            fallback = 1.0,
+        )
+        assertEquals(2.5, stdZoom, 1e-9)
+        assertEquals(2.5, stdZoomForK, 1e-9)
+    }
+
+    @Test
+    fun depthBurstStridePrevents15HzTofFromThrottling30FpsRgb() {
+        assertEquals(2, SessionPipeline.depthBurstStride(rgbFps = 30, depthFps = 15, isRecording = true))
+        assertEquals(1, SessionPipeline.depthBurstStride(rgbFps = 30, depthFps = 30, isRecording = true))
+        assertEquals(2, SessionPipeline.depthBurstStride(rgbFps = 30, depthFps = 30, isRecording = false))
+    }
+
+    @Test
+    fun handlesCropAndRotationFallbackMatchesApi28AndHuaweiApi29() {
+        assertTrue(AimTexture.shouldAssumeHandlesCropAndRotation(28, "Google"))
+        assertTrue(AimTexture.shouldAssumeHandlesCropAndRotation(29, "HUAWEI"))
+        assertTrue(AimTexture.shouldAssumeHandlesCropAndRotation(29, "huawei"))
+        assertFalse(AimTexture.shouldAssumeHandlesCropAndRotation(29, "Google"))
+        assertFalse(AimTexture.shouldAssumeHandlesCropAndRotation(34, "HUAWEI"))
     }
 }

@@ -60,12 +60,21 @@ object FrameMetaExtractor {
         val lensPos = diopters?.let { FocusMath.dioptersToPosition(it, caps.minFocusDistance) }
             ?: state.focusPosition
             ?: 1.0
-        val zoom = readZoom(meta, geometry, caps, state.zoom)
+        val crop = meta.get(CaptureResult.SCALER_CROP_REGION) ?: geometry.activeArray
+        val rawZoomRatio = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            meta.get(CaptureResult.CONTROL_ZOOM_RATIO)?.toDouble()
+        } else null
+        val (zoom, zoomForK) = resolveZoomAndIntrinsicsRatio(
+            physZoomRatio = rawZoomRatio,
+            physActiveW = geometry.activeArray.width(),
+            physCropW = crop.width(),
+            isSubPhysical = subPhysicalId != null,
+            apiLevel = Build.VERSION.SDK_INT,
+            fallback = state.zoom,
+        )
 
         val rawK = meta.get(CaptureResult.LENS_INTRINSIC_CALIBRATION)?.let(::toRawIntrinsics)
             ?: geometry.staticIntrinsics
-        val crop = meta.get(CaptureResult.SCALER_CROP_REGION) ?: geometry.activeArray
-        val zoomForK = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) zoom else 1.0
         val scaledK = rawK?.let {
             IntrinsicsMath.compute(
                 raw = it,
@@ -85,25 +94,13 @@ object FrameMetaExtractor {
         if (imu != null) flags = flags or 0x20L
 
         val frameMeta = FrameMetaData(
-            frameIndex = 0L,
-            captureTimeNs = alignedCaptureNs,
-            exposureNs = exposureNs.coerceAtLeast(0L),
-            iso = (isoInt ?: 0).toDouble(),
+            frameIndex = 0L, captureTimeNs = alignedCaptureNs,
+            exposureNs = exposureNs.coerceAtLeast(0L), iso = (isoInt ?: 0).toDouble(),
             lensPosition = lensPos,
-            fx = scaledK?.fx ?: 0.0,
-            fy = scaledK?.fy ?: 0.0,
-            cx = scaledK?.cx ?: 0.0,
-            cy = scaledK?.cy ?: 0.0,
-            zoom = zoom,
-            width = outW.toLong(),
-            height = outH.toLong(),
-            flags = flags,
-            gravityX = imu?.gx ?: 0.0,
-            gravityY = imu?.gy ?: 0.0,
-            gravityZ = imu?.gz ?: 0.0,
-            rotationRateX = imu?.rx ?: 0.0,
-            rotationRateY = imu?.ry ?: 0.0,
-            rotationRateZ = imu?.rz ?: 0.0,
+            fx = scaledK?.fx ?: 0.0, fy = scaledK?.fy ?: 0.0, cx = scaledK?.cx ?: 0.0, cy = scaledK?.cy ?: 0.0,
+            zoom = zoom, width = outW.toLong(), height = outH.toLong(), flags = flags,
+            gravityX = imu?.gx ?: 0.0, gravityY = imu?.gy ?: 0.0, gravityZ = imu?.gz ?: 0.0,
+            rotationRateX = imu?.rx ?: 0.0, rotationRateY = imu?.ry ?: 0.0, rotationRateZ = imu?.rz ?: 0.0,
         )
 
         val aeState = meta.get(CaptureResult.CONTROL_AE_STATE)
@@ -180,18 +177,38 @@ object FrameMetaExtractor {
         }
     }
 
-    private fun readZoom(meta: CaptureResult, geom: SensorGeometry, caps: CameraControlCaps, fallback: Double): Double {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val z = meta.get(CaptureResult.CONTROL_ZOOM_RATIO)?.toDouble()
-            if (z != null && z.isFinite() && z > 0.0) {
-                return (z / caps.baseSubPhysicalZoom).coerceAtLeast(1.0)
-            }
+    /**
+     * Resolves `(reportedZoom, zoomRatioForIntrinsics)` from a CaptureResult.
+     * On hidden physical streams (`isSubPhysical`), Camera2 reports physical zoom in
+     * `SCALER_CROP_REGION` (with `CONTROL_ZOOM_RATIO == 1.0`), so reported zoom is
+     * `physZoomRatio * (physActiveW / physCropW)` while `zoomForK` stays `physZoomRatio`
+     * because `cropRect` already accounts for the physical crop.
+     */
+    internal fun resolveZoomAndIntrinsicsRatio(
+        physZoomRatio: Double?,
+        physActiveW: Int,
+        physCropW: Int,
+        isSubPhysical: Boolean,
+        apiLevel: Int,
+        fallback: Double,
+    ): Pair<Double, Double> {
+        val cropZoom = if (physCropW > 0 && physActiveW > 0) {
+            (physActiveW.toDouble() / physCropW.toDouble()).coerceAtLeast(1.0)
+        } else null
+        val validRatio = if (apiLevel >= Build.VERSION_CODES.R && physZoomRatio != null &&
+            physZoomRatio.isFinite() && physZoomRatio > 0.0
+        ) physZoomRatio else null
+
+        if (isSubPhysical) {
+            val zRatio = validRatio ?: 1.0
+            val reported = (zRatio * (cropZoom ?: 1.0)).coerceAtLeast(1.0)
+            return reported to zRatio
         }
-        val crop = meta.get(CaptureResult.SCALER_CROP_REGION)
-        if (crop != null && crop.width() > 0 && geom.activeArray.width() > 0) {
-            return (geom.activeArray.width().toDouble() / crop.width().toDouble()).coerceAtLeast(1.0)
+        if (validRatio != null) {
+            val reported = (validRatio * (cropZoom ?: 1.0)).coerceAtLeast(1.0)
+            return reported to validRatio
         }
-        return fallback
+        return (cropZoom ?: fallback.coerceAtLeast(1.0)) to 1.0
     }
 
     private fun lockFlags(meta: CaptureResult, state: ControlState): Long {

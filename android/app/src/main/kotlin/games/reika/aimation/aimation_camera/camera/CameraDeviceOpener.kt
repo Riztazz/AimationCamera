@@ -7,6 +7,7 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
+import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import android.view.Surface
@@ -16,7 +17,8 @@ import java.util.concurrent.Executor
 /**
  * Opens Camera2 devices with a bounded CameraX-to-Camera2 handoff retry on
  * ERROR_CAMERA_IN_USE (up to 500 ms via AvailabilityCallback) and builds API 28+
- * SessionConfigurations with optional physical camera pinning.
+ * SessionConfigurations with optional physical camera pinning and API 33+ sensor
+ * timestamp base preservation.
  */
 class CameraDeviceOpener(
     private val cameraManager: CameraManager,
@@ -24,17 +26,22 @@ class CameraDeviceOpener(
     private val log: (level: String, message: String) -> Unit,
 ) {
     private val executor = Executor { r -> handler.post(r) }
+    private var openGen: Int = 0
     private var activeAvailability: CameraManager.AvailabilityCallback? = null
     private var activeTimeout: Runnable? = null
+    private var pendingOnError: ((FlutterError) -> Unit)? = null
 
-    /** Cancels any in-flight availability wait for camera handoff. */
-    fun cancelPendingOpen() {
-        activeTimeout?.let { handler.removeCallbacks(it) }
-        activeTimeout = null
-        activeAvailability?.let { cb ->
-            try { cameraManager.unregisterAvailabilityCallback(cb) } catch (_: Exception) {}
-        }
-        activeAvailability = null
+    /** True while an asynchronous openCamera or availability handoff is in flight. */
+    val hasPendingOpen: Boolean
+        get() = pendingOnError != null
+
+    /** Cancels any in-flight camera open or availability wait and fails its waiter. */
+    fun cancelPendingOpen(reason: String = "Camera open cancelled.") {
+        openGen += 1
+        clearRetryHooks()
+        val pending = pendingOnError
+        pendingOnError = null
+        pending?.invoke(cameraError("camera.cancelled", reason))
     }
 
     /**
@@ -48,20 +55,23 @@ class CameraDeviceOpener(
         onError: (FlutterError) -> Unit,
         retryBudgetMs: Long = HANDOFF_RETRY_MS,
     ) {
-        cancelPendingOpen()
+        cancelPendingOpen("Superseded by a newer camera open.")
+        val gen = openGen
+        pendingOnError = onError
         val deadlineMs = SystemClock.elapsedRealtime() + retryBudgetMs
-        attemptOpen(cameraId, deadlineMs, onOpened, onDisconnected, onError)
+        attemptOpen(gen, cameraId, deadlineMs, onOpened, onDisconnected, onError)
     }
 
     /**
      * Creates an API 28+ [CameraCaptureSession] for [surfaces], pinning every
      * [OutputConfiguration] to [subPhysicalId] when opening a hidden physical sensor
-     * behind a logical multi-camera.
+     * and preserving sensor timestamps on API 33+.
      */
     fun createSession(
         device: CameraDevice,
         surfaces: List<Surface>,
         subPhysicalId: String?,
+        isStillValid: () -> Boolean,
         onConfigured: (CameraCaptureSession) -> Unit,
         onFailed: (FlutterError) -> Unit,
     ) {
@@ -74,10 +84,18 @@ class CameraDeviceOpener(
                 if (subPhysicalId != null) {
                     cfg.setPhysicalCameraId(subPhysicalId)
                 }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    cfg.setTimestampBase(OutputConfiguration.TIMESTAMP_BASE_SENSOR)
+                }
             }
         }
         val callback = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(session: CameraCaptureSession) {
+                if (!isStillValid()) {
+                    try { session.close() } catch (_: Exception) {}
+                    onFailed(cameraError("camera.cancelled", "Capture session superseded before ready."))
+                    return
+                }
                 onConfigured(session)
             }
 
@@ -100,26 +118,33 @@ class CameraDeviceOpener(
 
     @SuppressLint("MissingPermission")
     private fun attemptOpen(
+        gen: Int,
         cameraId: String,
         deadlineMs: Long,
         onOpened: (CameraDevice) -> Unit,
         onDisconnected: (CameraDevice) -> Unit,
         onError: (FlutterError) -> Unit,
     ) {
+        if (gen != openGen) return
         var settled = false
         val stateCb = object : CameraDevice.StateCallback() {
             override fun onOpened(camera: CameraDevice) {
+                if (gen != openGen) {
+                    try { camera.close() } catch (_: Exception) {}
+                    return
+                }
                 settled = true
-                cancelPendingOpen()
+                clearRetryHooks()
+                pendingOnError = null
                 onOpened(camera)
             }
 
             override fun onDisconnected(camera: CameraDevice) {
                 try { camera.close() } catch (_: Exception) {}
+                if (gen != openGen) return
                 if (!settled) {
                     settled = true
-                    cancelPendingOpen()
-                    onError(cameraError("camera.start", "Camera $cameraId disconnected during open."))
+                    failPending(gen, cameraError("camera.start", "Camera $cameraId disconnected during open."))
                 } else {
                     onDisconnected(camera)
                 }
@@ -127,13 +152,13 @@ class CameraDeviceOpener(
 
             override fun onError(camera: CameraDevice, error: Int) {
                 try { camera.close() } catch (_: Exception) {}
+                if (gen != openGen) return
                 if (!settled) {
                     settled = true
                     if (error == ERROR_CAMERA_IN_USE && SystemClock.elapsedRealtime() < deadlineMs) {
-                        scheduleRetry(cameraId, deadlineMs, onOpened, onDisconnected, onError)
+                        scheduleRetry(gen, cameraId, deadlineMs, onOpened, onDisconnected, onError)
                     } else {
-                        cancelPendingOpen()
-                        onError(cameraError("camera.start", "Camera $cameraId open failed with error $error."))
+                        failPending(gen, cameraError("camera.start", "Camera $cameraId open failed with error $error."))
                     }
                 } else {
                     log("warn", "camera: device $cameraId runtime error $error")
@@ -145,55 +170,70 @@ class CameraDeviceOpener(
             cameraManager.openCamera(cameraId, stateCb, handler)
         } catch (e: CameraAccessException) {
             if (e.reason == CameraAccessException.CAMERA_IN_USE && SystemClock.elapsedRealtime() < deadlineMs) {
-                scheduleRetry(cameraId, deadlineMs, onOpened, onDisconnected, onError)
+                scheduleRetry(gen, cameraId, deadlineMs, onOpened, onDisconnected, onError)
             } else {
-                cancelPendingOpen()
-                onError(cameraError("camera.start", "Camera $cameraId access error: ${e.message}"))
+                failPending(gen, cameraError("camera.start", "Camera $cameraId access error: ${e.message}"))
             }
         } catch (e: SecurityException) {
-            cancelPendingOpen()
-            onError(FlutterError("camera.permission", "Camera permission denied: ${e.message}", "Grant camera permission and retry."))
+            failPending(gen, FlutterError("camera.permission", "Camera permission denied: ${e.message}", "Grant camera permission and retry."))
         } catch (e: Exception) {
-            cancelPendingOpen()
-            onError(cameraError("camera.start", "Camera $cameraId open failed: ${e.message}"))
+            failPending(gen, cameraError("camera.start", "Camera $cameraId open failed: ${e.message}"))
         }
     }
 
     private fun scheduleRetry(
+        gen: Int,
         cameraId: String,
         deadlineMs: Long,
         onOpened: (CameraDevice) -> Unit,
         onDisconnected: (CameraDevice) -> Unit,
         onError: (FlutterError) -> Unit,
     ) {
-        cancelPendingOpen()
+        if (gen != openGen) return
+        clearRetryHooks()
         log("info", "camera: $cameraId in use (CameraX handoff); waiting for availability")
         var retried = false
         val availCb = object : CameraManager.AvailabilityCallback() {
             override fun onCameraAvailable(id: String) {
-                if (id != cameraId || retried) return
+                if (id != cameraId || retried || gen != openGen) return
                 retried = true
-                cancelPendingOpen()
-                attemptOpen(cameraId, deadlineMs, onOpened, onDisconnected, onError)
+                clearRetryHooks()
+                attemptOpen(gen, cameraId, deadlineMs, onOpened, onDisconnected, onError)
             }
         }
         activeAvailability = availCb
         cameraManager.registerAvailabilityCallback(availCb, handler)
 
         val remainingMs = (deadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
-        val retryDelayMs = minOf(remainingMs, POLL_RETRY_MS)
         val timeout = Runnable {
-            if (retried) return@Runnable
+            if (retried || gen != openGen) return@Runnable
             retried = true
-            cancelPendingOpen()
+            clearRetryHooks()
             if (SystemClock.elapsedRealtime() < deadlineMs) {
-                attemptOpen(cameraId, deadlineMs, onOpened, onDisconnected, onError)
+                attemptOpen(gen, cameraId, deadlineMs, onOpened, onDisconnected, onError)
             } else {
-                onError(cameraError("camera.start", "Camera $cameraId remained in use past ${HANDOFF_RETRY_MS}ms."))
+                failPending(gen, cameraError("camera.start", "Camera $cameraId remained in use past ${HANDOFF_RETRY_MS}ms."))
             }
         }
         activeTimeout = timeout
-        handler.postDelayed(timeout, retryDelayMs)
+        handler.postDelayed(timeout, minOf(remainingMs, POLL_RETRY_MS))
+    }
+
+    private fun failPending(gen: Int, error: FlutterError) {
+        if (gen != openGen) return
+        clearRetryHooks()
+        val cb = pendingOnError
+        pendingOnError = null
+        cb?.invoke(error)
+    }
+
+    private fun clearRetryHooks() {
+        activeTimeout?.let { handler.removeCallbacks(it) }
+        activeTimeout = null
+        activeAvailability?.let { cb ->
+            try { cameraManager.unregisterAvailabilityCallback(cb) } catch (_: Exception) {}
+        }
+        activeAvailability = null
     }
 
     companion object {

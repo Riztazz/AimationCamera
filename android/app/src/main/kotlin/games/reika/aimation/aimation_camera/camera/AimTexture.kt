@@ -64,8 +64,8 @@ class AimTexture {
             surfaceUsable = true
             prev
         }
-        previous?.setCallback(null)
-        previous?.release()
+        try { previous?.setCallback(null) } catch (_: RuntimeException) {}
+        try { previous?.release() } catch (_: RuntimeException) {}
     }
 
     /** Updates the SurfaceProducer buffer size before Camera2 creates a session. */
@@ -83,8 +83,8 @@ class AimTexture {
             surfaceUsable = false
             prev
         }
-        current?.setCallback(null)
-        current?.release()
+        try { current?.setCallback(null) } catch (_: RuntimeException) {}
+        try { current?.release() } catch (_: RuntimeException) {}
     }
 
     companion object {
@@ -94,6 +94,12 @@ class AimTexture {
         private const val FALLBACK_MAX_SHORT = 1080
         private const val PREFERRED_W = 1280
         private const val PREFERRED_H = 720
+        private const val API_Q = 29
+
+        /** Matches FlutterRenderer's SurfaceTexture vs ImageReader backend choice. */
+        fun shouldAssumeHandlesCropAndRotation(sdkInt: Int, manufacturer: String): Boolean =
+            sdkInt < API_Q ||
+                (sdkInt == API_Q && manufacturer.equals("HUAWEI", ignoreCase = true))
 
         /**
          * Selects a Camera2 preview size matching the encoded aspect ratio within 0.02

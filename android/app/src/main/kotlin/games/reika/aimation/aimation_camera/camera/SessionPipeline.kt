@@ -47,6 +47,7 @@ internal class SessionPipeline(
     var streamingPaused: Boolean = false
     var isRecording: Boolean = false
 
+    private var lastBootToMonoNs: Long? = null
     private var lastRgbK: ScaledIntrinsics? = null
     private var lastLockFlags: Long = 0L
     private var pendingSettings: SettingsWaiter? = null
@@ -54,6 +55,7 @@ internal class SessionPipeline(
     fun resetPerSession() {
         frameJoiner.reset()
         clockAligner.reset()
+        lastBootToMonoNs = null
         lastRgbK = null
     }
 
@@ -61,14 +63,9 @@ internal class SessionPipeline(
         SettingsReport.buildJson(stream, controls, lastLive, refused)
 
     fun deliverSettings(refused: List<Refusal>, asked: CameraControls?, onDone: (String) -> Unit) {
-        val waiter = SettingsWaiter(refused = refused, asked = asked) { kept ->
-            onDone(buildSettingsJson(kept))
-        }
+        val waiter = SettingsWaiter(refused = refused, asked = asked) { kept -> onDone(buildSettingsJson(kept)) }
         val timeout = Runnable {
-            if (pendingSettings === waiter) {
-                pendingSettings = null
-                waiter.finish()
-            }
+            if (pendingSettings === waiter) { pendingSettings = null; waiter.finish() }
         }
         waiter.cancelTimeout = { handler.removeCallbacks(timeout) }
         pendingSettings = waiter
@@ -85,7 +82,7 @@ internal class SessionPipeline(
         device: CameraDevice?,
         session: AndroidCaptureSession?,
         encoderSurface: Surface?,
-        previewSurface: Surface?,
+        configuredPreviewSurface: Surface?,
         depthSurface: Surface?,
         afTrigger: AfTriggerAction,
     ) {
@@ -96,7 +93,9 @@ internal class SessionPipeline(
         fun buildReq(includeDepth: Boolean, trigger: Int): CaptureRequest {
             val b = cam.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
             b.addTarget(encSurf)
-            if (previewSurface != null && previewSurface.isValid) b.addTarget(previewSurface)
+            if (configuredPreviewSurface != null && configuredPreviewSurface.isValid) {
+                b.addTarget(configuredPreviewSurface)
+            }
             if (includeDepth && depthSurface != null && depthSurface.isValid) b.addTarget(depthSurface)
             SessionRequests.applyToRequest(b, controls, caps, stream.fps, trigger)
             return b.build()
@@ -111,10 +110,15 @@ internal class SessionPipeline(
             val rgbOnly = buildReq(false, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
             if (stream.depthEnabled && depthSurface != null && depthSurface.isValid) {
                 val withDepth = buildReq(true, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
-                if (isRecording) {
+                val stride = depthBurstStride(stream.fps, stream.depthFps, isRecording)
+                if (stride <= 1) {
                     sess.setRepeatingRequest(withDepth, captureCallback, handler)
                 } else {
-                    sess.setRepeatingBurst(listOf(withDepth, rgbOnly), captureCallback, handler)
+                    val burst = ArrayList<CaptureRequest>(stride).apply {
+                        add(withDepth)
+                        repeat(stride - 1) { add(rgbOnly) }
+                    }
+                    sess.setRepeatingBurst(burst, captureCallback, handler)
                 }
             } else {
                 sess.setRepeatingRequest(rgbOnly, captureCallback, handler)
@@ -126,7 +130,8 @@ internal class SessionPipeline(
 
     fun onEncodedOutput(ptsUs: Long, frame: ParsedFrame) {
         if (!streamingActive || streamingPaused) return
-        frameJoiner.onEncodedOutput(ptsUs, frame)
+        val bootToMono = if (isRealtimeClock) lastBootToMonoNs else null
+        frameJoiner.onEncodedOutput(ptsUs, frame, bootToMonoNs = bootToMono)
         drainJoinedFrames()
     }
 
@@ -164,6 +169,7 @@ internal class SessionPipeline(
             val bootBefore = SystemClock.elapsedRealtimeNanos()
             val mono = System.nanoTime()
             val bootAfter = SystemClock.elapsedRealtimeNanos()
+            lastBootToMonoNs = (bootBefore + ((bootAfter - bootBefore) / 2L)) - mono
             val alignedNs = clockAligner.align(timestamp, isRealtimeClock, bootBefore, mono, bootAfter)
             frameJoiner.onCaptureStarted(frameNumber, timestamp, alignedNs)
         }
@@ -223,6 +229,17 @@ internal class SessionPipeline(
             } else {
                 frameStream.send(EncodedPacket(2L, meta, joined.encoded.payloadBytes))
             }
+        }
+    }
+
+    companion object {
+        /** Computes the repeating burst stride so lower-rate DEPTH16 never throttles RGB fps. */
+        internal fun depthBurstStride(rgbFps: Int, depthFps: Int, isRecording: Boolean): Int {
+            val safeRgb = rgbFps.coerceAtLeast(1)
+            val safeDepth = depthFps.coerceAtLeast(1)
+            val targetDepthFps = if (isRecording) safeDepth else minOf(15, safeDepth)
+            val stride = (safeRgb / targetDepthFps).coerceAtLeast(1)
+            return if (isRecording) stride else maxOf(2, stride)
         }
     }
 }

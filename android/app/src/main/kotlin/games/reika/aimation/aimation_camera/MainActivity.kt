@@ -40,6 +40,11 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
+    override fun onResume() {
+        super.onResume()
+        cameraApi?.onHostResume()
+    }
+
     override fun onDestroy() {
         disposeCamera()
         super.onDestroy()
@@ -49,7 +54,7 @@ class MainActivity : FlutterActivity() {
         val args = ArrayList<String>(2)
         args.add("--takes-dir=${File(noBackupFilesDir, "takes").absolutePath}")
         val handlesRotation = aimTexture?.handlesCropAndRotation
-            ?: (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)
+            ?: AimTexture.shouldAssumeHandlesCropAndRotation(Build.VERSION.SDK_INT, Build.MANUFACTURER.orEmpty())
         if (handlesRotation) {
             args.add("--aim-handles-rotation")
         }

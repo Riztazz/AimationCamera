@@ -9,6 +9,7 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.params.StreamConfigurationMap
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.os.Build
 import android.provider.Settings
 import games.reika.aimation.aimation_camera.LensInfo
@@ -84,6 +85,7 @@ class CapabilityScan(private val context: Context) {
             ?: return emptyList<ResolvedLens>() to false
         val idList = try { manager.cameraIdList } catch (_: Exception) { emptyArray() }
         val standaloneIds = idList.toSet()
+        val avcCaps = EncoderProbe.primaryAvcVideoCapabilities()
         val seenSensors = HashSet<String>()
         val descriptors = ArrayList<RawCameraDescriptor>()
         val realtimeBySensor = HashMap<String, Boolean>()
@@ -93,21 +95,25 @@ class CapabilityScan(private val context: Context) {
             val caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
             val isLogical = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA in caps
             val physicalIds = if (isLogical) chars.physicalCameraIds else emptySet()
-            var addedPhysical = false
+            var hasPhysicalCoverage = false
 
             for (physId in physicalIds) {
-                if (!seenSensors.add(physId)) continue
+                if (physId in seenSensors) {
+                    hasPhysicalCoverage = true
+                    continue
+                }
                 val physChars = safeChars(manager, physId) ?: continue
                 val openId = if (physId in standaloneIds) physId else cameraId
                 val subId = if (physId in standaloneIds) null else physId
-                buildDescriptor(openId, subId, physChars, chars)?.let { desc ->
+                buildDescriptor(openId, subId, physChars, chars, avcCaps)?.let { desc ->
+                    seenSensors.add(physId)
                     descriptors.add(desc)
                     realtimeBySensor[sensorKey(openId, subId)] = isRealtimeClock(physChars)
-                    addedPhysical = true
+                    hasPhysicalCoverage = true
                 }
             }
-            if (!addedPhysical && seenSensors.add(cameraId)) {
-                buildDescriptor(cameraId, null, chars, chars)?.let { desc ->
+            if (!hasPhysicalCoverage && seenSensors.add(cameraId)) {
+                buildDescriptor(cameraId, null, chars, chars, avcCaps)?.let { desc ->
                     descriptors.add(desc)
                     realtimeBySensor[sensorKey(cameraId, null)] = isRealtimeClock(chars)
                 }
@@ -125,11 +131,12 @@ class CapabilityScan(private val context: Context) {
         subPhysicalId: String?,
         sensorChars: CameraCharacteristics,
         logicalChars: CameraCharacteristics,
+        avcCaps: MediaCodecInfo.VideoCapabilities?,
     ): RawCameraDescriptor? {
         val streamMap = sensorChars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?: logicalChars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?: return null
-        val modes = extractModes(streamMap, sensorChars)
+        val modes = extractModes(streamMap, sensorChars, avcCaps)
         if (modes.isEmpty()) return null
 
         val facing = when (sensorChars.get(CameraCharacteristics.LENS_FACING)) {
@@ -144,16 +151,8 @@ class CapabilityScan(private val context: Context) {
         val hasManualSensor = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps
         val aeModes = sensorChars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES) ?: IntArray(0)
         val canManualExp = hasManualSensor && CameraMetadata.CONTROL_AE_MODE_OFF in aeModes
-        val expRange = if (canManualExp) {
-            sensorChars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.let {
-                it.lower.coerceAtLeast(1L)..it.upper.coerceAtLeast(1L)
-            }
-        } else null
-        val isoRange = if (canManualExp) {
-            sensorChars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)?.let {
-                it.lower.coerceAtLeast(1)..it.upper.coerceAtLeast(1)
-            }
-        } else null
+        val expRange = if (canManualExp) sensorChars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.let { it.lower.coerceAtLeast(1L)..it.upper.coerceAtLeast(1L) } else null
+        val isoRange = if (canManualExp) sensorChars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)?.let { it.lower.coerceAtLeast(1)..it.upper.coerceAtLeast(1) } else null
 
         val afModes = sensorChars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)
         val minFocus = sensorChars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
@@ -182,14 +181,20 @@ class CapabilityScan(private val context: Context) {
         )
     }
 
-    private fun extractModes(map: StreamConfigurationMap, chars: CameraCharacteristics): List<ModeSpec> {
+    private fun extractModes(
+        map: StreamConfigurationMap,
+        chars: CameraCharacteristics,
+        avcCaps: MediaCodecInfo.VideoCapabilities?,
+    ): List<ModeSpec> {
         val sizes = map.getOutputSizes(MediaCodec::class.java) ?: return emptyList()
         val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) ?: emptyArray()
         return sizes.map { size ->
             val minDurNs = map.getOutputMinFrameDuration(MediaCodec::class.java, size)
             val maxSizeFps = if (minDurNs > 0L) (1_000_000_000.0 / minDurNs).roundToInt() else 30
             val fps = listOf(30, 60).filter { f ->
-                f <= maxSizeFps && (fpsRanges.isEmpty() || fpsRanges.any { it.lower <= f && it.upper >= f })
+                f <= maxSizeFps &&
+                    (fpsRanges.isEmpty() || fpsRanges.any { it.lower <= f && it.upper >= f }) &&
+                    (avcCaps == null || avcCaps.areSizeAndRateSupported(size.width, size.height, f.toDouble()))
             }
             ModeSpec(size.width, size.height, fps)
         }.filter { it.fps.isNotEmpty() }

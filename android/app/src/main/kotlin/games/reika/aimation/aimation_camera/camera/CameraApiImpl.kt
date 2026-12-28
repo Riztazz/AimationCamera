@@ -127,9 +127,15 @@ class CameraApiImpl(
 
     override fun logs(): Flow<String> = logStream.open()
 
-    /** Releases native camera resources and screen-on lock on engine teardown. */
+    /** Notifies the capture session of Activity resume for API 28 recovery. */
+    fun onHostResume() {
+        capture.onHostResume()
+    }
+
+    /** Releases native camera resources, calibration IMU thread, and screen-on lock on engine teardown. */
     fun dispose() {
         setKeepScreenOn(false)
+        sensors.setCalibrationGyro(false)
         capture.release()
     }
 }

@@ -158,4 +158,30 @@ class FrameJoinerTest {
         joiner.reset()
         assertEquals(0L, joiner.nearestRgbFrameIndex(42_000_000L))
     }
+
+    @Test
+    fun realtimeCameraMatchesMonotonicSurfacePtsUsingBootToMonoShift() {
+        val joiner = FrameJoiner<String, String>()
+        val bootToMonoNs = 12_500_000_000L // 12.5 s deep-sleep offset between BOOTTIME and MONOTONIC
+        val bootSensorNs = 100_000_000_400L
+        val monoPtsUs = (bootSensorNs - bootToMonoNs + 40_000L) / 1_000L // 40 us bracket jitter
+
+        joiner.onCaptureStarted(frameNumber = 7L, rawSensorNs = bootSensorNs, alignedCaptureNs = bootSensorNs)
+        joiner.onCaptureCompleted(7L, "meta-7")
+
+        // Without bootToMonoNs shift, 12.5 s difference rejects cleanly
+        assertFalse(joiner.onEncodedOutput(monoPtsUs, "enc-miss"))
+
+        // With bootToMonoNs shift, matches within 250 us shifted tolerance
+        assertTrue(joiner.onEncodedOutput(monoPtsUs, "enc-7", bootToMonoNs = bootToMonoNs))
+        val emitted = joiner.drain(fallbackFactory)
+        assertEquals(1, emitted.size)
+        assertEquals(0L, emitted[0].frameIndex)
+        assertEquals("enc-7", emitted[0].encoded)
+
+        // Rejects timestamps outside the 250 us shifted tolerance
+        joiner.onCaptureStarted(frameNumber = 8L, rawSensorNs = bootSensorNs + 33_333_333L, alignedCaptureNs = bootSensorNs + 33_333_333L)
+        val tooFarPtsUs = (bootSensorNs + 33_333_333L - bootToMonoNs + 300_000L) / 1_000L
+        assertFalse(joiner.onEncodedOutput(tooFarPtsUs, "enc-too-far", bootToMonoNs = bootToMonoNs))
+    }
 }
