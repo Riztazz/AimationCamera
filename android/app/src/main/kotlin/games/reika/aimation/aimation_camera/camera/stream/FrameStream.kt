@@ -39,9 +39,8 @@ data class EncodedPacket(
 /**
  * Bounded encoded frame stream to Dart with atomic (SPS/PPS, IDR) key pair delivery.
  *
- * Overflow on H.264 enters skipping mode, increments droppedFrames, invokes onDrop
- * outside the lock, and resumes on the next keyframe. Depth packets drop silently
- * when skipping or full without incrementing droppedFrames or setting skipping.
+ * Batches are stored and handed to collectors atomically so neither overflow nor
+ * concurrent fail()/open() can emit an orphan SPS/PPS without its paired IDR.
  */
 class FrameStream(val capacity: Int = CAPACITY) {
     init {
@@ -53,8 +52,9 @@ class FrameStream(val capacity: Int = CAPACITY) {
     var onDrop: (() -> Unit)? = null
 
     private val lock = Any()
-    private val buffer = ArrayDeque<EncodedFrame>(capacity)
-    private var waiter: CancellableContinuation<EncodedFrame?>? = null
+    private val buffer = ArrayDeque<List<EncodedFrame>>(capacity)
+    private var bufferedFrames = 0
+    private var waiter: CancellableContinuation<List<EncodedFrame>?>? = null
     private var terminalError: FlutterError? = null
     private var active = false
     private var skipping = false
@@ -71,8 +71,9 @@ class FrameStream(val capacity: Int = CAPACITY) {
         return flow {
             try {
                 while (true) {
-                    val frame = next(gen) ?: break
-                    emit(frame)
+                    val batch = next(gen) ?: break
+                    if (!isCurrentGeneration(gen)) break
+                    for (frame in batch) emit(frame)
                 }
             } finally {
                 cancel(gen)
@@ -94,10 +95,11 @@ class FrameStream(val capacity: Int = CAPACITY) {
 
     /** Terminates the active stream with [error]. */
     fun fail(error: FlutterError) {
-        val pending: CancellableContinuation<EncodedFrame?>?
+        val pending: CancellableContinuation<List<EncodedFrame>?>?
         synchronized(lock) {
             if (!active) return
             buffer.clear()
+            bufferedFrames = 0
             pending = waiter
             if (pending != null) {
                 waiter = null
@@ -111,8 +113,8 @@ class FrameStream(val capacity: Int = CAPACITY) {
 
     private fun enqueue(packets: List<EncodedPacket>, isKey: Boolean, isDepth: Boolean) {
         var dropHook: (() -> Unit)? = null
-        var resumeWaiter: CancellableContinuation<EncodedFrame?>? = null
-        var directFrame: EncodedFrame? = null
+        var resumeWaiter: CancellableContinuation<List<EncodedFrame>?>? = null
+        var directBatch: List<EncodedFrame>? = null
 
         synchronized(lock) {
             if (!active || terminalError != null) return
@@ -122,7 +124,7 @@ class FrameStream(val capacity: Int = CAPACITY) {
             }
             val pending = waiter
             val hasWaiter = pending != null && pending.isActive && buffer.isEmpty()
-            val afterCount = if (hasWaiter) packets.size - 1 else buffer.size + packets.size
+            val afterCount = if (hasWaiter) 0 else bufferedFrames + packets.size
             if (afterCount > capacity) {
                 if (isDepth) return
                 skipping = true
@@ -133,23 +135,25 @@ class FrameStream(val capacity: Int = CAPACITY) {
                 val frames = packets.map(::toEncodedFrame)
                 if (hasWaiter) {
                     waiter = null
-                    directFrame = frames[0]
+                    directBatch = frames
                     resumeWaiter = pending
-                    for (i in 1 until frames.size) buffer.addLast(frames[i])
                 } else {
-                    for (frame in frames) buffer.addLast(frame)
+                    buffer.addLast(frames)
+                    bufferedFrames += frames.size
                 }
             }
         }
 
         dropHook?.invoke()
         val target = resumeWaiter
-        val frame = directFrame
-        if (target != null && frame != null && target.isActive) target.resume(frame)
+        val batch = directBatch
+        if (target != null && batch != null && target.isActive) target.resume(batch)
     }
 
+    private fun isCurrentGeneration(gen: Int): Boolean = synchronized(lock) { gen == generation }
+
     private fun resetForOpen(): Int {
-        val previous: CancellableContinuation<EncodedFrame?>?
+        val previous: CancellableContinuation<List<EncodedFrame>?>?
         val gen: Int
         synchronized(lock) {
             generation += 1
@@ -159,6 +163,7 @@ class FrameStream(val capacity: Int = CAPACITY) {
             dropped = 0
             terminalError = null
             buffer.clear()
+            bufferedFrames = 0
             previous = waiter
             waiter = null
         }
@@ -166,15 +171,19 @@ class FrameStream(val capacity: Int = CAPACITY) {
         return gen
     }
 
-    private suspend fun next(gen: Int): EncodedFrame? = suspendCancellableCoroutine { cont ->
-        var immediateFrame: EncodedFrame? = null
+    private suspend fun next(gen: Int): List<EncodedFrame>? = suspendCancellableCoroutine { cont ->
+        var immediateBatch: List<EncodedFrame>? = null
         var done = false
         var error: FlutterError? = null
 
         synchronized(lock) {
             when {
                 !active || gen != generation || !cont.isActive -> done = true
-                buffer.isNotEmpty() -> immediateFrame = buffer.removeFirst()
+                buffer.isNotEmpty() -> {
+                    val batch = buffer.removeFirst()
+                    bufferedFrames -= batch.size
+                    immediateBatch = batch
+                }
                 terminalError != null -> {
                     error = terminalError
                     terminalError = null
@@ -187,17 +196,18 @@ class FrameStream(val capacity: Int = CAPACITY) {
         when {
             error != null -> cont.resumeWithException(error)
             done -> cont.resume(null)
-            immediateFrame != null -> cont.resume(immediateFrame)
+            immediateBatch != null -> cont.resume(immediateBatch)
             else -> cont.invokeOnCancellation { cancel(gen) }
         }
     }
 
     private fun cancel(gen: Int) {
-        val pending: CancellableContinuation<EncodedFrame?>?
+        val pending: CancellableContinuation<List<EncodedFrame>?>?
         synchronized(lock) {
             if (gen != generation) return
             active = false
             buffer.clear()
+            bufferedFrames = 0
             pending = waiter
             waiter = null
         }

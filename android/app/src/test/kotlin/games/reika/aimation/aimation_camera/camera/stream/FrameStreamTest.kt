@@ -195,4 +195,41 @@ class FrameStreamTest {
         }
         assertEquals(expected, caught2)
     }
+
+    @Test
+    fun failOrReopenMidKeyPairNeverEmitsOrphanParameterSets() = runTest {
+        val stream = FrameStream()
+        val expected = FlutterError("camera.encoder.output", "stop", "retry")
+        val received = mutableListOf<EncodedFrame>()
+        var caught: FlutterError? = null
+
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            try {
+                stream.open().collect { frame ->
+                    received.add(frame)
+                    if (frame.kind == 0L) stream.fail(expected)
+                }
+            } catch (e: FlutterError) {
+                caught = e
+            }
+        }
+        stream.sendKeyPair(packet(kind = 0L, index = 42L), packet(kind = 1L, index = 42L))
+        job.join()
+
+        // Both SPS/PPS (kind=0) and its paired IDR (kind=1) are delivered before fail() terminates the stream.
+        assertEquals(listOf(0L, 1L), received.map { it.kind })
+        assertEquals(expected, caught)
+
+        // Same atomic guarantee when open() replaces the stream mid-pair.
+        val received2 = mutableListOf<EncodedFrame>()
+        val job2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            stream.open().collect { frame ->
+                received2.add(frame)
+                if (frame.kind == 0L) stream.open()
+            }
+        }
+        stream.sendKeyPair(packet(kind = 0L, index = 99L), packet(kind = 1L, index = 99L))
+        job2.join()
+        assertEquals(listOf(0L, 1L), received2.map { it.kind })
+    }
 }

@@ -203,4 +203,47 @@ class MotionSensorsTest {
         sensors.stop()
         assertFalse(sensors.sensorsShouldRun)
     }
+
+    @Test
+    fun gyroBeforeFirstGravityDoesNotEmitZeroGravityAndPostStopCallbacksDoNotRelatch() {
+        val sensors = MotionSensors(sensorManager = null)
+        sensors.start()
+        val base = 3_000_000_000_000L
+        // Gyro arriving before gravity must not stamp invalid (0,0,0) gravity into ring.
+        sensors.onGyroscopeSample(base, 0.1, 0.2, 0.3, base, base)
+        assertNull(sensors.nearest(base))
+
+        sensors.onGravitySample(base + 1_000_000L, 0.0, 9.81, 0.0, base + 1_000_000L, base)
+        sensors.onGyroscopeSample(base + 2_000_000L, 0.1, 0.2, 0.3, base + 2_000_000L, base)
+        assertNotNull(sensors.nearest(base + 2_000_000L))
+
+        // Stop session, then inject stale post-stop callbacks from an old offset domain.
+        sensors.stop()
+        sensors.onAccelerometerSample(100L, 9.81, 0.0, 0.0, base + 50_000_000_000L, 100L)
+        sensors.onGyroscopeSample(100L, 9.0, 9.0, 9.0, base + 50_000_000_000L, 100L)
+
+        // Fresh start must latch onto the new session's boot clock, not the ignored post-stop offset.
+        sensors.start()
+        val boot2 = base + 100_000_000_000L
+        sensors.onGravitySample(boot2, 0.0, 0.0, 9.81, boot2, base)
+        sensors.onGyroscopeSample(boot2 + 1_000_000L, 0.5, 0.0, 0.0, boot2 + 1_000_000L, base)
+        val fresh = sensors.nearest(boot2 + 1_000_000L)
+        assertNotNull(fresh)
+        assertEquals(boot2 + 1_000_000L, fresh!!.timeNs)
+        assertEquals(-1.0, fresh.gz, 1e-9)
+    }
+
+    @Test
+    fun overflowSafeTimestampDiffRejectsExtremeLongWraparound() {
+        val aligner = SensorTimestampAligner()
+        // bootNs - rawNs overflows Long.MIN_VALUE; must NOT falsely latch offset 0.
+        assertEquals(Long.MAX_VALUE, aligner.align(Long.MIN_VALUE + 1L, Long.MAX_VALUE, 0L))
+
+        val sensors = MotionSensors(sensorManager = null)
+        sensors.start()
+        sensors.onGravitySample(1_000L, 0.0, 9.81, 0.0, 1_000L, 1_000L)
+        sensors.onGyroscopeSample(1_000L, 0.1, 0.0, 0.0, 1_000L, 1_000L)
+        assertNull(sensors.nearest(Long.MIN_VALUE))
+        assertNull(sensors.nearest(Long.MAX_VALUE))
+    }
 }
