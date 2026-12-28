@@ -66,7 +66,8 @@ internal class SessionResources(
         val gen = sessionGen
         val curDevice = device
         if (curDevice != null && openCameraId == lens.cameraId) {
-            if (session != null && configuredPreviewSurface === aimTexture.surface) {
+            val depthReady = !pipeline.stream.depthEnabled || depthReader != null
+            if (session != null && configuredPreviewSurface === aimTexture.surface && depthReady) {
                 onReady()
             } else {
                 buildCaptureSession(curDevice, lens, gen, onReady, onError, onLatePreviewSurface)
@@ -150,6 +151,10 @@ internal class SessionResources(
             subPhysicalId = lens.physicalId,
             isStillValid = { gen == sessionGen },
             onConfigured = { created ->
+                if (gen != sessionGen) {
+                    try { created.close() } catch (_: Exception) {}
+                    return@createSession
+                }
                 pendingCreateFail = null
                 session = created
                 configuredPreviewSurface = prevSurf
@@ -159,6 +164,7 @@ internal class SessionResources(
                 }
             },
             onFailed = { err ->
+                if (gen != sessionGen) return@createSession
                 pendingCreateFail = null
                 onError(err)
             },

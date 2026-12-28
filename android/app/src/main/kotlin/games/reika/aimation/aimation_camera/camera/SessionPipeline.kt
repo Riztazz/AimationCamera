@@ -238,7 +238,7 @@ internal class SessionPipeline(
             val safeRgb = rgbFps.coerceAtLeast(1)
             val safeDepth = depthFps.coerceAtLeast(1)
             val targetDepthFps = if (isRecording) safeDepth else minOf(15, safeDepth)
-            val stride = (safeRgb / targetDepthFps).coerceAtLeast(1)
+            val stride = ((safeRgb + targetDepthFps - 1) / targetDepthFps).coerceAtLeast(1)
             return if (isRecording) stride else maxOf(2, stride)
         }
     }

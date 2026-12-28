@@ -196,6 +196,7 @@ class ControlApplyTest {
     @Test
     fun depthBurstStridePrevents15HzTofFromThrottling30FpsRgb() {
         assertEquals(2, SessionPipeline.depthBurstStride(rgbFps = 30, depthFps = 15, isRecording = true))
+        assertEquals(2, SessionPipeline.depthBurstStride(rgbFps = 30, depthFps = 20, isRecording = true))
         assertEquals(1, SessionPipeline.depthBurstStride(rgbFps = 30, depthFps = 30, isRecording = true))
         assertEquals(2, SessionPipeline.depthBurstStride(rgbFps = 30, depthFps = 30, isRecording = false))
     }

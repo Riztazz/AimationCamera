@@ -37,7 +37,7 @@ class CameraCaptureSession(
     private val res = SessionResources(cameraManager, handler, aimTexture, pipeline, encoder, log)
 
     init {
-        aimTexture.onSurfaceCleanup = { handler.post { res.closeSessionAndDepth() } }
+        aimTexture.onSurfaceCleanup = { handler.post { if (!res.hasPendingCreate) res.closeSessionAndDepth() } }
         aimTexture.onSurfaceAvailable = { handler.post { onPreviewAvailable() } }
     }
 
