@@ -50,7 +50,7 @@ object ProbeReportJson {
         sb.append("{\"platform\":\"android\",\"cameraAuth\":")
         CapabilityJson.appendJsonString(sb, cameraAuth)
         sb.append(",\"device\":").append(fields["device"] ?: "{\"platform\":\"android\"}")
-        sb.append(",\"clock\":").append(fields["clock"] ?: "\"unknown\"")
+        sb.append(",\"cameraClock\":").append(fields["clock"] ?: "\"unknown\"")
         sb.append(",\"lenses\":").append(fields["lenses"] ?: "[]")
         sb.append(",\"imu\":").append(fields["imu"] ?: "{\"gravity\":false,\"gyro_hz\":0}")
         sb.append(",\"encoder\":")

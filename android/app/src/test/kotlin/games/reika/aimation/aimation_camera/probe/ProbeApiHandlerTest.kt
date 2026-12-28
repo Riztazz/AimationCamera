@@ -69,7 +69,8 @@ class ProbeApiHandlerTest {
         assertTrue(json.contains("\"platform\":\"android\""))
         assertTrue(json.contains("\"cameraAuth\":\"authorized\""))
         assertTrue(json.contains("\"device\":{\"platform\":\"android\",\"model\":\"Pixel 7\",\"os\":\"15\",\"name\":\"Pixel\"}"))
-        assertTrue(json.contains("\"clock\":\"sensor\""))
+        assertTrue(json.contains("\"cameraClock\":\"sensor\""))
+        assertFalse(json.contains("\"clock\":"))
         assertTrue(json.contains("\"lenses\":[{\"id\":\"back-wide\",\"label\":\"Wide 1x\"}]"))
         assertTrue(json.contains("\"imu\":{\"gravity\":true,\"gyro_hz\":100}"))
         assertTrue(json.contains("\"encoder\":{\"codec\":\"h264\",\"codecName\":\"c2.android.avc.encoder\",\"software\":true"))
@@ -144,19 +145,29 @@ class ProbeApiHandlerTest {
     }
 
     @Test
-    fun shareProbeFileThrowsFlutterErrorWhenFileMissing() {
+    fun shareProbeFileThrowsFlutterErrorWhenFileMissingOrOutsideProbeDir() {
+        var launched = false
+        val probeDir = File(tempDir, "probes").apply { mkdirs() }
+        val outside = File(tempDir, "secret.txt").apply { writeText("do-not-share", Charsets.UTF_8) }
         val handler = ProbeApiHandler(
-            probeDir = File(tempDir, "probes"),
+            probeDir = probeDir,
             ensureCameraPermission = {},
             scanCapabilities = { "{}" },
-            shareText = { _, _ -> },
+            shareText = { _, _ -> launched = true },
         )
-        try {
-            handler.shareProbeFile(File(tempDir, "missing.json").absolutePath)
-            fail("Expected FlutterError for missing probe file")
-        } catch (e: FlutterError) {
-            assertEquals("probe.share", e.code)
+        for (badPath in listOf(
+            File(probeDir, "missing.json").absolutePath,
+            outside.absolutePath,
+            File(probeDir, "../secret.txt").path,
+        )) {
+            try {
+                handler.shareProbeFile(badPath)
+                fail("Expected FlutterError for $badPath")
+            } catch (e: FlutterError) {
+                assertEquals("probe.share", e.code)
+            }
         }
+        assertFalse(launched)
     }
 
     @Test

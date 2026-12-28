@@ -87,16 +87,24 @@ class ProbeApiHandler(
         writeProbeFile(REPORT_FILENAME, json).absolutePath
 
     override fun shareProbeFile(path: String) {
-        val file = File(path)
         val text = try {
-            if (!file.isFile) {
+            val allowedRoot = probeDir.canonicalPath
+            val target = File(path).canonicalFile
+            if (!target.path.startsWith(allowedRoot + File.separator)) {
+                throw FlutterError(
+                    code = "probe.share",
+                    message = "Probe report path is outside the probes directory.",
+                    details = "Share only reports saved by AImation Camera.",
+                )
+            }
+            if (!target.isFile) {
                 throw FlutterError(
                     code = "probe.share",
                     message = "Probe report file not found: $path",
                     details = "Run the probe again before sharing.",
                 )
             }
-            file.readText(Charsets.UTF_8)
+            target.readText(Charsets.UTF_8)
         } catch (e: FlutterError) {
             throw e
         } catch (e: Exception) {
