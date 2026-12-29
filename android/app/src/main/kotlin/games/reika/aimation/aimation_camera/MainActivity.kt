@@ -5,9 +5,11 @@ import android.view.WindowManager
 import games.reika.aimation.aimation_camera.camera.AimTexture
 import games.reika.aimation.aimation_camera.camera.CameraApiImpl
 import games.reika.aimation.aimation_camera.camera.CameraPermissionGate
+import games.reika.aimation.aimation_camera.network.LocalNetworkPermissionGate
 import games.reika.aimation.aimation_camera.probe.ProbeApiHandler
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 /**
@@ -16,6 +18,8 @@ import java.io.File
  */
 class MainActivity : FlutterActivity() {
     private var permissionGate: CameraPermissionGate? = null
+    private var localNetworkPermissionGate: LocalNetworkPermissionGate? = null
+    private var localNetworkChannel: MethodChannel? = null
     private var aimTexture: AimTexture? = null
     private var cameraApi: CameraApiImpl? = null
     private var probeApi: ProbeApiHandler? = null
@@ -23,6 +27,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val gate = CameraPermissionGate(this)
+        val localNetGate = LocalNetworkPermissionGate(this)
         val texture = AimTexture().apply { register(flutterEngine.renderer) }
         val api = CameraApiImpl(
             context = applicationContext,
@@ -36,14 +41,30 @@ class MainActivity : FlutterActivity() {
             runOnUiThread = ::runOnUiThread,
         )
         permissionGate = gate
+        localNetworkPermissionGate = localNetGate
         aimTexture = texture
         cameraApi = api
         probeApi = probe
         CameraApi.setUp(flutterEngine.dartExecutor.binaryMessenger, api)
         ProbeHostApi.setUp(flutterEngine.dartExecutor.binaryMessenger, probe)
+        val channel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            LocalNetworkPermissionGate.CHANNEL_NAME,
+        )
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "ensureGranted" -> localNetGate.ensureGranted { granted ->
+                    result.success(granted)
+                }
+                else -> result.notImplemented()
+            }
+        }
+        localNetworkChannel = channel
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        localNetworkChannel?.setMethodCallHandler(null)
+        localNetworkChannel = null
         ProbeHostApi.setUp(flutterEngine.dartExecutor.binaryMessenger, null)
         CameraApi.setUp(flutterEngine.dartExecutor.binaryMessenger, null)
         probeApi = null
@@ -81,6 +102,9 @@ class MainActivity : FlutterActivity() {
         if (permissionGate?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
             return
         }
+        if (localNetworkPermissionGate?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
+            return
+        }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
@@ -99,6 +123,8 @@ class MainActivity : FlutterActivity() {
         cameraApi = null
         permissionGate?.cancelPending()
         permissionGate = null
+        localNetworkPermissionGate?.cancelPending()
+        localNetworkPermissionGate = null
         aimTexture?.release()
         aimTexture = null
     }

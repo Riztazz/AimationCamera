@@ -11,6 +11,7 @@ import 'host_clock.dart';
 import 'link_client.dart';
 import 'link_control_map.dart';
 import 'link_status_poller.dart';
+import 'local_network_permission.dart';
 import 'take_store_repository.dart';
 
 export 'link_client_fake.dart';
@@ -37,7 +38,10 @@ final class LinkRepository implements LinkClient {
     pl.PhoneLog? log,
     Duration statusInterval = pl.statusEvery,
     this._wsPort,
+    LocalNetworkPermission? localNetworkPermission,
   }) : _ownsStore = takeStore == null,
+       _localNetworkPermission =
+           localNetworkPermission ?? const AllowLocalNetworkPermission(),
        _takeStore =
            takeStore ??
            TakeStoreRepository.open(
@@ -72,6 +76,7 @@ final class LinkRepository implements LinkClient {
   TakeStoreRepository get takeStore => _takeStore;
 
   final bool _ownsStore;
+  final LocalNetworkPermission _localNetworkPermission;
   final TakeStoreRepository _takeStore;
   final Future<Result<int>> Function()? _readHostTimeNs;
   final int? _wsPort;
@@ -174,6 +179,12 @@ final class LinkRepository implements LinkClient {
     if (helloMsg case final Err<pl.HelloMessage> err) {
       _log.warn('link: bad hello (${err.id}): ${err.message}');
       return err.retype();
+    }
+    final permResult = await _localNetworkPermission.ensureGranted();
+    if (_disposed || gen != _connectGen) return _closedErr;
+    if (permResult case final Err<void> err) {
+      _log.warn('link: permission denied (${err.id}): ${err.message}');
+      return err;
     }
     await _poller.prime(onWarn: _log.warn);
     _takeStore.updateFreeStorageBytes(_poller.freeStorageBytes);

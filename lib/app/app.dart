@@ -9,6 +9,7 @@ import '../data/camera_backend.dart';
 import '../data/capture_controller.dart';
 import '../data/link_client.dart';
 import '../data/link_repository.dart';
+import '../data/local_network_permission.dart';
 import '../data/pairing_store.dart';
 import '../data/probe_repository.dart';
 import '../data/take_store_repository.dart';
@@ -32,6 +33,7 @@ final class AimationCameraApp extends StatefulWidget {
     this.cameraBackend,
     this.linkClient,
     this.createLink,
+    this.localNetworkPermission,
     this.pairingStore,
     this.probeGateway,
     this.takesDir,
@@ -50,6 +52,9 @@ final class AimationCameraApp extends StatefulWidget {
   /// Optional factory for creating a [LinkClient] owned by this widget.
   @visibleForTesting
   final LinkClient Function()? createLink;
+
+  /// Optional local network permission gate override for tests.
+  final LocalNetworkPermission? localNetworkPermission;
 
   /// Optional pairing store override.
   final PairingStore? pairingStore;
@@ -124,6 +129,9 @@ final class _AimationCameraAppState extends State<AimationCameraApp> {
                 takeStore: _takeStore,
                 readDeviceStatus: _camera.deviceStatus,
                 readHostTimeNs: _camera.hostTimeNs,
+                localNetworkPermission:
+                    widget.localNetworkPermission ??
+                    MethodChannelLocalNetworkPermission(),
               ));
     _capture = CaptureController(
       camera: _camera,
