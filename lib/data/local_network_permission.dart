@@ -8,7 +8,7 @@ import 'package:phone_link/phone_link.dart' show Err, Ok, Result;
 const localNetworkPermissionDeniedErr = Err<void>(
   id: 'link.local_network_permission',
   message: 'Local network permission was denied.',
-  fix: 'Allow Nearby devices / Local network access for Aimation Camera in Android Settings and retry.',
+  fix: 'Allow Nearby devices / Local network access for AImation Camera in Android Settings and retry.',
 );
 
 /// Ensures local network access is permitted before opening a LAN link.

@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <application
-        android:label="Aimation Camera"
+        android:label="AImation Camera"
         android:allowBackup="false"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

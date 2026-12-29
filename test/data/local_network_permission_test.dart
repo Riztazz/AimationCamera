@@ -97,7 +97,7 @@ void main() {
     expect(err.message, 'Local network permission was denied.');
     expect(
       err.fix,
-      'Allow Nearby devices / Local network access for Aimation Camera in Android Settings and retry.',
+      'Allow Nearby devices / Local network access for AImation Camera in Android Settings and retry.',
     );
   });
 

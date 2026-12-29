@@ -16,21 +16,15 @@ final class PairHeader extends StatelessWidget {
     final tokens = StudioTokens.of(context);
     return Row(
       children: <Widget>[
-        Container(
-          width: 32,
-          height: 32,
-          decoration: BoxDecoration(
-            color: tokens.accent,
-            borderRadius: BorderRadius.circular(9),
-          ),
-          alignment: Alignment.center,
-          child: const Text(
-            'A',
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-            ),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(9),
+          child: Image.asset(
+            'assets/branding/aimation_mark.png',
+            width: 32,
+            height: 32,
+            fit: BoxFit.cover,
+            filterQuality: FilterQuality.medium,
+            semanticLabel: 'AImation logo',
           ),
         ),
         const SizedBox(width: 10),
