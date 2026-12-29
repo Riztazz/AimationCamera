@@ -33,5 +33,5 @@ jobs:
         run: |
           if [ -d packages/phone_link ]; then
             cd packages/phone_link
-            dart test
+            dart test -j 1
           fi

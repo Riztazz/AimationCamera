@@ -48,7 +48,7 @@ jobs:
       - name: Phone link tests
         run: |
           cd packages/phone_link
-          dart test
+          dart test -j 1
 
       - name: Android unit tests
         run: |
