@@ -42,6 +42,7 @@ final class CameraCaptureSession: NSObject, AVCaptureVideoDataOutputSampleBuffer
     self.sampleQueue = sampleQueue; self.aimTexture = aimTexture
     self.sensors = sensors; self.encoder = encoder; self.log = log
     super.init()
+    session.automaticallyConfiguresApplicationAudioSession = false
     videoOutput.videoSettings = [
       kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     ]

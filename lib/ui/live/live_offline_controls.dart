@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/camera_models.dart';
 import '../../data/offline_capture_policy.dart';
 import '../theme/studio_tokens.dart';
 import '../widgets/studio_card.dart';
@@ -96,6 +97,26 @@ final class LiveOfflineControls extends StatelessWidget {
                 label: offlineShutterPresets[i].label,
               ),
             ),
+          ),
+          const SizedBox(height: 8),
+          StudioOptionStrip<int>(
+            key: const Key('offline.timerPicker'),
+            label: 'Timer',
+            enabled:
+                !state.isRecording && state.offlineCountdownRemaining == null,
+            selected: state.offlineCountdownSeconds,
+            onSelected:
+                (state.isRecording || state.offlineCountdownRemaining != null)
+                ? null
+                : (sec) => unawaited(viewModel.selectOfflineCountdown(sec)),
+            options: offlineCountdownPresets
+                .map(
+                  (sec) => StudioOptionItem<int>(
+                    value: sec,
+                    label: sec == 0 ? 'Off' : '${sec}s',
+                  ),
+                )
+                .toList(),
           ),
           if (showTorch || showDepth) ...<Widget>[
             const SizedBox(height: 8),

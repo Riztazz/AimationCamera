@@ -5,6 +5,7 @@ import android.view.WindowManager
 import games.reika.aimation.aimation_camera.camera.AimTexture
 import games.reika.aimation.aimation_camera.camera.CameraApiImpl
 import games.reika.aimation.aimation_camera.camera.CameraPermissionGate
+import games.reika.aimation.aimation_camera.camera.audio.AudioPermissionGate
 import games.reika.aimation.aimation_camera.network.LocalNetworkPermissionGate
 import games.reika.aimation.aimation_camera.probe.ProbeApiHandler
 import io.flutter.embedding.android.FlutterActivity
@@ -18,6 +19,7 @@ import java.io.File
  */
 class MainActivity : FlutterActivity() {
     private var permissionGate: CameraPermissionGate? = null
+    private var audioPermissionGate: AudioPermissionGate? = null
     private var localNetworkPermissionGate: LocalNetworkPermissionGate? = null
     private var localNetworkChannel: MethodChannel? = null
     private var aimTexture: AimTexture? = null
@@ -27,11 +29,13 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val gate = CameraPermissionGate(this)
+        val audioGate = AudioPermissionGate(this)
         val localNetGate = LocalNetworkPermissionGate(this)
         val texture = AimTexture().apply { register(flutterEngine.renderer) }
         val api = CameraApiImpl(
             context = applicationContext,
             permissionGate = gate,
+            audioPermissionGate = audioGate,
             aimTexture = texture,
             setKeepScreenOn = ::updateKeepScreenOn,
         )
@@ -41,6 +45,7 @@ class MainActivity : FlutterActivity() {
             runOnUiThread = ::runOnUiThread,
         )
         permissionGate = gate
+        audioPermissionGate = audioGate
         localNetworkPermissionGate = localNetGate
         aimTexture = texture
         cameraApi = api
@@ -102,6 +107,9 @@ class MainActivity : FlutterActivity() {
         if (permissionGate?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
             return
         }
+        if (audioPermissionGate?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
+            return
+        }
         if (localNetworkPermissionGate?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
             return
         }
@@ -123,6 +131,8 @@ class MainActivity : FlutterActivity() {
         cameraApi = null
         permissionGate?.cancelPending()
         permissionGate = null
+        audioPermissionGate?.cancelPending()
+        audioPermissionGate = null
         localNetworkPermissionGate?.cancelPending()
         localNetworkPermissionGate = null
         aimTexture?.release()

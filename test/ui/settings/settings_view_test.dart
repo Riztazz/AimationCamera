@@ -33,24 +33,44 @@ void main() {
       reason: 'THIS PHONE SENDS section header shown',
     );
     expect(
-      find.text('FOUND, NOT USED YET'),
+      find.text('ON THIS PHONE'),
       findsOneWidget,
-      reason: 'FOUND, NOT USED YET section header shown',
+      reason: 'ON THIS PHONE section header shown',
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings.handsFreeClapToggle')),
+      100,
     );
     expect(
-      find.text('HEVC encoder'),
+      find.byKey(const Key('settings.handsFreeClapToggle')),
       findsOneWidget,
-      reason: 'unused HEVC encoder shown as grey text',
+      reason: 'opt-in hands-free double-clap toggle shown under ON THIS PHONE',
+    );
+    expect(
+      find.byKey(const Key('settings.offlineFlashTorchToggle')),
+      findsOneWidget,
+      reason: 'offline torch flash toggle shown when device reports torch',
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings.offlineDepthToggle')),
+      100,
     );
     expect(
       find.byKey(const Key('settings.offlineDepthToggle')),
       findsOneWidget,
       reason: 'offline LiDAR depth toggle shown when back-wide reports depth',
     );
+    await tester.scrollUntilVisible(find.text('FOUND, NOT USED YET'), 100);
     expect(
-      find.text('ON THIS PHONE'),
+      find.text('FOUND, NOT USED YET'),
       findsOneWidget,
-      reason: 'ON THIS PHONE section header shown',
+      reason: 'FOUND, NOT USED YET section header shown',
+    );
+    await tester.scrollUntilVisible(find.text('HEVC encoder'), 100);
+    expect(
+      find.text('HEVC encoder'),
+      findsOneWidget,
+      reason: 'unused HEVC encoder shown as grey text',
     );
     await tester.scrollUntilVisible(find.text('SET FROM AIMATION'), 100);
     expect(

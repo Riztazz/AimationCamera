@@ -949,6 +949,61 @@ class DeviceStatus {
   }
 }
 
+/// One on-device double-clap detector event or metered audio level update.
+class ClapDetectorEvent {
+  ClapDetectorEvent({
+    required this.triggered,
+    required this.awaitingSecondClap,
+    required this.level01,
+  });
+
+  bool triggered;
+
+  bool awaitingSecondClap;
+
+  double level01;
+
+  List<Object?> _toList() {
+    return <Object?>[triggered, awaitingSecondClap, level01];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static ClapDetectorEvent decode(Object result) {
+    result as List<Object?>;
+    return ClapDetectorEvent(
+      triggered: result[0]! as bool,
+      awaitingSecondClap: result[1]! as bool,
+      level01: result[2]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! ClapDetectorEvent || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(triggered, other.triggered) &&
+        _deepEquals(awaitingSecondClap, other.awaitingSecondClap) &&
+        _deepEquals(level01, other.level01);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'ClapDetectorEvent(triggered: $triggered, awaitingSecondClap: $awaitingSecondClap, level01: $level01)';
+  }
+}
+
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
   @override
@@ -980,6 +1035,9 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is DeviceStatus) {
       buffer.putUint8(136);
       writeValue(buffer, value.encode());
+    } else if (value is ClapDetectorEvent) {
+      buffer.putUint8(137);
+      writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
     }
@@ -1004,6 +1062,8 @@ class _PigeonCodec extends StandardMessageCodec {
         return CalibrationGyroBatch.decode(readValue(buffer)!);
       case 136:
         return DeviceStatus.decode(readValue(buffer)!);
+      case 137:
+        return ClapDetectorEvent.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -1486,6 +1546,56 @@ class CameraApi {
       binaryMessenger: pigeonVar_binaryMessenger,
       arguments: const <Object?>[],
       decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as String,
+    );
+  }
+
+  /// Starts foreground-only on-device double-clap detection, requesting mic permission if needed.
+  Future<void> startClapListener() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.startClapListener$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Stops double-clap detection and releases the microphone immediately.
+  Future<void> stopClapListener() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.stopClapListener$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Streams double-clap triggers and metered audio levels while the clap listener is running.
+  Stream<ClapDetectorEvent> clapEvents() {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.aimation_camera.CameraApi.clapEvents$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<ClapDetectorEvent>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) =>
+          pigeonVar_event! as ClapDetectorEvent,
     );
   }
 }

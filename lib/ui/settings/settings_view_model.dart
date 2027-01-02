@@ -154,6 +154,14 @@ final class SettingsViewModel extends ChangeNotifier {
   Future<void> setOfflineDepth(bool value) =>
       _updatePrefs(_state.prefs.copyWith(offlineDepth: value), false);
 
+  /// Toggles foreground-only on-device hands-free double-clap detection.
+  Future<void> setHandsFreeClap(bool value) =>
+      _updatePrefs(_state.prefs.copyWith(handsFreeClap: value), false);
+
+  /// Toggles brief 250 ms hardware torch flash when offline recording starts.
+  Future<void> setOfflineFlashTorch(bool value) =>
+      _updatePrefs(_state.prefs.copyWith(offlineFlashTorch: value), false);
+
   Future<void> _updatePrefs(PhoneSendPrefs next, bool affectsHello) async {
     if (_disposed) return;
     _setState(_state.copyWith(prefs: next));

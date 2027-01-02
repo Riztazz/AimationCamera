@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>AImation Camera captures video and lens metadata to stream to AImation Studio.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>AImation Camera listens on-device for a double-clap to start or stop recording hands-free. Audio is never recorded, stored, or sent off your device.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>AImation Camera reads gravity and gyroscope motion to stamp each camera frame.</string>
 	<key>NSLocalNetworkUsageDescription</key>

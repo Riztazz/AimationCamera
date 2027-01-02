@@ -30,6 +30,9 @@ final class SharedPrefsPairingStore implements PairingStore {
   static const _kDim = 'prefs.dimWhileRecording';
   static const _kFlash = 'prefs.flashOnCues';
   static const _kOfflineDepth = 'prefs.offlineDepth';
+  static const _kHandsFreeClap = 'prefs.handsFreeClap';
+  static const _kOfflineCountdown = 'prefs.offlineCountdownSeconds';
+  static const _kOfflineFlashTorch = 'prefs.offlineFlashTorch';
 
   @override
   Future<PairingRecord?> loadPairing() async {
@@ -70,6 +73,11 @@ final class SharedPrefsPairingStore implements PairingStore {
       dimWhileRecording: prefs.getBool(_kDim) ?? false,
       flashOnCues: prefs.getBool(_kFlash) ?? true,
       offlineDepth: prefs.getBool(_kOfflineDepth) ?? false,
+      handsFreeClap: prefs.getBool(_kHandsFreeClap) ?? false,
+      offlineCountdownSeconds: sanitizeOfflineCountdownSeconds(
+        prefs.getInt(_kOfflineCountdown) ?? 0,
+      ),
+      offlineFlashTorch: prefs.getBool(_kOfflineFlashTorch) ?? true,
     );
   }
 
@@ -82,6 +90,12 @@ final class SharedPrefsPairingStore implements PairingStore {
     await prefs.setBool(_kDim, value.dimWhileRecording);
     await prefs.setBool(_kFlash, value.flashOnCues);
     await prefs.setBool(_kOfflineDepth, value.offlineDepth);
+    await prefs.setBool(_kHandsFreeClap, value.handsFreeClap);
+    await prefs.setInt(
+      _kOfflineCountdown,
+      sanitizeOfflineCountdownSeconds(value.offlineCountdownSeconds),
+    );
+    await prefs.setBool(_kOfflineFlashTorch, value.offlineFlashTorch);
   }
 }
 

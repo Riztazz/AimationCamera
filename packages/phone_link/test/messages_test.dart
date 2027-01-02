@@ -94,6 +94,7 @@ void main() {
       'control-ack.json',
       'control-status.json',
       'control-cue.json',
+      'control-trigger.json',
       'control-calibrate.json',
       'control-gyro.json',
       'control-log.json',

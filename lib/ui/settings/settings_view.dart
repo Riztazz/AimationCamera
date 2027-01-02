@@ -109,6 +109,21 @@ final class SettingsView extends StatelessWidget {
               value: prefs.flashOnCues,
               onChanged: (v) => unawaited(viewModel.setFlashOnCues(v)),
             ),
+            StudioToggleRow(
+              key: const Key('settings.handsFreeClapToggle'),
+              title: 'Hands-free double-clap',
+              subtitle: 'Clap twice on Live to start or stop (on-device only, never recorded)',
+              value: prefs.handsFreeClap,
+              onChanged: (v) => unawaited(viewModel.setHandsFreeClap(v)),
+            ),
+            if (state.hasTorch)
+              StudioToggleRow(
+                key: const Key('settings.offlineFlashTorchToggle'),
+                title: 'Flash torch on offline start',
+                subtitle: 'Brief flash when standalone recording starts',
+                value: prefs.offlineFlashTorch,
+                onChanged: (v) => unawaited(viewModel.setOfflineFlashTorch(v)),
+              ),
             if (state.hasDepth)
               StudioToggleRow(
                 key: const Key('settings.offlineDepthToggle'),

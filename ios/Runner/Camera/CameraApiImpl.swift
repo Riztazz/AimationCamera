@@ -14,6 +14,9 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   private let encoder = VideoEncoder()
   private let frameStream = FrameStream()
   private let logStream = LogStream()
+  private lazy var clapListener = ClapListener(
+    log: { [logStream] level, message in logStream.emit(level, message) }
+  )
   private lazy var capture = CameraCaptureSession(
     sampleQueue: queue,
     aimTexture: aimTexture,
@@ -219,6 +222,9 @@ final class CameraApiImpl: CameraApi, @unchecked Sendable {
   func frames() -> AsyncThrowingStream<EncodedFrame, Error> { frameStream.open() }
   func calibrationGyro() -> AsyncThrowingStream<CalibrationGyroBatch, Error> { sensors.openCalibrationStream() }
   func logs() -> AsyncThrowingStream<String, Error> { logStream.open() }
+  func startClapListener() async throws { try await clapListener.start() }
+  func stopClapListener() async throws { await clapListener.stop() }
+  func clapEvents() -> AsyncThrowingStream<ClapDetectorEvent, Error> { clapListener.open() }
 
   private func isCaptureActive() -> Bool {
     activeLock.lock(); defer { activeLock.unlock() }; return captureActive

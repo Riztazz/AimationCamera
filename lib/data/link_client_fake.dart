@@ -45,6 +45,9 @@ final class FakeLinkClient implements LinkClient {
   /// Each calibration gyro batch passed to [sendGyro], oldest first.
   final List<List<pl.GyroSample>> sentGyros = <List<pl.GyroSample>>[];
 
+  /// Each remote trigger passed to [sendTrigger], oldest first.
+  final List<pl.TriggerMessage> sentTriggers = <pl.TriggerMessage>[];
+
   /// Number of [sendTakesList] calls.
   int sentTakesListCount = 0;
 
@@ -188,6 +191,15 @@ final class FakeLinkClient implements LinkClient {
   @override
   Future<Result<void>> sendGyro(List<pl.GyroSample> samples) async {
     sentGyros.add(samples);
+    return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> sendTrigger(
+    pl.TriggerAction action,
+    pl.TriggerSource source,
+  ) async {
+    sentTriggers.add(pl.TriggerMessage(action: action, source: source));
     return const Ok<void>(null);
   }
 

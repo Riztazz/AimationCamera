@@ -6,9 +6,12 @@ import games.reika.aimation.aimation_camera.CalibrationGyroBatch
 import games.reika.aimation.aimation_camera.CameraApi
 import games.reika.aimation.aimation_camera.CameraConfig
 import games.reika.aimation.aimation_camera.CameraControls
+import games.reika.aimation.aimation_camera.ClapDetectorEvent
 import games.reika.aimation.aimation_camera.DeviceStatus
 import games.reika.aimation.aimation_camera.EncodedFrame
 import games.reika.aimation.aimation_camera.LensInfo
+import games.reika.aimation.aimation_camera.camera.audio.AudioPermissionGate
+import games.reika.aimation.aimation_camera.camera.audio.ClapListener
 import games.reika.aimation.aimation_camera.camera.sensors.DeviceTelemetry
 import games.reika.aimation.aimation_camera.camera.sensors.MotionSensors
 import games.reika.aimation.aimation_camera.camera.stream.FrameStream
@@ -24,12 +27,16 @@ import kotlinx.coroutines.withContext
 class CameraApiImpl(
     private val context: Context,
     private val permissionGate: CameraPermissionGate,
+    private val audioPermissionGate: AudioPermissionGate,
     private val aimTexture: AimTexture,
     private val setKeepScreenOn: (Boolean) -> Unit,
 ) : CameraApi {
     private val sensors = MotionSensors(context)
     private val frameStream = FrameStream()
     private val logStream = LogStream()
+    private val clapListener = ClapListener(
+        log = { level, message -> logStream.emit(level, message) },
+    )
     private val capabilityScan = CapabilityScan(context)
     private val capture = CameraCaptureSession(
         context = context,
@@ -127,6 +134,21 @@ class CameraApiImpl(
 
     override fun logs(): Flow<String> = logStream.open()
 
+    override suspend fun startClapListener() {
+        audioPermissionGate.ensureGranted()
+        withContext(Dispatchers.IO) {
+            clapListener.start()
+        }
+    }
+
+    override suspend fun stopClapListener() {
+        withContext(Dispatchers.IO) {
+            clapListener.stop()
+        }
+    }
+
+    override fun clapEvents(): Flow<ClapDetectorEvent> = clapListener.open()
+
     /** Notifies the capture session of Activity resume for API 28 recovery. */
     fun onHostResume() {
         capture.onHostResume()
@@ -135,6 +157,7 @@ class CameraApiImpl(
     /** Releases native camera resources, calibration IMU thread, and screen-on lock on engine teardown. */
     fun dispose() {
         setKeepScreenOn(false)
+        clapListener.stop()
         sensors.setCalibrationGyro(false)
         capture.release()
     }

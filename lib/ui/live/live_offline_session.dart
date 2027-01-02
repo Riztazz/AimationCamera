@@ -58,12 +58,16 @@ extension LiveOfflineSession on LiveViewModel {
         sendImu: prefs.sendImu,
         dimWhileRecording: prefs.dimWhileRecording,
         flashOnCues: prefs.flashOnCues,
+        handsFreeClap: prefs.handsFreeClap,
+        offlineCountdownSeconds: prefs.offlineCountdownSeconds,
+        offlineFlashTorch: prefs.offlineFlashTorch,
         offlineLenses: lenses,
         offlineModes: modes,
         selectedOfflineMode: plan.mode,
       ),
     );
     _startTelemetryTimer(session);
+    unawaited(_syncClapListener());
     _lowStorageSub = _takeStore.lowStorageStops.listen((_) {
       if (_isLive(session) && _state.isRecording) {
         unawaited(
@@ -329,6 +333,7 @@ extension LiveOfflineSession on LiveViewModel {
   Future<void> toggleOfflineTorch() async {
     if (_state.mode != CaptureMode.offline) return;
     if (!_state.allowTorch || !_state.lensHasTorch) return;
+    _cancelOfflineTorchPulse();
     final next = !_state.torchOn;
     final session = _session;
     await _capture.enqueue(() async {
@@ -341,11 +346,54 @@ extension LiveOfflineSession on LiveViewModel {
     });
   }
 
+  /// Selects the offline self-timer duration in seconds (`0`, `3`, `5`, `10`).
+  Future<void> selectOfflineCountdown(int seconds) async {
+    if (_state.mode != CaptureMode.offline ||
+        _state.isRecording ||
+        _state.offlineCountdownRemaining != null) {
+      return;
+    }
+    final sanitized = sanitizeOfflineCountdownSeconds(seconds);
+    if (sanitized == _state.offlineCountdownSeconds) return;
+    _prefs = _prefs.copyWith(offlineCountdownSeconds: sanitized);
+    _setState(_state.copyWith(offlineCountdownSeconds: sanitized));
+    await _store.savePrefs(_prefs);
+  }
+
+  /// Cancels an active offline self-timer countdown without starting a take.
+  void cancelOfflineCountdown() {
+    if (_offlineCountdownTimer == null &&
+        _state.offlineCountdownRemaining == null) {
+      return;
+    }
+    _offlineCountdownTimer?.cancel();
+    _offlineCountdownTimer = null;
+    if (_state.activeCue is CueCountdown) {
+      _cancelCueTimer();
+      _setState(
+        _state.copyWith(
+          clearOfflineCountdownRemaining: true,
+          activeCue: const CueNone(),
+        ),
+      );
+      return;
+    }
+    _setState(_state.copyWith(clearOfflineCountdownRemaining: true));
+  }
+
   /// Starts or stops standalone offline recording into `TakeStore`.
+  ///
+  /// When an offline self-timer preset is active, starts a countdown first;
+  /// invoking again while counting down cancels the countdown.
   Future<void> toggleOfflineRecording() async {
     if (_state.mode != CaptureMode.offline || _state.isFinalizing) return;
     if (_state.isRecording) {
       await stopOfflineRecording();
+    } else if (_offlineCountdownTimer != null ||
+        _state.offlineCountdownRemaining != null) {
+      cancelOfflineCountdown();
+    } else if (_state.offlineCountdownSeconds > 0) {
+      _startOfflineCountdown(_state.offlineCountdownSeconds);
     } else {
       await _startOfflineRecording();
     }
@@ -358,11 +406,13 @@ extension LiveOfflineSession on LiveViewModel {
     _flushTelemetry(notify: false);
     _setState(_state.copyWith(isFinalizing: true));
     _cancelRecTimer();
+    await _restorePendingOfflineTorchPulse();
     final savedTake = await _capture.stopOfflineRecording();
     _recordingTake = null;
     if (_disposed || _session != session) return;
     final notice =
         reason ?? (savedTake != null ? 'Saved $savedTake locally.' : null);
+    _showCue(const CueStop(durationMs: 600));
     _setState(
       _state.copyWith(
         isRecording: false,
@@ -370,6 +420,83 @@ extension LiveOfflineSession on LiveViewModel {
         savedLocallyNotice: notice,
       ),
     );
+  }
+
+  void _startOfflineCountdown(int totalSeconds) {
+    final session = _session;
+    _offlineCountdownTimer?.cancel();
+    var remaining = totalSeconds;
+    _setState(
+      _state.copyWith(
+        offlineCountdownRemaining: remaining,
+        clearSavedLocallyNotice: true,
+      ),
+    );
+    if (remaining <= 3) {
+      _showCue(CueCountdown(remaining, durationMs: 700));
+    }
+    _offlineCountdownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!_isLive(session)) {
+        t.cancel();
+        if (_offlineCountdownTimer == t) _offlineCountdownTimer = null;
+        return;
+      }
+      remaining -= 1;
+      if (remaining > 0) {
+        _setState(_state.copyWith(offlineCountdownRemaining: remaining));
+        if (remaining <= 3) {
+          _showCue(CueCountdown(remaining, durationMs: 700));
+        }
+        return;
+      }
+      t.cancel();
+      if (_offlineCountdownTimer == t) _offlineCountdownTimer = null;
+      _setState(_state.copyWith(clearOfflineCountdownRemaining: true));
+      _showCue(const CueStart(durationMs: 600));
+      unawaited(_startOfflineRecording());
+    });
+  }
+
+  void _pulseOfflineStartTorch(int session) {
+    if (!_prefs.offlineFlashTorch ||
+        !_state.allowTorch ||
+        !_state.lensHasTorch) {
+      return;
+    }
+    _cancelOfflineTorchPulse();
+    final priorTorch = _state.torchOn;
+    _offlineTorchPulseRestore = priorTorch;
+    unawaited(
+      _capture.enqueue(() async {
+        if (!_isLive(session) || _offlineTorchPulseRestore == null) return;
+        await _capture.setControls(CameraControls(torch: !priorTorch));
+      }),
+    );
+    _offlineTorchPulseTimer = Timer(_offlineTorchPulseDuration, () {
+      _offlineTorchPulseTimer = null;
+      if (!_isLive(session)) {
+        _offlineTorchPulseRestore = null;
+        return;
+      }
+      unawaited(_restorePendingOfflineTorchPulse());
+    });
+  }
+
+  void _cancelOfflineTorchPulse() {
+    _offlineTorchPulseTimer?.cancel();
+    _offlineTorchPulseTimer = null;
+    _offlineTorchPulseRestore = null;
+  }
+
+  Future<void> _restorePendingOfflineTorchPulse() async {
+    _offlineTorchPulseTimer?.cancel();
+    _offlineTorchPulseTimer = null;
+    final restore = _offlineTorchPulseRestore;
+    _offlineTorchPulseRestore = null;
+    if (restore == null) return;
+    await _capture.enqueue(() async {
+      await _capture.setControls(CameraControls(torch: restore));
+    });
   }
 
   ({OfflineModeOption mode, bool depthEnabled, int depthFps})
@@ -439,6 +566,7 @@ extension LiveOfflineSession on LiveViewModel {
           _recordingTake = value;
           _startRecTimer();
           _setState(_state.copyWith(isRecording: true, recordingSeconds: 0));
+          _pulseOfflineStartTorch(session);
         case Err(:final message, :final fix):
           _setState(
             _state.copyWith(

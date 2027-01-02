@@ -104,6 +104,16 @@ List<Widget> buildLiveBanners({
       ),
       const SizedBox(height: 10),
     ],
+    if (state.clapError case final error?) ...<Widget>[
+      StudioStatusBanner(
+        key: const Key('live.clapError'),
+        tone: StudioBannerTone.warning,
+        title: 'Double-clap unavailable',
+        message: error.message,
+        fix: error.fix,
+      ),
+      const SizedBox(height: 10),
+    ],
     if (state.isUploading) ...<Widget>[
       LiveUploadBanner(state: state, onCancel: onCancelUpload),
       const SizedBox(height: 10),

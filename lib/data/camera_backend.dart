@@ -60,6 +60,15 @@ abstract interface class CameraBackend {
   /// Stream of native camera lifecycle log lines (`warn:...` or `info:...`).
   Stream<String> get logs;
 
+  /// Starts foreground-only on-device double-clap listening.
+  Future<Result<void>> startClapListener();
+
+  /// Stops double-clap listening and releases the microphone.
+  Future<Result<void>> stopClapListener();
+
+  /// Stream of double-clap triggers and metered audio levels.
+  Stream<ClapDetectorEvent> get clapEvents;
+
   /// Makes the encoder's next frame a key frame, so a take starts at once.
   Future<Result<void>> requestKeyFrame();
 
@@ -200,6 +209,24 @@ final class PigeonCameraBackend implements CameraBackend {
 
   @override
   Stream<String> get logs => _api.logs().handleError((Object _) {});
+
+  @override
+  Future<Result<void>> startClapListener() => _guard(
+    id: 'camera.mic.start',
+    fix: 'Allow microphone access in device Settings and retry.',
+    call: _api.startClapListener,
+  );
+
+  @override
+  Future<Result<void>> stopClapListener() => _guard(
+    id: 'camera.mic.stop',
+    fix: 'Retry stopping hands-free double-clap.',
+    call: _api.stopClapListener,
+  );
+
+  @override
+  Stream<ClapDetectorEvent> get clapEvents =>
+      _api.clapEvents().handleError((Object _) {});
 
   @override
   Future<Result<void>> requestKeyFrame() => _guard(

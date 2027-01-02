@@ -729,6 +729,15 @@ final class _GatedSetCamera implements CameraBackend {
   Stream<String> get logs => _inner.logs;
 
   @override
+  Future<pl.Result<void>> startClapListener() => _inner.startClapListener();
+
+  @override
+  Future<pl.Result<void>> stopClapListener() => _inner.stopClapListener();
+
+  @override
+  Stream<ClapDetectorEvent> get clapEvents => _inner.clapEvents;
+
+  @override
   Future<pl.Result<void>> requestKeyFrame() => _inner.requestKeyFrame();
 
   @override

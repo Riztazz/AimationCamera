@@ -290,6 +290,15 @@ final class _GatedScanCamera implements CameraBackend {
   Stream<String> get logs => _inner.logs;
 
   @override
+  Future<Result<void>> startClapListener() => _inner.startClapListener();
+
+  @override
+  Future<Result<void>> stopClapListener() => _inner.stopClapListener();
+
+  @override
+  Stream<ClapDetectorEvent> get clapEvents => _inner.clapEvents;
+
+  @override
   Future<Result<void>> requestKeyFrame() => _inner.requestKeyFrame();
 
   @override

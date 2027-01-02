@@ -110,6 +110,42 @@ enum CueKind {
   };
 }
 
+/// Phone-to-PC hands-free trigger action in `trigger.action`.
+enum TriggerAction {
+  toggle('toggle'),
+  start('start'),
+  stop('stop');
+
+  /// Canonical JSON string value.
+  final String wire;
+  const TriggerAction(this.wire);
+
+  /// Parses [wire], or returns null when invalid.
+  static TriggerAction? fromWire(String value) => switch (value) {
+    'toggle' => TriggerAction.toggle,
+    'start' => TriggerAction.start,
+    'stop' => TriggerAction.stop,
+    _ => null,
+  };
+}
+
+/// Source that emitted a hands-free trigger in `trigger.source`.
+enum TriggerSource {
+  clap('clap'),
+  phone('phone');
+
+  /// Canonical JSON string value.
+  final String wire;
+  const TriggerSource(this.wire);
+
+  /// Parses [wire], or returns null when invalid.
+  static TriggerSource? fromWire(String value) => switch (value) {
+    'clap' => TriggerSource.clap,
+    'phone' => TriggerSource.phone,
+    _ => null,
+  };
+}
+
 /// Severity level of a forwarded phone log line in `log.level`.
 enum LogLevel {
   debug('debug'),

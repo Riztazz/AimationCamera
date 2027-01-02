@@ -22,6 +22,8 @@ final class FakeCameraBackend implements CameraBackend {
   final StreamController<CalibrationGyroBatch> _calibrationGyro =
       StreamController<CalibrationGyroBatch>.broadcast();
   final StreamController<String> _logs = StreamController<String>.broadcast();
+  final StreamController<ClapDetectorEvent> _clapEvents =
+      StreamController<ClapDetectorEvent>.broadcast();
   final Stopwatch _watch = Stopwatch()..start();
 
   Timer? _timer;
@@ -56,6 +58,18 @@ final class FakeCameraBackend implements CameraBackend {
 
   /// Optional failure returned by [setStreamingPaused] in tests.
   Result<void>? streamingPausedError;
+
+  /// Optional failure returned by [startClapListener] in tests.
+  Result<void>? startClapListenerError;
+
+  /// Whether the fake clap listener is currently active.
+  bool clapListenerActive = false;
+
+  /// Count of [startClapListener] calls received.
+  int startClapListenerCalls = 0;
+
+  /// Count of [stopClapListener] calls received.
+  int stopClapListenerCalls = 0;
 
   /// Count of [setStreamingPaused] calls received.
   int setStreamingPausedCalls = 0;
@@ -249,6 +263,26 @@ final class FakeCameraBackend implements CameraBackend {
   Stream<String> get logs => _logs.stream;
 
   @override
+  Future<Result<void>> startClapListener() async {
+    calls.add('startClapListener');
+    startClapListenerCalls++;
+    if (startClapListenerError case final err?) return err;
+    clapListenerActive = true;
+    return const Ok<void>(null);
+  }
+
+  @override
+  Future<Result<void>> stopClapListener() async {
+    calls.add('stopClapListener');
+    stopClapListenerCalls++;
+    clapListenerActive = false;
+    return const Ok<void>(null);
+  }
+
+  @override
+  Stream<ClapDetectorEvent> get clapEvents => _clapEvents.stream;
+
+  @override
   Future<Result<void>> requestKeyFrame() async {
     calls.add('keyFrame');
     _keyWanted = true;
@@ -294,12 +328,18 @@ final class FakeCameraBackend implements CameraBackend {
     if (!_calibrationGyro.isClosed) _calibrationGyro.add(batch);
   }
 
+  /// Emits one synthetic double-clap detector event in tests.
+  void emitClapEvent(ClapDetectorEvent event) {
+    if (!_clapEvents.isClosed) _clapEvents.add(event);
+  }
+
   /// Releases the internal timer and stream controller.
   Future<void> dispose() async {
     _timer?.cancel();
     await _frames.close();
     await _calibrationGyro.close();
     await _logs.close();
+    await _clapEvents.close();
   }
 
   void _emitFrame() {

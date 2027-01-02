@@ -415,6 +415,12 @@ final class LinkRepository implements LinkClient {
       _sendControl(pl.GyroMessage(samples: samples));
 
   @override
+  Future<Result<void>> sendTrigger(
+    pl.TriggerAction action,
+    pl.TriggerSource source,
+  ) async => _sendControl(pl.TriggerMessage(action: action, source: source));
+
+  @override
   Future<Result<void>> sendTakesList() async =>
       _withClient((link) => link.client.sendTakesList());
 

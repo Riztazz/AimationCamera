@@ -924,6 +924,55 @@ data class DeviceStatus (
     return "DeviceStatus(batteryPercent=$batteryPercent, charging=$charging, thermalState=$thermalState, freeStorageMb=$freeStorageMb)"
   }
 }
+
+/**
+ * One on-device double-clap detector event or metered audio level update.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class ClapDetectorEvent (
+  val triggered: Boolean,
+  val awaitingSecondClap: Boolean,
+  val level01: Double
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): ClapDetectorEvent {
+      val triggered = pigeonVar_list[0] as Boolean
+      val awaitingSecondClap = pigeonVar_list[1] as Boolean
+      val level01 = pigeonVar_list[2] as Double
+      return ClapDetectorEvent(triggered, awaitingSecondClap, level01)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      triggered,
+      awaitingSecondClap,
+      level01,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as ClapDetectorEvent
+    return CameraApiPigeonUtils.deepEquals(this.triggered, other.triggered) && CameraApiPigeonUtils.deepEquals(this.awaitingSecondClap, other.awaitingSecondClap) && CameraApiPigeonUtils.deepEquals(this.level01, other.level01)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.triggered)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.awaitingSecondClap)
+    result = 31 * result + CameraApiPigeonUtils.deepHash(this.level01)
+    return result
+  }
+  override fun toString(): String {
+    return "ClapDetectorEvent(triggered=$triggered, awaitingSecondClap=$awaitingSecondClap, level01=$level01)"
+  }
+}
 private open class CameraApiPigeonCodec : StandardMessageCodec() {
   override fun readValueOfType(type: Byte, buffer: ByteBuffer): Any? {
     return when (type) {
@@ -967,6 +1016,11 @@ private open class CameraApiPigeonCodec : StandardMessageCodec() {
           DeviceStatus.fromList(it)
         }
       }
+      137.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          ClapDetectorEvent.fromList(it)
+        }
+      }
       else -> super.readValueOfType(type, buffer)
     }
   }
@@ -1002,6 +1056,10 @@ private open class CameraApiPigeonCodec : StandardMessageCodec() {
       }
       is DeviceStatus -> {
         stream.write(136)
+        writeValue(stream, value.toList())
+      }
+      is ClapDetectorEvent -> {
+        stream.write(137)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -1165,6 +1223,12 @@ interface CameraApi {
   fun calibrationGyro(): Flow<CalibrationGyroBatch>
   /** Streams native camera lifecycle log lines (`warn:...` or `info:...`) for PhoneLog. */
   fun logs(): Flow<String>
+  /** Starts foreground-only on-device double-clap detection, requesting mic permission if needed. */
+  suspend fun startClapListener()
+  /** Stops double-clap detection and releases the microphone immediately. */
+  suspend fun stopClapListener()
+  /** Streams double-clap triggers and metered audio levels while the clap listener is running. */
+  fun clapEvents(): Flow<ClapDetectorEvent>
 
   companion object {
     private val streamRegistry = CameraApiPigeonStreamRegistry()
@@ -1483,6 +1547,50 @@ interface CameraApi {
         codec,
         if (api == null) null else { _ ->
           api.logs()
+        },
+      )
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aimation_camera.CameraApi.startClapListener$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.startClapListener()
+                listOf(null)
+              } catch (exception: Throwable) {
+                CameraApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aimation_camera.CameraApi.stopClapListener$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.stopClapListener()
+                listOf(null)
+              } catch (exception: Throwable) {
+                CameraApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      streamRegistry.setUpFlowChannel(
+        binaryMessenger,
+        "dev.flutter.pigeon.aimation_camera.CameraApi.clapEvents$separatedMessageChannelSuffix",
+        codec,
+        if (api == null) null else { _ ->
+          api.clapEvents()
         },
       )
     }

@@ -1013,6 +1013,53 @@ struct DeviceStatus: Hashable, CustomStringConvertible {
   }
 }
 
+/// One on-device double-clap detector event or metered audio level update.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct ClapDetectorEvent: Hashable, CustomStringConvertible {
+  var triggered: Bool
+  var awaitingSecondClap: Bool
+  var level01: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> ClapDetectorEvent? {
+    let triggered = pigeonVar_list[0] as! Bool
+    let awaitingSecondClap = pigeonVar_list[1] as! Bool
+    let level01 = pigeonVar_list[2] as! Double
+
+    return ClapDetectorEvent(
+      triggered: triggered,
+      awaitingSecondClap: awaitingSecondClap,
+      level01: level01
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      triggered,
+      awaitingSecondClap,
+      level01,
+    ]
+  }
+  static func == (lhs: ClapDetectorEvent, rhs: ClapDetectorEvent) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return CameraApiPigeonInternal.deepEquals(lhs.triggered, rhs.triggered) && CameraApiPigeonInternal.deepEquals(lhs.awaitingSecondClap, rhs.awaitingSecondClap) && CameraApiPigeonInternal.deepEquals(lhs.level01, rhs.level01)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("ClapDetectorEvent")
+    CameraApiPigeonInternal.deepHash(value: triggered, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: awaitingSecondClap, hasher: &hasher)
+    CameraApiPigeonInternal.deepHash(value: level01, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "ClapDetectorEvent(triggered: \(String(describing: triggered)), awaitingSecondClap: \(String(describing: awaitingSecondClap)), level01: \(String(describing: level01)))"
+  }
+}
+
 private class CameraApiPigeonCodecReader: FlutterStandardReader {
   override func readValue(ofType type: UInt8) -> Any? {
     switch type {
@@ -1032,6 +1079,8 @@ private class CameraApiPigeonCodecReader: FlutterStandardReader {
       return CalibrationGyroBatch.fromList(self.readValue() as! [Any?])
     case 136:
       return DeviceStatus.fromList(self.readValue() as! [Any?])
+    case 137:
+      return ClapDetectorEvent.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
     }
@@ -1063,6 +1112,9 @@ private class CameraApiPigeonCodecWriter: FlutterStandardWriter {
       super.writeValue(value.toList())
     } else if let value = value as? DeviceStatus {
       super.writeByte(136)
+      super.writeValue(value.toList())
+    } else if let value = value as? ClapDetectorEvent {
+      super.writeByte(137)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -1229,6 +1281,12 @@ protocol CameraApi {
   func calibrationGyro() -> AsyncThrowingStream<CalibrationGyroBatch, Error>
   /// Streams native camera lifecycle log lines (`warn:...` or `info:...`) for PhoneLog.
   func logs() -> AsyncThrowingStream<String, Error>
+  /// Starts foreground-only on-device double-clap detection, requesting mic permission if needed.
+  func startClapListener() async throws
+  /// Stops double-clap detection and releases the microphone immediately.
+  func stopClapListener() async throws
+  /// Streams double-clap triggers and metered audio levels while the clap listener is running.
+  func clapEvents() -> AsyncThrowingStream<ClapDetectorEvent, Error>
 }
 
 /// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
@@ -1528,6 +1586,49 @@ class CameraApiSetup {
       onListen: api.map { api in
         { (_: [Any?]) in
           return api.logs()
+        }
+      }
+    )
+    /// Starts foreground-only on-device double-clap detection, requesting mic permission if needed.
+    let startClapListenerChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.startClapListener\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startClapListenerChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.startClapListener()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startClapListenerChannel.setMessageHandler(nil)
+    }
+    /// Stops double-clap detection and releases the microphone immediately.
+    let stopClapListenerChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.aimation_camera.CameraApi.stopClapListener\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      stopClapListenerChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.stopClapListener()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      stopClapListenerChannel.setMessageHandler(nil)
+    }
+    /// Streams double-clap triggers and metered audio levels while the clap listener is running.
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.aimation_camera.CameraApi.clapEvents\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.clapEvents()
         }
       }
     )

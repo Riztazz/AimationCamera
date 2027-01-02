@@ -12,7 +12,7 @@ import 'live_view_model.dart';
 
 /// Live screen: Direction A cinema HUD viewfinder, telemetry or offline controls,
 /// and thumb-friendly bottom dock.
-final class LiveView extends StatelessWidget {
+final class LiveView extends StatefulWidget {
   /// Creates the live screen.
   const LiveView({
     super.key,
@@ -39,6 +39,30 @@ final class LiveView extends StatelessWidget {
   final bool aimHandlesRotation;
 
   @override
+  State<LiveView> createState() => _LiveViewState();
+}
+
+final class _LiveViewState extends State<LiveView> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    unawaited(
+      widget.viewModel.setAppForeground(state == AppLifecycleState.resumed),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final screenSize = MediaQuery.sizeOf(context);
     final isLandscapeScreen = screenSize.width > screenSize.height;
@@ -46,9 +70,9 @@ final class LiveView extends StatelessWidget {
     return PopScope(
       canPop: false,
       child: ListenableBuilder(
-        listenable: viewModel,
+        listenable: widget.viewModel,
         builder: (context, _) {
-          final state = viewModel.state;
+          final state = widget.viewModel.state;
           final isOffline = state.mode == CaptureMode.offline;
           return Stack(
             fit: StackFit.expand,
@@ -74,14 +98,15 @@ final class LiveView extends StatelessWidget {
   Widget _buildBody(LiveState state, {required bool isOffline}) {
     final banners = buildLiveBanners(
       state: state,
-      onCancelUpload: () => unawaited(viewModel.cancelUpload()),
-      onStopAndSaveLocally: () => unawaited(viewModel.stopAndSaveLocally()),
+      onCancelUpload: () => unawaited(widget.viewModel.cancelUpload()),
+      onStopAndSaveLocally: () =>
+          unawaited(widget.viewModel.stopAndSaveLocally()),
     );
     final panel = isOffline
         ? LiveOfflineControls(
             state: state,
-            viewModel: viewModel,
-            onOpenSettings: onOpenSettings,
+            viewModel: widget.viewModel,
+            onOpenSettings: widget.onOpenSettings,
           )
         : LiveTelemetrySection(state: state);
 
@@ -97,7 +122,7 @@ final class LiveView extends StatelessWidget {
                 flex: 6,
                 child: LiveAimBox(
                   state: state,
-                  handlesCropAndRotation: aimHandlesRotation,
+                  handlesCropAndRotation: widget.aimHandlesRotation,
                 ),
               ),
               const SizedBox(width: 10),
@@ -116,7 +141,7 @@ final class LiveView extends StatelessWidget {
 
         final bannerCount = banners.length ~/ 2;
         final minPortraitHeight =
-            (isOffline ? 500.0 : 320.0) + bannerCount * 140.0;
+            (isOffline ? 560.0 : 320.0) + bannerCount * 140.0;
         if (constraints.maxHeight < minPortraitHeight) {
           return SingleChildScrollView(
             child: Column(
@@ -127,7 +152,7 @@ final class LiveView extends StatelessWidget {
                   height: isOffline ? 220 : 260,
                   child: LiveAimBox(
                     state: state,
-                    handlesCropAndRotation: aimHandlesRotation,
+                    handlesCropAndRotation: widget.aimHandlesRotation,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -144,7 +169,7 @@ final class LiveView extends StatelessWidget {
             Expanded(
               child: LiveAimBox(
                 state: state,
-                handlesCropAndRotation: aimHandlesRotation,
+                handlesCropAndRotation: widget.aimHandlesRotation,
               ),
             ),
             const SizedBox(height: 10),
@@ -161,16 +186,16 @@ final class LiveView extends StatelessWidget {
         Expanded(
           child: StudioActionButton(
             label: 'Settings',
-            onPressed: onOpenSettings,
+            onPressed: widget.onOpenSettings,
           ),
         ),
-        if (onOpenTakes != null) ...<Widget>[
+        if (widget.onOpenTakes != null) ...<Widget>[
           const SizedBox(width: 8),
           Expanded(
             child: StudioActionButton(
               key: const Key('live.takesButton'),
               label: 'Takes',
-              onPressed: state.isRecording ? null : onOpenTakes,
+              onPressed: state.isRecording ? null : widget.onOpenTakes,
             ),
           ),
         ],
@@ -193,24 +218,25 @@ final class LiveView extends StatelessWidget {
     return Row(
       children: <Widget>[
         Expanded(
-          child: onOpenTakes != null
+          child: widget.onOpenTakes != null
               ? StudioActionButton(
                   key: const Key('live.takesButton'),
                   label: 'Takes',
-                  onPressed: state.isRecording ? null : onOpenTakes,
+                  onPressed: state.isRecording ? null : widget.onOpenTakes,
                 )
               : StudioActionButton(
                   label: 'Settings',
-                  onPressed: onOpenSettings,
+                  onPressed: widget.onOpenSettings,
                 ),
         ),
         const SizedBox(width: 14),
         StudioShutterButton(
           key: const Key('offline.recordButton'),
-          isRecording: state.isRecording,
+          isRecording:
+              state.isRecording || state.offlineCountdownRemaining != null,
           isBusy: state.isFinalizing,
           size: 64,
-          onPressed: () => unawaited(viewModel.toggleOfflineRecording()),
+          onPressed: () => unawaited(widget.viewModel.toggleOfflineRecording()),
         ),
         const SizedBox(width: 14),
         Expanded(
@@ -227,7 +253,7 @@ final class LiveView extends StatelessWidget {
   }
 
   Future<void> _disconnect() async {
-    await viewModel.disconnect();
-    onDisconnected();
+    await widget.viewModel.disconnect();
+    widget.onDisconnected();
   }
 }

@@ -20,10 +20,12 @@ import 'live_state.dart';
 
 export 'live_state.dart';
 
+part 'live_clap_session.dart';
 part 'live_link_events.dart';
 part 'live_offline_session.dart';
 
 const _defaultCueDuration = Duration(milliseconds: 600);
+const _offlineTorchPulseDuration = Duration(milliseconds: 250);
 const _defaultTelemetryInterval = Duration(milliseconds: 250);
 const _offlineStatusInterval = Duration(seconds: 1);
 const _torchOptOutRefusal = RefusedSetting(
@@ -76,10 +78,14 @@ final class LiveViewModel extends ChangeNotifier {
   PhoneSendPrefs _prefs = const PhoneSendPrefs();
   StreamSubscription<LinkEvent>? _linkSub;
   StreamSubscription<String>? _lowStorageSub;
+  StreamSubscription<ClapDetectorEvent>? _clapSub;
   Timer? _recTimer;
   Timer? _cueTimer;
   Timer? _telemetryTimer;
   Timer? _offlineStatusTimer;
+  Timer? _offlineCountdownTimer;
+  Timer? _offlineTorchPulseTimer;
+  bool? _offlineTorchPulseRestore;
 
   String? _recordingTake;
   int? _lastFrameIndex;
@@ -87,6 +93,9 @@ final class LiveViewModel extends ChangeNotifier {
   bool _stopped = true;
   bool _disconnecting = false;
   bool _disposed = false;
+  bool _appForeground = true;
+  bool _clapStarting = false;
+  bool _clapRunning = false;
 
   // 4 Hz telemetry coalescing accumulators.
   int _pendingFrameCount = 0;
@@ -138,11 +147,15 @@ final class LiveViewModel extends ChangeNotifier {
         sendImu: prefs.sendImu,
         dimWhileRecording: prefs.dimWhileRecording,
         flashOnCues: prefs.flashOnCues,
+        handsFreeClap: prefs.handsFreeClap,
+        offlineCountdownSeconds: prefs.offlineCountdownSeconds,
+        offlineFlashTorch: prefs.offlineFlashTorch,
       ),
     );
     _startTelemetryTimer(session);
     _capture.startCameraLogs(_onCameraLog);
     _linkSub = _link.events.listen(_onLinkEvent);
+    unawaited(_syncClapListener());
 
     final welcome = _link.lastWelcome;
     final linkError = _link.lastError;
@@ -246,8 +259,13 @@ final class LiveViewModel extends ChangeNotifier {
         sendImu: prefs.sendImu,
         dimWhileRecording: prefs.dimWhileRecording,
         flashOnCues: prefs.flashOnCues,
+        handsFreeClap: prefs.handsFreeClap,
+        offlineCountdownSeconds: prefs.offlineCountdownSeconds,
+        offlineFlashTorch: prefs.offlineFlashTorch,
+        clearClapError: !prefs.handsFreeClap,
       ),
     );
+    await _syncClapListener();
     if (_state.mode == CaptureMode.offline &&
         !_state.isRecording &&
         _state.lensHasDepth &&
@@ -266,8 +284,10 @@ final class LiveViewModel extends ChangeNotifier {
       _session++;
       _recordingTake = null;
       _cancelAllTimers();
+      _stopClapListenerNow();
       _stopLink();
       _stopLowStorage();
+      await _restorePendingOfflineTorchPulse();
       final wasOffline = _state.mode == CaptureMode.offline;
       _setState(
         _state.copyWith(
@@ -275,6 +295,7 @@ final class LiveViewModel extends ChangeNotifier {
           isFinalizing: false,
           isUploading: false,
           clearUploadingTake: true,
+          clearOfflineCountdownRemaining: true,
           canStopAndSaveLocally: false,
           activeCue: const CueNone(),
           disconnectedReason: wasOffline ? null : 'Disconnected by user.',
@@ -305,6 +326,7 @@ final class LiveViewModel extends ChangeNotifier {
     _telemetryDirty = false;
     _preDepthOfflineMode = null;
     _cancelAllTimers();
+    _stopClapListenerNow();
     _stopLink();
     _stopLowStorage();
     _capture.stopFrames();
@@ -622,6 +644,10 @@ final class LiveViewModel extends ChangeNotifier {
     _telemetryTimer = null;
     _offlineStatusTimer?.cancel();
     _offlineStatusTimer = null;
+    _offlineCountdownTimer?.cancel();
+    _offlineCountdownTimer = null;
+    _offlineTorchPulseTimer?.cancel();
+    _offlineTorchPulseTimer = null;
   }
 
   void _stopLink() {
@@ -649,6 +675,7 @@ final class LiveViewModel extends ChangeNotifier {
     _session++;
     _recordingTake = null;
     _cancelAllTimers();
+    _stopClapListenerNow();
     _stopLink();
     _stopLowStorage();
     if (_ownsCapture) {

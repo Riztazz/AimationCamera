@@ -67,6 +67,30 @@ Result<ControlMessage> parseCue(Map<String, Object?> obj) {
   );
 }
 
+/// Parses a `trigger` JSON object into [TriggerMessage].
+Result<ControlMessage> parseTrigger(Map<String, Object?> obj) {
+  final action = requireEnum(
+    obj,
+    'action',
+    TriggerAction.fromWire,
+    "'toggle', 'start', or 'stop'",
+  );
+  if (action case final Err<Object?> err) return err.retype();
+  final source = requireEnum(
+    obj,
+    'source',
+    TriggerSource.fromWire,
+    "'clap' or 'phone'",
+  );
+  if (source case final Err<Object?> err) return err.retype();
+  return Ok(
+    TriggerMessage(
+      action: (action as Ok<TriggerAction>).value,
+      source: (source as Ok<TriggerSource>).value,
+    ),
+  );
+}
+
 /// Parses a `calibrate` JSON object into [CalibrateMessage].
 Result<ControlMessage> parseCalibrate(Map<String, Object?> obj) {
   final cmdId = requireCmdId(obj);

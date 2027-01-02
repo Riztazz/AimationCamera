@@ -17,6 +17,13 @@ const protocolVersion = linkProtocol;
 /// Short SHA of the pinned `shared/` submodule, passed via `--dart-define`.
 const sharedPin = String.fromEnvironment('SHARED_PIN', defaultValue: 'unknown');
 
+/// Allowed offline self-timer presets in whole seconds.
+const offlineCountdownPresets = <int>[0, 3, 5, 10];
+
+/// Sanitizes a persisted offline self-timer value to one of [offlineCountdownPresets].
+int sanitizeOfflineCountdownSeconds(int value) =>
+    offlineCountdownPresets.contains(value) ? value : 0;
+
 /// User-toggled switches on the Settings screen.
 final class PhoneSendPrefs {
   /// Creates phone preferences with Design 451 defaults.
@@ -27,6 +34,9 @@ final class PhoneSendPrefs {
     this.dimWhileRecording = false,
     this.flashOnCues = true,
     this.offlineDepth = false,
+    this.handsFreeClap = false,
+    this.offlineCountdownSeconds = 0,
+    this.offlineFlashTorch = true,
   });
 
   /// Whether per-frame camera intrinsics are advertised and sent.
@@ -47,6 +57,15 @@ final class PhoneSendPrefs {
   /// Whether offline local recording enables LiDAR depth on `back-wide`.
   final bool offlineDepth;
 
+  /// Whether foreground-only on-device double-clap detection is enabled (opt-in, default false).
+  final bool handsFreeClap;
+
+  /// Offline self-timer duration in seconds (0, 3, 5, or 10).
+  final int offlineCountdownSeconds;
+
+  /// Whether offline recording flashes the hardware torch briefly on start.
+  final bool offlineFlashTorch;
+
   /// Returns a copy with selected fields replaced.
   PhoneSendPrefs copyWith({
     bool? sendCameraMatrix,
@@ -55,6 +74,9 @@ final class PhoneSendPrefs {
     bool? dimWhileRecording,
     bool? flashOnCues,
     bool? offlineDepth,
+    bool? handsFreeClap,
+    int? offlineCountdownSeconds,
+    bool? offlineFlashTorch,
   }) => PhoneSendPrefs(
     sendCameraMatrix: sendCameraMatrix ?? this.sendCameraMatrix,
     sendImu: sendImu ?? this.sendImu,
@@ -62,6 +84,11 @@ final class PhoneSendPrefs {
     dimWhileRecording: dimWhileRecording ?? this.dimWhileRecording,
     flashOnCues: flashOnCues ?? this.flashOnCues,
     offlineDepth: offlineDepth ?? this.offlineDepth,
+    handsFreeClap: handsFreeClap ?? this.handsFreeClap,
+    offlineCountdownSeconds: offlineCountdownSeconds != null
+        ? sanitizeOfflineCountdownSeconds(offlineCountdownSeconds)
+        : this.offlineCountdownSeconds,
+    offlineFlashTorch: offlineFlashTorch ?? this.offlineFlashTorch,
   );
 }
 

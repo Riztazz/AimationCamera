@@ -51,6 +51,7 @@ Result<ControlMessage> parseControlMessageText(String text) {
     'ack' => parseAck(decoded),
     'status' => parseStatus(decoded),
     'cue' => parseCue(decoded),
+    'trigger' => parseTrigger(decoded),
     'calibrate' => parseCalibrate(decoded),
     'gyro' => parseGyro(decoded),
     'log' => parseLog(decoded),

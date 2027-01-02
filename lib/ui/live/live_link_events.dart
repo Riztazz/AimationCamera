@@ -205,6 +205,7 @@ extension _LiveLinkEvents on LiveViewModel {
         _stopped = true;
         _session++;
         _cancelRecTimer();
+        _stopClapListenerNow();
         _telemetryTimer?.cancel();
         _telemetryTimer = null;
         unawaited(_capture.stopSession());

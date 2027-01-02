@@ -40,6 +40,14 @@ final class LiveState {
     this.sendImu = true,
     this.dimWhileRecording = false,
     this.flashOnCues = true,
+    this.handsFreeClap = false,
+    this.clapListening = false,
+    this.clapAwaitingSecond = false,
+    this.clapLevel01 = 0.0,
+    this.clapError,
+    this.offlineCountdownSeconds = 0,
+    this.offlineCountdownRemaining,
+    this.offlineFlashTorch = true,
     this.waitingSeconds = 0.0,
     this.droppedFrames = 0,
     this.batteryPercent,
@@ -161,6 +169,30 @@ final class LiveState {
 
   /// Whether visual cues flash full screen.
   final bool flashOnCues;
+
+  /// Whether hands-free double-clap detection is enabled in Settings.
+  final bool handsFreeClap;
+
+  /// Whether the native microphone clap listener is currently active in the foreground.
+  final bool clapListening;
+
+  /// Whether a validated first clap is awaiting a second clap.
+  final bool clapAwaitingSecond;
+
+  /// Metered microphone peak level in `[0.0, 1.0]` while listening.
+  final double clapLevel01;
+
+  /// Non-blocking notice when microphone access for double-clap failed or was denied.
+  final ({String message, String fix})? clapError;
+
+  /// Selected offline self-timer preset in seconds (`0`, `3`, `5`, `10`).
+  final int offlineCountdownSeconds;
+
+  /// Active offline self-timer countdown remaining in seconds, or null when idle.
+  final int? offlineCountdownRemaining;
+
+  /// Whether offline recording flashes the hardware torch briefly on start.
+  final bool offlineFlashTorch;
 
   /// Seconds of encoded frames queued in spool waiting to send.
   final double waitingSeconds;
@@ -299,6 +331,16 @@ final class LiveState {
     bool? sendImu,
     bool? dimWhileRecording,
     bool? flashOnCues,
+    bool? handsFreeClap,
+    bool? clapListening,
+    bool? clapAwaitingSecond,
+    double? clapLevel01,
+    ({String message, String fix})? clapError,
+    bool clearClapError = false,
+    int? offlineCountdownSeconds,
+    int? offlineCountdownRemaining,
+    bool clearOfflineCountdownRemaining = false,
+    bool? offlineFlashTorch,
     double? waitingSeconds,
     int? droppedFrames,
     int? batteryPercent,
@@ -364,6 +406,17 @@ final class LiveState {
     sendImu: sendImu ?? this.sendImu,
     dimWhileRecording: dimWhileRecording ?? this.dimWhileRecording,
     flashOnCues: flashOnCues ?? this.flashOnCues,
+    handsFreeClap: handsFreeClap ?? this.handsFreeClap,
+    clapListening: clapListening ?? this.clapListening,
+    clapAwaitingSecond: clapAwaitingSecond ?? this.clapAwaitingSecond,
+    clapLevel01: clapLevel01 ?? this.clapLevel01,
+    clapError: clearClapError ? null : (clapError ?? this.clapError),
+    offlineCountdownSeconds:
+        offlineCountdownSeconds ?? this.offlineCountdownSeconds,
+    offlineCountdownRemaining: clearOfflineCountdownRemaining
+        ? null
+        : (offlineCountdownRemaining ?? this.offlineCountdownRemaining),
+    offlineFlashTorch: offlineFlashTorch ?? this.offlineFlashTorch,
     waitingSeconds: waitingSeconds ?? this.waitingSeconds,
     droppedFrames: droppedFrames ?? this.droppedFrames,
     batteryPercent: clearBattery

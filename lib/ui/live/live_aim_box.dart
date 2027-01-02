@@ -117,8 +117,9 @@ final class LiveAimBox extends StatelessWidget {
   }
 
   Widget _buildTopLeftPill(StudioTokens tokens, {required bool isOffline}) {
+    final Widget primary;
     if (state.isRecording) {
-      return StudioPill(
+      primary = StudioPill(
         label: 'REC ${state.formattedRecordingTime}',
         tone: StudioPillTone.danger,
         filled: true,
@@ -127,19 +128,45 @@ final class LiveAimBox extends StatelessWidget {
             ? Colors.white
             : Colors.white.withAlpha(0x66),
       );
-    }
-    if (isOffline) {
-      return StudioPill(
+    } else if (state.offlineCountdownRemaining case final sec?) {
+      primary = StudioPill(
+        key: const Key('live.countdownBadge'),
+        label: 'TIMER ${sec}s',
+        tone: StudioPillTone.warning,
+        filled: true,
+        monospace: true,
+      );
+    } else if (isOffline) {
+      primary = StudioPill(
         label: 'OFFLINE',
         tone: StudioPillTone.hud,
         monospace: true,
         dotColor: tokens.warning,
       );
+    } else {
+      primary = StudioPill(
+        label: state.pcName,
+        tone: StudioPillTone.hud,
+        dotColor: tokens.success,
+      );
     }
-    return StudioPill(
-      label: state.pcName,
-      tone: StudioPillTone.hud,
-      dotColor: tokens.success,
+    if (!state.clapListening) return primary;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        primary,
+        const SizedBox(width: 6),
+        StudioPill(
+          key: const Key('live.clapBadge'),
+          label: state.clapAwaitingSecond ? 'CLAP 1/2' : 'CLAP',
+          tone: state.clapAwaitingSecond
+              ? StudioPillTone.warning
+              : StudioPillTone.hud,
+          filled: state.clapAwaitingSecond,
+          monospace: true,
+          dotColor: state.clapAwaitingSecond ? Colors.white : tokens.success,
+        ),
+      ],
     );
   }
 

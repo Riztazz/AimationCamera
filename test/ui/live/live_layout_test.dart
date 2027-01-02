@@ -217,14 +217,25 @@ void main() {
       );
       await tester.pump();
 
+      await tester.ensureVisible(find.text('1/250'));
       await tester.tap(find.text('1/250'));
       await tester.pump();
       expect(vm.state.selectedShutterIndex, 2);
 
+      await tester.ensureVisible(find.text('3s'));
+      await tester.tap(find.text('3s'));
+      await tester.pump();
+      expect(vm.state.offlineCountdownSeconds, 3);
+      await tester.tap(find.text('Off'));
+      await tester.pump();
+      expect(vm.state.offlineCountdownSeconds, 0);
+
+      await tester.ensureVisible(find.byKey(const Key('offline.torchToggle')));
       await tester.tap(find.byKey(const Key('offline.torchToggle')));
       await tester.pump();
       expect(vm.state.torchOn, isTrue);
 
+      await tester.ensureVisible(find.byKey(const Key('offline.depthToggle')));
       await tester.tap(find.byKey(const Key('offline.depthToggle')));
       await tester.pumpAndSettle();
       expect(vm.state.depthEnabled, isTrue);

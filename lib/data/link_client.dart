@@ -90,6 +90,12 @@ abstract interface class LinkClient {
   /// Sends a batch of 100 Hz calibration gyroscope samples as a `gyro` message.
   Future<Result<void>> sendGyro(List<pl.GyroSample> samples);
 
+  /// Sends a stateless remote recording [action] triggered by [source] on the phone.
+  Future<Result<void>> sendTrigger(
+    pl.TriggerAction action,
+    pl.TriggerSource source,
+  );
+
   /// Sends the current locally stored takes list as `takesList`.
   Future<Result<void>> sendTakesList();
 

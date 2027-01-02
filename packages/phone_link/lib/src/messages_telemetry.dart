@@ -99,6 +99,22 @@ final class CueMessage extends ControlMessage {
   };
 }
 
+/// Phone-to-PC hands-free recording trigger message.
+final class TriggerMessage extends ControlMessage {
+  final TriggerAction action;
+  final TriggerSource source;
+  const TriggerMessage({
+    this.action = TriggerAction.toggle,
+    this.source = TriggerSource.clap,
+  });
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{
+    'type': 'trigger',
+    'action': action.wire,
+    'source': source.wire,
+  };
+}
+
 /// PC calibration toggle command.
 final class CalibrateMessage extends ControlMessage {
   final int cmdId;

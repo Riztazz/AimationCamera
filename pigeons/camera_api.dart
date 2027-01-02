@@ -178,6 +178,19 @@ class DeviceStatus {
   final int freeStorageMb;
 }
 
+/// One on-device double-clap detector event or metered audio level update.
+class ClapDetectorEvent {
+  ClapDetectorEvent({
+    required this.triggered,
+    required this.awaitingSecondClap,
+    required this.level01,
+  });
+
+  final bool triggered;
+  final bool awaitingSecondClap;
+  final double level01;
+}
+
 /// Host API implemented in Swift on iOS for the C1 hardware probe.
 @HostApi()
 abstract class ProbeHostApi {
@@ -270,4 +283,15 @@ abstract class CameraApi {
 
   /// Streams native camera lifecycle log lines (`warn:...` or `info:...`) for PhoneLog.
   Stream<String> logs();
+
+  /// Starts foreground-only on-device double-clap detection, requesting mic permission if needed.
+  @async
+  void startClapListener();
+
+  /// Stops double-clap detection and releases the microphone immediately.
+  @async
+  void stopClapListener();
+
+  /// Streams double-clap triggers and metered audio levels while the clap listener is running.
+  Stream<ClapDetectorEvent> clapEvents();
 }
