@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:aimation_camera/data/camera_api.g.dart';
 import 'package:aimation_camera/data/camera_backend.dart';
 import 'package:aimation_camera/data/camera_models.dart';
@@ -198,4 +200,76 @@ void main() {
       await link.dispose();
     },
   );
+
+  test('OS mic permission dialog inactive dip preserves denial error without looping and does not race allow', () async {
+    // Case 1: denied while app is inactive during the system permission prompt.
+    final gateDenied = Completer<void>();
+    final cameraDenied =
+        FakeCameraBackend(frameInterval: const Duration(hours: 1))
+          ..startClapListenerGate = gateDenied
+          ..startClapListenerError = const Err<void>(
+            id: 'camera.mic.permission',
+            message: 'Microphone permission was denied.',
+            fix: 'Allow microphone access in Settings.',
+          );
+    final linkDenied = FakeLinkClient();
+    final vmDenied = LiveViewModel(
+      camera: cameraDenied,
+      link: linkDenied,
+      store: MemoryPairingStore(
+        prefs: const PhoneSendPrefs(handsFreeClap: true),
+      ),
+    );
+    await vmDenied.start();
+    await Future<void>.delayed(Duration.zero);
+    expect(cameraDenied.startClapListenerCalls, 1);
+
+    await vmDenied.setAppForeground(false);
+    expect(cameraDenied.stopClapListenerCalls, 0);
+    gateDenied.complete();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      vmDenied.state.clapError?.message,
+      contains('Microphone permission'),
+    );
+    await vmDenied.setAppForeground(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(cameraDenied.startClapListenerCalls, 1);
+
+    await vmDenied.disconnect();
+    vmDenied.dispose();
+    await cameraDenied.dispose();
+    await linkDenied.dispose();
+
+    // Case 2: allowed while app dipped inactive and resumed before prompt completed.
+    final gateAllowed = Completer<void>();
+    final cameraAllowed = FakeCameraBackend(
+      frameInterval: const Duration(hours: 1),
+    )..startClapListenerGate = gateAllowed;
+    final linkAllowed = FakeLinkClient();
+    final vmAllowed = LiveViewModel(
+      camera: cameraAllowed,
+      link: linkAllowed,
+      store: MemoryPairingStore(
+        prefs: const PhoneSendPrefs(handsFreeClap: true),
+      ),
+    );
+    await vmAllowed.start();
+    await Future<void>.delayed(Duration.zero);
+
+    await vmAllowed.setAppForeground(false);
+    await vmAllowed.setAppForeground(true);
+    gateAllowed.complete();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(vmAllowed.state.clapListening, isTrue);
+    expect(cameraAllowed.clapListenerActive, isTrue);
+    expect(cameraAllowed.stopClapListenerCalls, 0);
+
+    await vmAllowed.disconnect();
+    vmAllowed.dispose();
+    await cameraAllowed.dispose();
+    await linkAllowed.dispose();
+  });
 }

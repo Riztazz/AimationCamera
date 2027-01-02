@@ -62,6 +62,9 @@ final class FakeCameraBackend implements CameraBackend {
   /// Optional failure returned by [startClapListener] in tests.
   Result<void>? startClapListenerError;
 
+  /// Optional gate awaited by [startClapListener] before returning.
+  Completer<void>? startClapListenerGate;
+
   /// Whether the fake clap listener is currently active.
   bool clapListenerActive = false;
 
@@ -266,6 +269,8 @@ final class FakeCameraBackend implements CameraBackend {
   Future<Result<void>> startClapListener() async {
     calls.add('startClapListener');
     startClapListenerCalls++;
+    final gate = startClapListenerGate;
+    if (gate != null) await gate.future;
     if (startClapListenerError case final err?) return err;
     clapListenerActive = true;
     return const Ok<void>(null);

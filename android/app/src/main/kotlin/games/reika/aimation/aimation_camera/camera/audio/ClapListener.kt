@@ -96,26 +96,24 @@ class ClapListener(
 
     /** Stops the microphone listener and releases [AudioRecord] immediately. */
     fun stop() {
-        val recordToStop: AudioRecord?
-        val threadToJoin: Thread?
         synchronized(runLock) {
             running.set(false)
-            recordToStop = audioRecord
+            val recordToStop = audioRecord
             audioRecord = null
-            threadToJoin = workerThread
+            val threadToJoin = workerThread
             workerThread = null
-        }
-        try {
-            recordToStop?.stop()
-        } catch (_: IllegalStateException) {
-        }
-        if (threadToJoin != null && threadToJoin !== Thread.currentThread()) {
             try {
-                threadToJoin.join(500L)
-            } catch (_: InterruptedException) {
+                recordToStop?.stop()
+            } catch (_: IllegalStateException) {
             }
+            if (threadToJoin != null && threadToJoin !== Thread.currentThread()) {
+                try {
+                    threadToJoin.join(500L)
+                } catch (_: InterruptedException) {
+                }
+            }
+            recordToStop?.release()
         }
-        recordToStop?.release()
     }
 
     private fun runLoop(record: AudioRecord, sampleRate: Int, chunkShorts: Int) {
@@ -130,12 +128,10 @@ class ClapListener(
             } catch (_: IllegalStateException) {
                 break
             }
-            if (read <= 0) {
-                if (read == AudioRecord.ERROR_INVALID_OPERATION ||
-                    read == AudioRecord.ERROR_DEAD_OBJECT
-                ) {
-                    break
-                }
+            if (read < 0) {
+                break
+            }
+            if (read == 0) {
                 continue
             }
             val result = detector.processPcm16(buffer, read)

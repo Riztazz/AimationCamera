@@ -1,6 +1,12 @@
 import AVFoundation
 import Foundation
 
+/// Per-tap throttle state owned exclusively by the CoreAudio tap callback thread.
+private final class TapEmitState {
+  var lastEmitTime: CFAbsoluteTime = 0
+  var lastAwaiting = false
+}
+
 /// Foreground-only on-device double-clap audio listener backed by `AVAudioEngine`.
 ///
 /// Audio samples are analyzed in-memory by `ClapDetector` and discarded immediately:
@@ -16,8 +22,6 @@ final class ClapListener: @unchecked Sendable {
   private var engine: AVAudioEngine?
   private var detector: ClapDetector?
   private var armed = false
-  private var lastEmitTime: CFAbsoluteTime = 0
-  private var lastAwaiting = false
   private var interruptionObserver: NSObjectProtocol?
 
   init(log: @escaping (String, String) -> Void = { _, msg in NSLog("%@", msg) }) {
@@ -35,7 +39,15 @@ final class ClapListener: @unchecked Sendable {
     if let observer = interruptionObserver {
       NotificationCenter.default.removeObserver(observer)
     }
-    stopSync()
+    if let existing = engine {
+      existing.inputNode.removeTap(onBus: 0)
+      existing.stop()
+      engine = nil
+      try? AVAudioSession.sharedInstance().setActive(
+        false,
+        options: [.notifyOthersOnDeactivation]
+      )
+    }
   }
 
   /// Opens the event stream Dart listens to; any prior stream finishes cleanly.
@@ -63,7 +75,11 @@ final class ClapListener: @unchecked Sendable {
       )
     }
     try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-      queue.async {
+      queue.async { [weak self] in
+        guard let self else {
+          cont.resume()
+          return
+        }
         do {
           try self.startEngineLocked()
           cont.resume()
@@ -77,17 +93,10 @@ final class ClapListener: @unchecked Sendable {
   /// Stops double-clap detection and releases the audio input immediately.
   func stop() async {
     await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-      queue.async {
-        self.stopEngineLocked(deactivateSession: true)
+      queue.async { [weak self] in
+        self?.stopEngineLocked(deactivateSession: true)
         cont.resume()
       }
-    }
-  }
-
-  /// Synchronous stop for `deinit`.
-  func stopSync() {
-    queue.sync {
-      self.stopEngineLocked(deactivateSession: true)
     }
   }
 
@@ -143,12 +152,11 @@ final class ClapListener: @unchecked Sendable {
     }
 
     let clapDetector = ClapDetector(sampleRateHz: format.sampleRate)
+    let tapState = TapEmitState()
     detector = clapDetector
-    lastEmitTime = 0
-    lastAwaiting = false
 
     input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-      self?.processTapBuffer(buffer, detector: clapDetector)
+      self?.processTapBuffer(buffer, detector: clapDetector, tapState: tapState)
     }
 
     do {
@@ -176,7 +184,6 @@ final class ClapListener: @unchecked Sendable {
       engine = nil
     }
     detector = nil
-    lastAwaiting = false
     if deactivateSession {
       try? AVAudioSession.sharedInstance().setActive(
         false,
@@ -185,7 +192,11 @@ final class ClapListener: @unchecked Sendable {
     }
   }
 
-  private func processTapBuffer(_ buffer: AVAudioPCMBuffer, detector: ClapDetector) {
+  private func processTapBuffer(
+    _ buffer: AVAudioPCMBuffer,
+    detector: ClapDetector,
+    tapState: TapEmitState
+  ) {
     guard let channelData = buffer.floatChannelData else { return }
     let count = Int(buffer.frameLength)
     guard count > 0 else { return }
@@ -194,10 +205,10 @@ final class ClapListener: @unchecked Sendable {
     let awaiting = detector.awaitingSecondClap
     let triggered = result.event == .doubleClapTriggered
     let now = CFAbsoluteTimeGetCurrent()
-    let shouldEmit = triggered || awaiting != lastAwaiting || (now - lastEmitTime) >= 0.066
+    let shouldEmit = triggered || awaiting != tapState.lastAwaiting || (now - tapState.lastEmitTime) >= 0.066
     guard shouldEmit else { return }
-    lastEmitTime = now
-    lastAwaiting = awaiting
+    tapState.lastEmitTime = now
+    tapState.lastAwaiting = awaiting
     emit(ClapDetectorEvent(
       triggered: triggered,
       awaitingSecondClap: awaiting,
@@ -210,20 +221,21 @@ final class ClapListener: @unchecked Sendable {
       let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
       let type = AVAudioSession.InterruptionType(rawValue: rawType)
     else { return }
-    queue.async {
-      guard self.armed else { return }
+    let rawOpts = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+    queue.async { [weak self] in
+      guard let self, self.armed else { return }
       switch type {
       case .began:
         self.engine?.pause()
         self.log("warn", "clap: iOS audio session interrupted")
       case .ended:
-        let rawOpts = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
         let opts = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
         if opts.contains(.shouldResume) {
           do {
             try AVAudioSession.sharedInstance().setActive(true)
-            try self.engine?.start()
+            // Reset detector while the engine is paused so the tap callback cannot race reset().
             self.detector?.reset()
+            try self.engine?.start()
             self.log("info", "clap: iOS audio session resumed")
           } catch {
             self.log("warn", "clap: resume failed: \(error.localizedDescription)")

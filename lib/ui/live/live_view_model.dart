@@ -262,7 +262,7 @@ final class LiveViewModel extends ChangeNotifier {
         handsFreeClap: prefs.handsFreeClap,
         offlineCountdownSeconds: prefs.offlineCountdownSeconds,
         offlineFlashTorch: prefs.offlineFlashTorch,
-        clearClapError: !prefs.handsFreeClap,
+        clearClapError: true,
       ),
     );
     await _syncClapListener();

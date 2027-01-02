@@ -16,7 +16,11 @@ extension LiveClapSession on LiveViewModel {
   /// visibility, and the opt-in `handsFreeClap` setting.
   Future<void> _syncClapListener() async {
     final shouldRun =
-        !_disposed && !_stopped && _appForeground && _prefs.handsFreeClap;
+        !_disposed &&
+        !_stopped &&
+        _appForeground &&
+        _prefs.handsFreeClap &&
+        _state.clapError == null;
     if (!shouldRun) {
       _stopClapListenerNow();
       return;
@@ -27,17 +31,24 @@ extension LiveClapSession on LiveViewModel {
     _clapSub ??= _camera.clapEvents.listen(_onClapEvent);
     final res = await _camera.startClapListener();
     _clapStarting = false;
-    final stillWanted =
-        _isLive(session) && _appForeground && _prefs.handsFreeClap;
-    if (!stillWanted) {
-      _cancelClapSub();
-      if (res is Ok<void>) {
-        unawaited(_camera.stopClapListener());
-      }
-      return;
-    }
     switch (res) {
       case Ok():
+        final stillWanted =
+            _isLive(session) &&
+            _appForeground &&
+            _prefs.handsFreeClap &&
+            _state.clapError == null;
+        if (!stillWanted) {
+          _cancelClapSub();
+          await _camera.stopClapListener();
+          if (_isLive(session) &&
+              _appForeground &&
+              _prefs.handsFreeClap &&
+              _state.clapError == null) {
+            await _syncClapListener();
+          }
+          return;
+        }
         _clapRunning = true;
         _setState(
           _state.copyWith(
@@ -49,6 +60,7 @@ extension LiveClapSession on LiveViewModel {
       case Err(:final id, :final message, :final fix):
         _cancelClapSub();
         _clapRunning = false;
+        if (!_isLive(session) || !_prefs.handsFreeClap) return;
         if (_state.mode == CaptureMode.linked) {
           _link.logWarn('clap: start failed ($id): $message');
         }
@@ -64,8 +76,13 @@ extension LiveClapSession on LiveViewModel {
   }
 
   void _stopClapListenerNow() {
+    if (_clapStarting) {
+      // Let the in-flight startClapListener() check `stillWanted` on completion
+      // so an OS permission dialog's `inactive` dip cannot race stop against start.
+      return;
+    }
     _cancelClapSub();
-    final wasActive = _clapRunning || _clapStarting;
+    final wasActive = _clapRunning;
     _clapRunning = false;
     if (wasActive) {
       unawaited(_camera.stopClapListener());
